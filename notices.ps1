@@ -17,7 +17,7 @@ try {
         '',
         'The following inventory covers the dependency graph Cargo resolves for Windows x64, including build dependencies. Individual packages may offer more than one license. The license expressions come from the locked manifests. File links point to the license, copyright, and notice files in those packages, supplemented by the upstream notices listed in licenses/upstream.json.',
         '',
-        'The local changes to gpui-pre and gpui-pre-macros are described in [Reconstruction notes](RECONSTRUCTION.md). Their original notices remain alongside the two source trees. The app uses icons from gpui-kit-assets, including Lucide icons. OpenAI, Codex, and ChatGPT identify the products this independent client works with.',
+        'The local changes to gpui-pre and gpui-pre-macros are described in [Reconstruction notes](RECONSTRUCTION.md). Their original notices remain alongside the two source trees. The app uses icons from gpui-kit-assets, including Lucide icons. OpenAI, Codex, and ChatGPT identify the products this independent client works with. The interlocking mark within the copper gear uses the [OpenAI icon from Bootstrap Icons](https://icons.getbootstrap.com/icons/openai/) under its [MIT license](licenses/bootstrap-icons.txt). The marks belong to their respective owners.',
         '',
         'The source archive excludes OpenAI desktop bundles, account data, browser profiles, external webpages, and the installed Codex CLI. The optional motion comparison uses separately installed copies of Motion and rust-anything.',
         '',

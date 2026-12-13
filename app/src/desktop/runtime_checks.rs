@@ -146,6 +146,7 @@ impl Desktop {
         let home = self.session.active.clone();
         cx.spawn_in(w,async move |weak,ctx|{
             let mut finished=Vec::<String>::new();
+            let mut retained_tab=None;
             let start=Instant::now();
             let steps=[
                 "enter mode","multiline paste","plain line","third line","always modified","plain replacement","plain typed","default enter","clear text","local mode","choose local","keep here","local only","type slash","type p","type l","choose plan","plan activated","plan off",
@@ -743,6 +744,7 @@ impl Desktop {
                             "cancel inactive request"=>{
                                 if t.panel.is_none(){t.open_panel(Panel::Browser,w,cx)}
                                 until!(t.browser.current().is_some_and(|v|v.visible));
+                                retained_tab=t.browser.current().map(|v|v.id);
                                 let _=t.browser.begin(home.clone(),browser::Intent::Element);t.add_tab(w,cx);
                                 require!(t.browser.pending.is_none())
                             }
@@ -752,7 +754,11 @@ impl Desktop {
                             "new tab cancel"=>{require!(t.launcher.index==Some(0));key!("escape")}
                             "close tab"=>key!("ctrl-w"),
                             "browser retained"=>{
-                                require!(t.browser.tabs.len()==1&&t.browser.current().is_some_and(|v|v.title=="First test page"));key!("ctrl-shift-b")
+                                // The shortcut is deferred and WebView2 posts titles separately.
+                                until!(t.browser.tabs.len()==1);
+                                require!(t.browser.current().is_some_and(|v|Some(v.id)==retained_tab));
+                                until!(t.browser.current().is_some_and(|v|v.title=="First test page"));
+                                key!("ctrl-shift-b")
                             }
                             "tabs hidden"=>{require!(t.panel.is_none()&&t.hidden_panel==Some(Panel::Browser));key!("ctrl-shift-f")}
                             "workspace full"=>{require!(t.panel==Some(Panel::Browser)&&(t.web_zoom||t.last_bounds.0<700.));key!("ctrl-shift-b")}

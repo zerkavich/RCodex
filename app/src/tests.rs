@@ -275,6 +275,10 @@ fn browser_restricts_schemes() {
 #[test]
 fn windows_icon_has_all_resolutions_and_transparency() {
     let file = include_bytes!(concat!(env!("OUT_DIR"), "/desktop.ico"));
+    assert_eq!(
+        file.as_slice(),
+        include_bytes!("../assets/codex-rust.ico").as_slice()
+    );
     let sizes = [16u32, 20, 24, 32, 40, 48, 64, 96, 128, 256];
     assert_eq!(&file[..6], &[0, 0, 1, 0, sizes.len() as u8, 0]);
     let mut next = 6 + sizes.len() * 16;

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/logo.png" width="124" height="124" alt="Codex Rust copper gear and cloud prompt">
+  <img src="docs/images/logo.png" width="124" height="124" alt="Codex Rust with the ChatGPT knot inside a copper gear">
 </p>
 
 <h1 align="center">Codex Rust</h1>
