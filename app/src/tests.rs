@@ -8,7 +8,11 @@ use crate::{
 use serde_json::{Value, json};
 use std::sync::mpsc;
 use std::{fs, path::Path};
+const TEST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn test_session() -> (Session, mpsc::Receiver<Value>) {
+    // A clean checkout has never run the desktop startup code.
+    fs::create_dir_all(DEFAULT_PROJECT).expect("create the working directory for the test session");
     let (client, rx) = Client::test_channel();
     let mut state = Session::with_client(client, Settings::default());
     state.ready = true;
@@ -33,7 +37,7 @@ fn open(s: &mut Session, rx: &mpsc::Receiver<Value>, key: &str) {
         ..Default::default()
     });
     s.switch(key.into(), true);
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(req["method"], "thread/turns/list");
     response(s, &req, json!({"data":[]}));
 }
@@ -44,7 +48,7 @@ fn start_stream_steer_and_interrupt() {
     s.chat_mut().info.effort = "persistent".into();
     s.chat_mut().draft.text = "first".into();
     s.submit();
-    let start = rx.recv().unwrap();
+    let start = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(start["method"], "thread/start");
     assert_eq!(start["params"]["sandbox"], "workspace-write");
     assert_eq!(start["params"]["approvalPolicy"], "on-request");
@@ -54,7 +58,7 @@ fn start_stream_steer_and_interrupt() {
         json!({"thread":{"id":"t","cwd":DEFAULT_PROJECT}}),
     );
     assert_eq!(s.active, "t");
-    let turn = rx.recv().unwrap();
+    let turn = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(turn["method"], "turn/start");
     assert_eq!(turn["params"]["input"][0]["text"], "first");
     assert!(turn["params"].get("serviceTierForTurn").is_none());
@@ -83,12 +87,12 @@ fn start_stream_steer_and_interrupt() {
     assert_eq!(s.chat().messages[0].text, "hello world.");
     s.chat_mut().draft.text = "next".into();
     s.submit();
-    let steer = rx.recv().unwrap();
+    let steer = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(steer["method"], "turn/steer");
     assert_eq!(steer["params"]["expectedTurnId"], "1");
     response(&mut s, &steer, json!({}));
     s.stop("t".into());
-    let stop = rx.recv().unwrap();
+    let stop = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(stop["method"], "turn/interrupt");
     assert_eq!(stop["params"]["turnId"], "1");
     notify(
@@ -107,11 +111,11 @@ fn read_never_resumes_until_send() {
     s.chat_mut().access = Access::ReadOnly;
     s.chat_mut().draft.text = "test".into();
     s.submit();
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(req["method"], "thread/resume");
     assert_eq!(req["params"]["sandbox"], "read-only");
     response(&mut s, &req, json!({}));
-    let turn = rx.recv().unwrap();
+    let turn = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(turn["params"]["sandboxPolicy"]["type"], "readOnly");
     assert_ne!(turn["params"]["approvalPolicy"], "never");
 }
@@ -124,7 +128,7 @@ fn failed_turn_restores_text_and_files() {
         ..Default::default()
     };
     s.submit();
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     s.chat_mut().draft.text = "after".into();
     s.event(json!({"id":req["id"],"error":{"message":"unable to start"}}));
     assert_eq!(s.chat().draft.text, "before\nafter");
@@ -144,7 +148,7 @@ fn approval_and_question_round_trip() {
     assert!(rx.try_recv().is_err());
     s.answer(false, String::new());
     assert_eq!(
-        rx.recv().unwrap(),
+        rx.recv_timeout(TEST_WAIT).unwrap(),
         json!({"id":80,"result":{"decision":"decline"}})
     );
     server_event(
@@ -155,7 +159,7 @@ fn approval_and_question_round_trip() {
     );
     s.answer(false, String::new());
     assert_eq!(
-        rx.recv().unwrap()["result"],
+        rx.recv_timeout(TEST_WAIT).unwrap()["result"],
         json!({"permissions":{},"scope":"turn"})
     );
     server_event(
@@ -167,7 +171,7 @@ fn approval_and_question_round_trip() {
     s.answer(true, "one".into());
     assert!(rx.try_recv().is_err());
     s.answer(true, "two".into());
-    let answers = rx.recv().unwrap();
+    let answers = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(answers["result"]["answers"]["a"]["answers"][0], "one");
     assert_eq!(answers["result"]["answers"]["b"]["answers"][0], "two");
 }
@@ -207,7 +211,7 @@ fn cancel_before_new_thread_does_not_submit() {
     s.chat_mut().draft.text = "work".into();
     s.submit();
     s.stop(s.active.clone());
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     response(&mut s, &req, json!({"thread":{"id":"k"}}));
     assert!(rx.try_recv().is_err());
     assert_eq!(s.chat().draft.text, "work");
@@ -217,8 +221,8 @@ fn old_search_results_cannot_override_newer_search() {
     let (mut s, rx) = test_session();
     s.search_for("one".into());
     s.search_for("two".into());
-    let first = rx.recv().unwrap();
-    let last = rx.recv().unwrap();
+    let first = rx.recv_timeout(TEST_WAIT).unwrap();
+    let last = rx.recv_timeout(TEST_WAIT).unwrap();
     response(&mut s, &last, json!({"data":[{"id":"2","name":"two"}]}));
     response(&mut s, &first, json!({"data":[{"id":"1","name":"one"}]}));
     assert_eq!(s.search[0].title, "two");
@@ -1266,7 +1270,7 @@ fn followup_error_after_completion_restores_draft() {
     );
     s.chat_mut().draft.text = "follow up".to_string();
     s.submit();
-    let steer = rx.recv().unwrap();
+    let steer = rx.recv_timeout(TEST_WAIT).unwrap();
     notify(
         &mut s,
         "turn/completed",
@@ -1285,12 +1289,12 @@ fn frozen_turn_options_and_late_turn_start() {
     s.chat_mut().info.model = "first".into();
     s.chat_mut().info.effort = "high".into();
     s.submit();
-    let start = rx.recv().unwrap();
+    let start = rx.recv_timeout(TEST_WAIT).unwrap();
     s.chat_mut().access = Access::Full;
     s.chat_mut().info.model = "second".into();
     s.chat_mut().info.effort = "medium".into();
     response(&mut s, &start, json!({"thread":{"id":"t"}}));
-    let turn = rx.recv().unwrap();
+    let turn = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(turn["params"]["sandboxPolicy"]["type"], "readOnly");
     assert_eq!(turn["params"]["approvalPolicy"], "on-request");
     assert_eq!(turn["params"]["model"], "first");
@@ -1361,8 +1365,8 @@ fn new_account_drops_previous_thread_state_and_pending_calls() {
     let (mut s, rx) = test_session();
     let id = |mail: &str| json!({"account":{"type":"chatgpt","email":mail}});
     notify(&mut s, "account/updated", json!({}));
-    let request = rx.recv().unwrap();
-    let index = rx.recv().unwrap();
+    let request = rx.recv_timeout(TEST_WAIT).unwrap();
+    let index = rx.recv_timeout(TEST_WAIT).unwrap();
     response(&mut s, &request, id("a@example.invalid"));
     open(&mut s, &rx, "secret");
     server_event(
@@ -1373,7 +1377,7 @@ fn new_account_drops_previous_thread_state_and_pending_calls() {
     );
     s.chat_mut().draft.text = "unsent".into();
     notify(&mut s, "account/updated", json!({}));
-    let fresh = rx.recv().unwrap();
+    let fresh = rx.recv_timeout(TEST_WAIT).unwrap();
     response(&mut s, &fresh, id("b@example.invalid"));
     response(&mut s, &index, json!({"data":[{"id":"secret"}]}));
     assert!(s.is_new());
@@ -1405,9 +1409,9 @@ fn collaboration_mode_is_frozen_and_can_be_cleared() {
     s.chat_mut().draft.text = "Investigate".into();
     s.submit();
     s.chat_mut().planning = Some(false);
-    let start = rx.recv().unwrap();
+    let start = rx.recv_timeout(TEST_WAIT).unwrap();
     response(&mut s, &start, json!({"thread":{"id":"thread"}}));
-    let plan = rx.recv().unwrap();
+    let plan = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(
         plan["params"]["collaborationMode"],
         json!({"mode":"plan","settings":{"model":"local","reasoning_effort":"medium","developer_instructions":null}})
@@ -1421,7 +1425,7 @@ fn collaboration_mode_is_frozen_and_can_be_cleared() {
     s.chat_mut().draft.text = "Implement".into();
     s.submit();
     assert_eq!(
-        rx.recv().unwrap()["params"]["collaborationMode"]["mode"],
+        rx.recv_timeout(TEST_WAIT).unwrap()["params"]["collaborationMode"]["mode"],
         "default"
     );
 }
@@ -1430,7 +1434,7 @@ fn stale_goal_result_cannot_undo_a_notification() {
     let (mut s, rx) = test_session();
     open(&mut s, &rx, "t");
     s.get_goal();
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     notify(
         &mut s,
         "thread/goal/updated",
@@ -1443,7 +1447,7 @@ fn stale_goal_result_cannot_undo_a_notification() {
         ("New", 25, 4, Some(500))
     );
     s.set_goal(None, "active");
-    let write = rx.recv().unwrap();
+    let write = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(write["params"]["origin"], "user");
     response(
         &mut s,
@@ -1451,7 +1455,7 @@ fn stale_goal_result_cannot_undo_a_notification() {
         json!({"goal":{"objective":"New","status":"active"}}),
     );
     s.clear_goal();
-    let clear = rx.recv().unwrap();
+    let clear = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(clear["method"], "thread/goal/clear");
     response(&mut s, &clear, json!({"cleared":true}));
     assert!(s.chat().goal.is_none());
@@ -1460,9 +1464,9 @@ fn stale_goal_result_cannot_undo_a_notification() {
 fn file_matches_reject_outside_paths_and_late_results() {
     let (mut s, rx) = test_session();
     s.match_files(DEFAULT_PROJECT, "old");
-    let a = rx.recv().unwrap();
+    let a = rx.recv_timeout(TEST_WAIT).unwrap();
     s.match_files(DEFAULT_PROJECT, "now");
-    let b = rx.recv().unwrap();
+    let b = rx.recv_timeout(TEST_WAIT).unwrap();
     response(
         &mut s,
         &b,
@@ -1476,7 +1480,7 @@ fn file_matches_reject_outside_paths_and_late_results() {
 fn text_search_keeps_the_server_snippet_and_falls_back_on_older_versions() {
     let (mut s, rx) = test_session();
     s.search_for("needle".into());
-    let q = rx.recv().unwrap();
+    let q = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(q["method"], "thread/search");
     assert_eq!(q["params"]["currentAccountOnly"], true);
     response(
@@ -1486,9 +1490,9 @@ fn text_search_keeps_the_server_snippet_and_falls_back_on_older_versions() {
     );
     assert_eq!(s.search[0].snippet, "a needle in the text");
     s.search_for("another".into());
-    let q = rx.recv().unwrap();
+    let q = rx.recv_timeout(TEST_WAIT).unwrap();
     s.event(json!({"id":q["id"],"error":{"message":"unknown method"}}));
-    let fallback = rx.recv().unwrap();
+    let fallback = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(fallback["method"], "thread/list");
     response(
         &mut s,
@@ -1502,16 +1506,16 @@ fn text_search_keeps_the_server_snippet_and_falls_back_on_older_versions() {
 fn project_list_preserves_order_and_ignores_old_responses() {
     let (mut s, rx) = test_session();
     s.projects();
-    let old = rx.recv().unwrap();
+    let old = rx.recv_timeout(TEST_WAIT).unwrap();
     s.projects();
-    let first = rx.recv().unwrap();
+    let first = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(first["params"]["sortKey"], "position");
     response(
         &mut s,
         &first,
         json!({"nextCursor":"more","data":[{"name":"A","id":"1","roots":[{"path":r"\\?\D:\First"},{"path":r"D:\Second"}]}]}),
     );
-    let next = rx.recv().unwrap();
+    let next = rx.recv_timeout(TEST_WAIT).unwrap();
     assert!(s.projects.items.is_empty());
     response(
         &mut s,
@@ -1532,18 +1536,18 @@ fn project_list_preserves_order_and_ignores_old_responses() {
 fn read_receipt_never_retries_stale_revision() {
     let (mut s, rx) = test_session();
     s.index(false, false);
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     response(
         &mut s,
         &req,
         json!({"data":[{"id":"a","cwd":DEFAULT_PROJECT}],"readStates":{"a":{"revision":"v1","firstUnread":null}}}),
     );
     s.switch("a".into(), true);
-    let history = rx.recv().unwrap();
+    let history = rx.recv_timeout(TEST_WAIT).unwrap();
     response(&mut s, &history, json!({"data":[]}));
     assert!(rx.try_recv().is_err());
     s.mark_unread("a", "v1", true);
-    let update = rx.recv().unwrap();
+    let update = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(
         update["params"],
         json!({"threadId":"a","expectedRevision":"v1","operation":{"type":"unread"}})
@@ -1583,9 +1587,9 @@ fn queue_refresh_is_read_only_and_handles_late_responses() {
     let row =
         json!({"clientUserMessageId":"client","id":"item","input":[{"type":"text","text":"wait"}]});
     s.load_queue("q");
-    let first = rx.recv().unwrap();
+    let first = rx.recv_timeout(TEST_WAIT).unwrap();
     notify(&mut s, "thread/queue/changed", json!({"threadId":"q"}));
-    let recent = rx.recv().unwrap();
+    let recent = rx.recv_timeout(TEST_WAIT).unwrap();
     response(&mut s, &recent, json!({"data":[row]}));
     response(&mut s, &first, json!({"data":[]}));
     assert_eq!(s.chat().queue.rows[0].text(), "wait");
@@ -1595,7 +1599,7 @@ fn queue_refresh_is_read_only_and_handles_late_responses() {
     );
     let stale = s.chat().queue.rows[0].clone();
     notify(&mut s, "thread/queue/changed", json!({"threadId":"q"}));
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     response(
         &mut s,
         &req,
@@ -1614,7 +1618,7 @@ fn queue_rejection_restores_draft_with_new_input() {
     s.chat_mut().draft.text = "test".into();
     s.chat_mut().draft.files.push("input.png".into());
     s.enqueue();
-    let add = rx.recv().unwrap();
+    let add = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(add["method"], "thread/queue/add");
     assert!(s.chat().draft.empty());
     s.chat_mut().draft.text = "another thought".into();
@@ -1624,8 +1628,8 @@ fn queue_rejection_restores_draft_with_new_input() {
     assert!(s.chat().busy());
     assert!(!s.chat().queue.pending);
     s.enqueue();
-    let _ = rx.recv().unwrap();
-    let _ = rx.recv().unwrap();
+    let _ = rx.recv_timeout(TEST_WAIT).unwrap();
+    let _ = rx.recv_timeout(TEST_WAIT).unwrap();
     notify(&mut s, "local/disconnected", json!({"message":"lost"}));
     assert_eq!(s.chat().draft.text, "test\nanother thought");
     assert_eq!(s.chat().draft.files, vec!["input.png"]);
@@ -1653,11 +1657,11 @@ fn request_review_uses_the_existing_chat_and_leaves_draft_untouched() {
     assert!(ReviewKind::Instructions.params("").is_none());
     let params = ReviewKind::Base.params("main").unwrap();
     s.request_review(params);
-    let resume = rx.recv().unwrap();
+    let resume = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(resume["method"], "thread/resume");
     assert!(s.chat().busy());
     response(&mut s, &resume, json!({}));
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(req["method"], "review/start");
     assert_eq!(
         req["params"],
@@ -1684,7 +1688,7 @@ fn request_review_uses_the_existing_chat_and_leaves_draft_untouched() {
     assert_eq!(s.chat().draft.text, "Draft for later");
     assert!(!s.chat().busy());
     s.request_review(ReviewKind::Working.params("").unwrap());
-    let next = rx.recv().unwrap();
+    let next = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(next["method"], "review/start");
     s.event(json!({"id":next["id"],"error":{"message":"Review unavailable"}}));
     assert!(!s.chat().busy());
@@ -1730,7 +1734,7 @@ fn tool_forms_validate_values_and_require_final_confirmation() {
     s.form_step(&review, FormAction::Back);
     s.form_step(&fourth, FormAction::Skip);
     s.respond_if_current(&review, true, String::new());
-    let result = rx.recv().unwrap();
+    let result = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(result["result"]["action"], "accept");
     assert_eq!(
         result["result"]["content"],
@@ -1751,7 +1755,10 @@ fn device_verification_and_unavailable_actions_are_not_silently_approved() {
     s.answer(true, String::new());
     assert!(rx.try_recv().is_err());
     s.answer(false, String::new());
-    assert_eq!(rx.recv().unwrap()["result"]["action"], "decline");
+    assert_eq!(
+        rx.recv_timeout(TEST_WAIT).unwrap()["result"]["action"],
+        "decline"
+    );
     server_event(
         &mut s,
         11,
@@ -1761,7 +1768,10 @@ fn device_verification_and_unavailable_actions_are_not_silently_approved() {
     s.answer(true, String::new());
     assert!(rx.try_recv().is_err());
     s.answer(false, String::new());
-    assert_eq!(rx.recv().unwrap()["result"]["decision"], "cancel");
+    assert_eq!(
+        rx.recv_timeout(TEST_WAIT).unwrap()["result"]["decision"],
+        "cancel"
+    );
     server_event(
         &mut s,
         12,
@@ -1777,11 +1787,11 @@ fn device_verification_and_unavailable_actions_are_not_silently_approved() {
 fn search_pages_stay_with_latest_query_and_merge_each_id_once() {
     let (mut s, rx) = test_session();
     s.search_for("rust".into());
-    let first = rx.recv().unwrap();
+    let first = rx.recv_timeout(TEST_WAIT).unwrap();
     s.search_for("other".into());
-    let _ = rx.recv().unwrap();
+    let _ = rx.recv_timeout(TEST_WAIT).unwrap();
     s.search_for("rust".into());
-    let newest = rx.recv().unwrap();
+    let newest = rx.recv_timeout(TEST_WAIT).unwrap();
     let current = json!({"data":[{"thread":{"id":"a","name":"one"}}],"nextCursor":"page-2"});
     response(&mut s, &newest, current);
     response(
@@ -1791,7 +1801,7 @@ fn search_pages_stay_with_latest_query_and_merge_each_id_once() {
     );
     assert_eq!(s.search[0].id, "a");
     s.load_more_search();
-    let next = rx.recv().unwrap();
+    let next = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(next["params"]["cursor"], "page-2");
     s.load_more_search();
     assert!(rx.try_recv().is_err());
@@ -1814,7 +1824,7 @@ fn branching_from_user_prompt_starts_before_turn_without_losing_focus_or_auto_ru
         .messages
         .push(Message::new("first/p", Role::User, "Retain me for editing"));
     s.branch(Some("first/p"));
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(req["params"]["beforeTurnId"], "first");
     assert!(req["params"].get("lastTurnId").is_none());
     assert_eq!(req["params"]["sandbox"], "workspace-write");
@@ -1845,14 +1855,14 @@ fn plan_approval_checks_exact_revision_and_cancel_restores_original() {
     assert!(!s.implement_plan("t/pl", "old", PLAN, true));
     assert!(rx.try_recv().is_err());
     assert!(s.implement_plan("t/pl", PLAN, "Edited plan", true));
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(req["params"]["sandbox"], "read-only");
     response(
         &mut s,
         &req,
         json!({"thread":{"id":"approval","cwd":DEFAULT_PROJECT}}),
     );
-    let prepare = rx.recv().unwrap();
+    let prepare = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(prepare["method"], "thread/prepareApprovedPlan");
     assert_eq!(prepare["params"]["markdown"], "Edited plan");
     s.stop("approval".into());
@@ -1874,7 +1884,7 @@ fn same_thread_plan_keeps_current_draft_and_access() {
     c.messages.push(Message::new("p", Role::Plan, "one"));
     c.draft.text = "unsent".into();
     assert!(s.implement_plan("p", "one", "two", false));
-    let request = rx.recv().unwrap();
+    let request = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(request["method"], "turn/start");
     assert_eq!(request["params"]["collaborationMode"]["mode"], "default");
     assert_eq!(request["params"]["sandboxPolicy"]["type"], "readOnly");
@@ -1897,8 +1907,8 @@ fn refreshing_reconciles_latest_turns_without_losing_drafts_or_older_pages() {
     );
     s.chat_mut().draft.text = "unsubmitted".into();
     s.refresh(true);
-    let index = rx.recv().unwrap();
-    let latest = rx.recv().unwrap();
+    let index = rx.recv_timeout(TEST_WAIT).unwrap();
+    let latest = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(index["method"], "thread/list");
     assert_eq!(latest["method"], "thread/turns/list");
     assert_eq!(latest["params"]["threadId"], "current");
@@ -1924,8 +1934,8 @@ fn refreshing_reconciles_latest_turns_without_losing_drafts_or_older_pages() {
     assert_eq!(s.chat().draft.text, "unsubmitted");
     assert_eq!(s.chat().info.title, "New title");
     s.refresh(false);
-    let _ = rx.recv().unwrap();
-    let late = rx.recv().unwrap();
+    let _ = rx.recv_timeout(TEST_WAIT).unwrap();
+    let late = rx.recv_timeout(TEST_WAIT).unwrap();
     notify(
         &mut s,
         "item/agentMessage/delta",
@@ -1942,11 +1952,11 @@ fn refreshing_reconciles_latest_turns_without_losing_drafts_or_older_pages() {
 fn archive_and_sidebar_requests_keep_their_own_revision_and_pagination() {
     let (mut s, rx) = test_session();
     s.index(false, false);
-    let one = rx.recv().unwrap();
+    let one = rx.recv_timeout(TEST_WAIT).unwrap();
     s.index(false, false);
-    let two = rx.recv().unwrap();
+    let two = rx.recv_timeout(TEST_WAIT).unwrap();
     s.index(true, false);
-    let archived = rx.recv().unwrap();
+    let archived = rx.recv_timeout(TEST_WAIT).unwrap();
     response(
         &mut s,
         &two,
@@ -1966,14 +1976,14 @@ fn archive_and_sidebar_requests_keep_their_own_revision_and_pagination() {
     );
     assert!(!s.listing && s.archived[0].archived);
     s.index(false, true);
-    let next = rx.recv().unwrap();
+    let next = rx.recv_timeout(TEST_WAIT).unwrap();
     response(
         &mut s,
         &next,
         json!({"data":(0..105).map(|n|json!({"id":format!("n{n}")})).collect::<Vec<_>>(),"nextCursor":"b"}),
     );
     s.refresh(false);
-    let request = rx.recv().unwrap();
+    let request = rx.recv_timeout(TEST_WAIT).unwrap();
     response(
         &mut s,
         &request,
@@ -1991,7 +2001,7 @@ fn markdown_fetches_all_pages_in_order_without_changing_chat() {
     s.chat_mut().draft.text = "private draft".into();
     s.chat_mut().older = Some("still-here".into());
     s.request_transcript(true);
-    let first = rx.recv().unwrap();
+    let first = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(first["params"]["threadId"], "a");
     assert_eq!(first["params"]["sortDirection"], "desc");
     assert!(first["params"]["cursor"].is_null());
@@ -2005,7 +2015,7 @@ fn markdown_fetches_all_pages_in_order_without_changing_chat() {
         json!({"data":[{"id":"c","items":[{"type":"plan","text":"A plan"}]},middle],"nextCursor":"c1"}),
     );
     assert!(s.take_transcript().is_none());
-    let older = rx.recv().unwrap();
+    let older = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(older["params"]["cursor"], "c1");
     response(
         &mut s,
@@ -2022,9 +2032,9 @@ fn stale_failed_and_looping_exports_cannot_write_to_clipboard() {
     let (mut s, rx) = test_session();
     open(&mut s, &rx, "a");
     s.request_transcript(false);
-    let late = rx.recv().unwrap();
+    let late = rx.recv_timeout(TEST_WAIT).unwrap();
     s.request_transcript(true);
-    let another = rx.recv().unwrap();
+    let another = rx.recv_timeout(TEST_WAIT).unwrap();
     let entry = json!({"data":[{"id":"aa","items":[{"type":"agentMessage","text":"An answer"}]}]});
     response(&mut s, &late, entry.clone());
     assert!(s.take_transcript().is_none() && s.reading_transcript());
@@ -2036,7 +2046,7 @@ fn stale_failed_and_looping_exports_cannot_write_to_clipboard() {
     for _ in 0..2 {
         response(
             &mut s,
-            &rx.recv().unwrap(),
+            &rx.recv_timeout(TEST_WAIT).unwrap(),
             json!({"data":[],"nextCursor":"same"}),
         )
     }
@@ -2045,7 +2055,7 @@ fn stale_failed_and_looping_exports_cannot_write_to_clipboard() {
     s.request_transcript(false);
     response(
         &mut s,
-        &rx.recv().unwrap(),
+        &rx.recv_timeout(TEST_WAIT).unwrap(),
         json!({"data":[{"id":"truncated"}]}),
     );
     assert!(s.take_transcript().is_none() && !s.reading_transcript() && s.banner.is_some());
@@ -2093,7 +2103,7 @@ fn stale_model_or_effort_is_reconciled_for_this_draft_and_the_next() {
         assert_eq!(session.chat().info.model, "fresh");
         session.chat_mut().draft.text = "hello".into();
         session.submit();
-        let sent = rx.recv().unwrap();
+        let sent = rx.recv_timeout(TEST_WAIT).unwrap();
         assert_eq!(sent["params"]["model"], "fresh");
     }
 }
@@ -2105,7 +2115,7 @@ fn unconfirmed_temporary_thread_never_receives_the_draft() {
     s.chat_mut().info.cwd = DEFAULT_PROJECT.into();
     s.chat_mut().draft.text = "Do not persist this".into();
     s.submit();
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(req["method"], "thread/start");
     assert_eq!(req["params"]["ephemeral"], true);
     response(
@@ -2113,7 +2123,10 @@ fn unconfirmed_temporary_thread_never_receives_the_draft() {
         &req,
         json!({"thread":{"id":"wrong","ephemeral":false}}),
     );
-    assert_eq!(rx.recv().unwrap()["method"], "thread/unsubscribe");
+    assert_eq!(
+        rx.recv_timeout(TEST_WAIT).unwrap()["method"],
+        "thread/unsubscribe"
+    );
     assert!(rx.try_recv().is_err());
     assert!(s.is_new());
     assert_eq!(s.chat().draft.text, "Do not persist this");
@@ -2132,7 +2145,7 @@ fn side_question_does_not_copy_access_or_switch_the_parent_or_resume_after_disco
     let temp = temp.to_owned();
     s.chats.get_mut(&temp).unwrap().draft.text = "side question".into();
     s.submit_side(&slot);
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(req["method"], "thread/fork");
     assert_eq!(req["params"]["threadId"], "parent");
     assert_eq!(req["params"]["ephemeral"], true);
@@ -2144,7 +2157,7 @@ fn side_question_does_not_copy_access_or_switch_the_parent_or_resume_after_disco
         &req,
         json!({"thread":{"id":"ephemeral","ephemeral":true,"path":null}}),
     );
-    let send = rx.recv().unwrap();
+    let send = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(send["params"]["threadId"], "ephemeral");
     assert_eq!(send["params"]["input"][0]["text"], "side question");
     assert_eq!(send["params"]["sandboxPolicy"]["type"], "readOnly");
@@ -2180,19 +2193,19 @@ fn paged_occurrences_and_out_of_order_cursor_responses_do_not_replace_live_histo
     s.chat_mut()
         .push(Message::new("now", Role::User, "not a match"));
     s.find_in_chat("earlier".into());
-    let outdated = rx.recv().unwrap();
+    let outdated = rx.recv_timeout(TEST_WAIT).unwrap();
     s.find_in_chat("fox".into());
-    let first = rx.recv().unwrap();
+    let first = rx.recv_timeout(TEST_WAIT).unwrap();
     response(&mut s, &outdated, page("old", None));
     assert!(s.found.hits.is_empty());
     response(&mut s, &first, page("one", Some("next")));
-    let one = rx.recv().unwrap();
+    let one = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(one["params"]["cursor"], "at-one");
     s.move_find(false);
-    let next = rx.recv().unwrap();
+    let next = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(next["params"]["cursor"], "next");
     response(&mut s, &next, page("two", None));
-    let two = rx.recv().unwrap();
+    let two = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(s.found.active().unwrap().id, "two/msg");
     let turn = |id: &str| json!({"data":[{"id":id,"items":[{"type":"agentMessage","text":"red fox","id":"msg"}]}]});
     response(&mut s, &two, turn("two"));
@@ -2201,7 +2214,7 @@ fn paged_occurrences_and_out_of_order_cursor_responses_do_not_replace_live_histo
     assert_eq!(s.chat().messages[0].id, "now");
     assert_eq!(s.chat().older.as_deref(), Some("previous"));
     s.move_find(true);
-    let late = rx.recv().unwrap();
+    let late = rx.recv_timeout(TEST_WAIT).unwrap();
     s.stop_find();
     response(&mut s, &late, turn("one"));
     assert!(s.found.hits.is_empty() && s.found.earlier.is_none());
@@ -2223,7 +2236,7 @@ fn session_decisions_require_current_request_and_are_never_sent_for_managed_chec
     assert!(rx.try_recv().is_err());
     assert!(s.respond_if_current(&first, true, String::new()));
     assert_eq!(
-        rx.recv().unwrap(),
+        rx.recv_timeout(TEST_WAIT).unwrap(),
         json!({"id":1,"result":{"decision":"accept"}})
     );
     server_event(
@@ -2240,7 +2253,7 @@ fn session_decisions_require_current_request_and_are_never_sent_for_managed_chec
     assert_eq!(item.details[0].1, "https://example.org");
     assert!(s.grant_session(&next));
     assert_eq!(
-        rx.recv().unwrap(),
+        rx.recv_timeout(TEST_WAIT).unwrap(),
         json!({"id":2,"result":{"decision":"acceptForSession"}})
     );
     assert!(!s.grant_session(&next));
@@ -2260,7 +2273,10 @@ fn session_decisions_require_current_request_and_are_never_sent_for_managed_chec
     );
     assert!(!s.grant_session(&s.request_key().unwrap()));
     s.answer(false, String::new());
-    assert_eq!(rx.recv().unwrap()["result"]["decision"], "cancel");
+    assert_eq!(
+        rx.recv_timeout(TEST_WAIT).unwrap()["result"]["decision"],
+        "cancel"
+    );
 }
 #[test]
 fn permission_card_names_each_grant_and_uses_only_the_requested_scope() {
@@ -2288,7 +2304,7 @@ fn permission_card_names_each_grant_and_uses_only_the_requested_scope() {
         } else {
             s.answer(true, String::new())
         }
-        let result = rx.recv().unwrap();
+        let result = rx.recv_timeout(TEST_WAIT).unwrap();
         assert_eq!(result["result"]["permissions"], perms);
         assert_eq!(
             result["result"]["scope"],
@@ -2328,7 +2344,7 @@ fn previous_question_prevents_sending_superseded_responses_or_redisplaying_secre
     s.answer(true, "after".into());
     s.answer(false, String::new());
     assert_eq!(
-        rx.recv().unwrap()["result"]["answers"],
+        rx.recv_timeout(TEST_WAIT).unwrap()["result"]["answers"],
         json!({"name":{"answers":["after"]}})
     );
 }
@@ -2392,14 +2408,14 @@ fn local_activity_does_not_hide_a_later_turn() {
 fn skill_inventory_follows_folders_and_rejects_stale_selections() {
     let (mut session, rx) = test_session();
     session.skills();
-    let old = rx.recv().unwrap();
+    let old = rx.recv_timeout(TEST_WAIT).unwrap();
     let skill = |path: &str| {
         json!({"data":[{"skills":[{"name":"example","description":"locally installed","scope":"user","path":path,"enabled":true},
         {"name":"disabled","scope":"repo","path":r"D:\disabled\SKILL.md","enabled":false}]}]})
     };
     session.chat_mut().info.cwd = r"D:\Next".into();
     session.skills();
-    let new = rx.recv().unwrap();
+    let new = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(new["params"]["cwds"][0], r"D:\Next");
     let path = r"D:\Next\example\SKILL.md";
     response(&mut session, &new, skill(path));
@@ -2411,14 +2427,14 @@ fn skill_inventory_follows_folders_and_rejects_stale_selections() {
     session.change_skill(path, true);
     assert!(rx.try_recv().is_err());
     session.change_skill(path, false);
-    let write = rx.recv().unwrap();
+    let write = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(write["method"], "skills/config/write");
     assert_eq!(write["params"]["path"], path);
     session.change_skill(path, false);
     assert!(rx.try_recv().is_err());
     response(&mut session, &write, json!({"effectiveEnabled":true}));
     assert!(session.extensions.skill_error.is_some());
-    let read = rx.recv().unwrap();
+    let read = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(read["params"]["forceReload"], true);
     response(&mut session, &read, skill(path));
     assert!(session.extensions.skill_error.is_some() && session.extensions.changing.is_none());
@@ -2430,9 +2446,9 @@ fn skill_inventory_follows_folders_and_rejects_stale_selections() {
 fn server_inventory_guards_pagination_and_reloads_only_on_request() {
     let (mut session, rx) = test_session();
     session.server_status();
-    let stale = rx.recv().unwrap();
+    let stale = rx.recv_timeout(TEST_WAIT).unwrap();
     session.server_status();
-    let first = rx.recv().unwrap();
+    let first = rx.recv_timeout(TEST_WAIT).unwrap();
     let sample = json!({"data":[{"name":"alpha","httpUrl":"hidden","authStatus":"oAuth","runtimeStatus":"connected",
         "resources":[{"uri":"hidden"}],"tools":{"open_file":{"inputSchema":{},"description":"Open a file"}}}],"nextCursor":"next"});
     response(&mut session, &stale, sample.clone());
@@ -2442,7 +2458,7 @@ fn server_inventory_guards_pagination_and_reloads_only_on_request() {
             && rx.try_recv().is_err()
     );
     response(&mut session, &first, sample.clone());
-    let page = rx.recv().unwrap();
+    let page = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(page["params"]["cursor"], "next");
     response(&mut session, &page, sample);
     assert!(!session.extensions.reading && session.extensions.server_error.is_some());
@@ -2460,10 +2476,10 @@ fn server_inventory_guards_pagination_and_reloads_only_on_request() {
     assert_eq!(data.resources, 1);
     assert!(rx.try_recv().is_err());
     session.reload_servers();
-    let reload = rx.recv().unwrap();
+    let reload = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(reload["method"], "config/mcpServer/reload");
     response(&mut session, &reload, json!({}));
-    let read = rx.recv().unwrap();
+    let read = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(read["method"], "mcpServerStatus/list");
     response(&mut session, &read, json!({"data":[]}));
     assert!(
@@ -2476,8 +2492,8 @@ fn server_inventory_guards_pagination_and_reloads_only_on_request() {
 fn plugin_details_follow_the_selected_marketplace() {
     let (mut session, rx) = test_session();
     session.plugins();
-    let all = rx.recv().unwrap();
-    let _ = rx.recv().unwrap();
+    let all = rx.recv_timeout(TEST_WAIT).unwrap();
+    let _ = rx.recv_timeout(TEST_WAIT).unwrap();
     response(
         &mut session,
         &all,
@@ -2485,9 +2501,9 @@ fn plugin_details_follow_the_selected_marketplace() {
         {"name":"remote","plugins":[{"installed":true,"enabled":true,"name":"second","interface":{"defaultPrompt":["Hello"]}}]}]}),
     );
     session.inspect_plugin("plugin://first@local");
-    let a = rx.recv().unwrap();
+    let a = rx.recv_timeout(TEST_WAIT).unwrap();
     session.inspect_plugin("plugin://second@remote");
-    let b = rx.recv().unwrap();
+    let b = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(a["params"]["marketplacePath"], r"D:\Sample\market.json");
     assert!(a["params"].get("remoteMarketplaceName").is_none());
     assert_eq!(b["params"]["remoteMarketplaceName"], "remote");
@@ -2568,7 +2584,7 @@ fn agent_history_is_read_only_and_never_leaks_between_workers() {
     notify(&mut session, "item/completed", started);
     assert_eq!(session.chat().messages.last().unwrap().workers.len(), 2);
     session.load_agents();
-    let list = rx.recv().unwrap();
+    let list = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(list["method"], "thread/list");
     assert_eq!(list["params"]["ancestorThreadId"], "parent");
     notify(
@@ -2593,9 +2609,9 @@ fn agent_history_is_read_only_and_never_leaks_between_workers() {
     session.inspect_agent("missing");
     assert!(rx.try_recv().is_err());
     session.inspect_agent("x");
-    let x = rx.recv().unwrap();
+    let x = rx.recv_timeout(TEST_WAIT).unwrap();
     session.inspect_agent("y");
-    let y = rx.recv().unwrap();
+    let y = rx.recv_timeout(TEST_WAIT).unwrap();
     for call in [&x, &y] {
         assert_eq!(call["method"], "thread/turns/list");
         assert_eq!(call["params"]["itemsView"], "full")
@@ -2606,7 +2622,7 @@ fn agent_history_is_read_only_and_never_leaks_between_workers() {
     response(&mut session, &y, result("selected"));
     assert_eq!(session.workers.timeline.messages[0].text, "selected");
     session.agent_history(true);
-    let older = rx.recv().unwrap();
+    let older = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(older["params"]["cursor"], "more");
     response(&mut session, &older, result("repeat"));
     assert!(session.workers.timeline.older.is_none());
@@ -2720,7 +2736,7 @@ fn lookup_checks_the_account_id_and_previous_navigation() {
     s.locate("@1234", false);
     assert!(rx.try_recv().is_err());
     s.locate(&a, true);
-    let read = rx.recv().unwrap();
+    let read = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(read["method"], "thread/list");
     assert_eq!(read["params"]["includedThreadIds"], json!([a]));
     assert_eq!(read["params"]["currentAccountOnly"], true);
@@ -2728,13 +2744,13 @@ fn lookup_checks_the_account_id_and_previous_navigation() {
     response(&mut s, &read, json!({"data":[{"id":b}]}));
     assert!(s.take_selection(true).is_none());
     s.locate(&a, true);
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     response(&mut s, &req, json!({"data":[{"id":a}]}));
     assert!(s.take_selection(false).is_none() && s.threads.is_empty());
     s.locate(&a, false);
-    let old = rx.recv().unwrap();
+    let old = rx.recv_timeout(TEST_WAIT).unwrap();
     s.locate(&b, false);
-    let current = rx.recv().unwrap();
+    let current = rx.recv_timeout(TEST_WAIT).unwrap();
     response(
         &mut s,
         &current,
@@ -2744,12 +2760,12 @@ fn lookup_checks_the_account_id_and_previous_navigation() {
     assert_eq!(s.take_selection(false), Some(b.clone()));
     assert_eq!(s.threads[0].title, "correct");
     s.locate(&a, false);
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     s.new_chat(String::new());
     response(&mut s, &req, json!({"data":[{"id":a}]}));
     assert!(s.take_selection(true).is_none());
     s.locate(&a, false);
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     response(&mut s, &req, json!({"data":[{"id":a,"ephemeral":true}]}));
     assert!(s.take_selection(true).is_none() && s.is_new() && rx.try_recv().is_err());
 }
@@ -2784,7 +2800,7 @@ fn changing_a_window_dimension_preserves_other_window_preferences() {
 fn registered_project_changes_check_identity_before_mutation() {
     let (mut s, rx) = test_session();
     s.projects();
-    let req = rx.recv().unwrap();
+    let req = rx.recv_timeout(TEST_WAIT).unwrap();
     let original = json!({"name":"Sources","id":"q","roots":[{"path":r"D:\Code"}]});
     response(
         &mut s,
@@ -2804,7 +2820,7 @@ fn registered_project_changes_check_identity_before_mutation() {
     assert!(rx.try_recv().is_err());
     let id = s.edit_project(&draft, "Other", false).unwrap();
     assert!(s.edit_project(&draft, "Again", false).is_err());
-    let check = rx.recv().unwrap();
+    let check = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(check["method"], "project/read");
     response(
         &mut s,
@@ -2814,14 +2830,14 @@ fn registered_project_changes_check_identity_before_mutation() {
     let result = s.projects.take_result().unwrap();
     assert_eq!(result.0, id);
     assert!(result.1.is_err());
-    let reload = rx.recv().unwrap();
+    let reload = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(reload["method"], "project/list");
     assert!(rx.try_recv().is_err());
     response(&mut s, &reload, json!({"data":[original]}));
     let _ = s.edit_project(&draft, "", true).unwrap();
-    let check = rx.recv().unwrap();
+    let check = rx.recv_timeout(TEST_WAIT).unwrap();
     response(&mut s, &check, json!({"project":original}));
-    let delete = rx.recv().unwrap();
+    let delete = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(delete["method"], "project/delete");
     assert_eq!(delete["params"], json!({"projectId":"q"}));
     response(&mut s, &delete, json!({}));
@@ -2843,7 +2859,7 @@ fn separate_review_starts_read_only_and_never_consumes_the_source_draft() {
     assert_ne!(s.active, "parent");
     assert_eq!(s.chats["parent"].draft.text, "My draft");
     assert!(!s.chats["parent"].busy());
-    let first = rx.recv().unwrap();
+    let first = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(first["method"], "thread/start");
     assert_eq!(first["params"]["sandbox"], "read-only");
     response(
@@ -2851,7 +2867,7 @@ fn separate_review_starts_read_only_and_never_consumes_the_source_draft() {
         &first,
         json!({"thread":{"id":"review","cwd":DEFAULT_PROJECT}}),
     );
-    let review = rx.recv().unwrap();
+    let review = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(review["method"], "review/start");
     assert_eq!(review["params"]["threadId"], "review");
     assert_eq!(review["params"]["delivery"], "inline");
@@ -2921,7 +2937,7 @@ fn speed_follows_explicit_selection_on_new_turns_only() {
     assert!(s.set_speed(Some("priority")));
     s.chat_mut().draft.text = "submit".to_string();
     s.submit();
-    let create = rx.recv().unwrap();
+    let create = rx.recv_timeout(TEST_WAIT).unwrap();
     assert!(create["params"].get("serviceTier").is_none());
     assert!(s.set_speed(Some("ultrafast")));
     response(
@@ -2929,14 +2945,14 @@ fn speed_follows_explicit_selection_on_new_turns_only() {
         &create,
         json!({"thread":{"id":"test-speed"},"serviceTier":"default"}),
     );
-    let turn = rx.recv().unwrap();
+    let turn = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(turn["params"]["serviceTierForTurn"], "priority");
     assert!(turn["params"].get("serviceTier").is_none());
     assert_eq!(s.speed_label(), "Ultrafast");
     response(&mut s, &turn, json!({"turn":{"id":"t"}}));
     s.chat_mut().draft.text = "steer".into();
     s.submit();
-    let steer = rx.recv().unwrap();
+    let steer = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(steer["method"], "turn/steer");
     assert!(steer["params"].get("serviceTierForTurn").is_none());
     s.choose_model("basic".into());
@@ -2994,7 +3010,7 @@ fn asynchronous_questions_send_a_batch_without_leaking_or_overwriting_drafts() {
     assert!(s.send_answers(&slot, &first, &turn));
     assert_eq!(s.chat().draft, kept);
     assert!(!s.send_answers(&slot, &first, &turn));
-    let steer = rx.recv().unwrap();
+    let steer = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(steer["method"], "turn/steer");
     assert_eq!(steer["params"]["expectedTurnId"], "run");
     let payload = &steer["params"]["input"];
@@ -3022,7 +3038,7 @@ fn asynchronous_questions_send_a_batch_without_leaking_or_overwriting_drafts() {
     assert!(!s.send_answers(&slot, &first, &turn));
     assert!(rx.try_recv().is_err());
     assert!(s.send_answers(&slot, &first, &None));
-    let follow = rx.recv().unwrap();
+    let follow = rx.recv_timeout(TEST_WAIT).unwrap();
     assert_eq!(follow["method"], "turn/start");
     response(&mut s, &follow, json!({"turn":{"id":"new"}}));
     assert!(s.chat().active_prompt().is_none());
@@ -3099,7 +3115,7 @@ fn edit_sends_once_after_verifying_history_or_keeps_a_draft() {
         let slot = s.chat().draft_id.clone();
         assert!(s.send_edit(&slot, "a/u", "hello", "replacement"));
         assert!(!s.send_edit(&slot, "a/u", "hello", "other"));
-        let req = rx.recv().unwrap();
+        let req = rx.recv_timeout(TEST_WAIT).unwrap();
         assert_eq!(req["method"], "thread/fork");
         assert_eq!(req["params"]["beforeTurnId"], "a");
         assert_eq!(req["params"]["sandbox"], "workspace-write");
@@ -3133,7 +3149,7 @@ fn edit_sends_once_after_verifying_history_or_keeps_a_draft() {
             assert!(rx.try_recv().is_err());
             continue;
         }
-        let req = rx.recv().unwrap();
+        let req = rx.recv_timeout(TEST_WAIT).unwrap();
         assert_eq!(req["method"], "thread/turns/list");
         if case == "switch_back" {
             s.switch("source".into(), true)
@@ -3156,7 +3172,7 @@ fn edit_sends_once_after_verifying_history_or_keeps_a_draft() {
         response(&mut s, &req, result.clone());
         response(&mut s, &req, result);
         if case == "normal" {
-            let turn = rx.recv().unwrap();
+            let turn = rx.recv_timeout(TEST_WAIT).unwrap();
             assert_eq!(turn["method"], "turn/start");
             assert_eq!(turn["params"]["threadId"], "branch");
             assert_eq!(turn["params"]["input"][0]["text"], "replacement");

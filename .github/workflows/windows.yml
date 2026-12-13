@@ -33,7 +33,7 @@ jobs:
             $drive = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\desktop-volume"
             subst D: $drive.FullName
           }
-          New-Item -ItemType Directory -Force D:\CodexRust\work | Out-Null
+          New-Item -ItemType Directory -Force -Path D:\CodexRust\work,D:\CodexRust\Projects,D:\CodexRust\data\tmp | Out-Null
           Copy-Item -LiteralPath app -Destination D:\CodexRust\app -Recurse
           Copy-Item -LiteralPath dev.ps1 -Destination D:\CodexRust
           rustup component add rustfmt clippy
@@ -46,7 +46,12 @@ jobs:
         run: |
           . D:\CodexRust\dev.ps1
           cargo clippy --locked --all-targets -- -D warnings
+      - name: Compile test binaries
+        run: |
+          . D:\CodexRust\dev.ps1
+          cargo test --locked --offline --no-run
       - name: Run offline unit tests
+        timeout-minutes: 5
         run: |
           . D:\CodexRust\dev.ps1
           cargo test --locked --offline
