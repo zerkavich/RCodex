@@ -1,0 +1,346 @@
+{
+  "scenario": "window",
+  "version": "0.2.0",
+  "dateUtc": "2026-12-13",
+  "samples": 30,
+  "requestedIntervalMs": 1000,
+  "summary": {
+    "desktopWorkingSetMiB": {
+      "min": 62.14,
+      "median": 62.59,
+      "max": 62.82
+    },
+    "desktopPrivateMiB": {
+      "min": 35.06,
+      "median": 35.74,
+      "max": 35.78
+    },
+    "treeWorkingSetMiB": {
+      "min": 140.41,
+      "median": 140.87,
+      "max": 141.09
+    },
+    "treePrivateMiB": {
+      "min": 70.83,
+      "median": 71.52,
+      "max": 71.55
+    },
+    "processes": {
+      "min": 3,
+      "median": 3.0,
+      "max": 3
+    },
+    "cliProcesses": {
+      "min": 1,
+      "median": 1.0,
+      "max": 1
+    },
+    "webviewProcesses": {
+      "min": 0,
+      "median": 0.0,
+      "max": 0
+    }
+  },
+  "readings": [
+    {
+      "elapsedMs": 397,
+      "desktopWorkingSetMiB": 62.82,
+      "desktopPrivateMiB": 35.78,
+      "treeWorkingSetMiB": 141.09,
+      "treePrivateMiB": 71.55,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 1235,
+      "desktopWorkingSetMiB": 62.55,
+      "desktopPrivateMiB": 35.7,
+      "treeWorkingSetMiB": 140.82,
+      "treePrivateMiB": 71.48,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 2244,
+      "desktopWorkingSetMiB": 62.59,
+      "desktopPrivateMiB": 35.74,
+      "treeWorkingSetMiB": 140.86,
+      "treePrivateMiB": 71.52,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 3244,
+      "desktopWorkingSetMiB": 62.54,
+      "desktopPrivateMiB": 35.69,
+      "treeWorkingSetMiB": 140.81,
+      "treePrivateMiB": 71.46,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 4283,
+      "desktopWorkingSetMiB": 62.56,
+      "desktopPrivateMiB": 35.71,
+      "treeWorkingSetMiB": 140.83,
+      "treePrivateMiB": 71.48,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 5239,
+      "desktopWorkingSetMiB": 62.73,
+      "desktopPrivateMiB": 35.69,
+      "treeWorkingSetMiB": 141.0,
+      "treePrivateMiB": 71.46,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 6271,
+      "desktopWorkingSetMiB": 62.59,
+      "desktopPrivateMiB": 35.73,
+      "treeWorkingSetMiB": 140.86,
+      "treePrivateMiB": 71.51,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 7230,
+      "desktopWorkingSetMiB": 62.59,
+      "desktopPrivateMiB": 35.74,
+      "treeWorkingSetMiB": 140.86,
+      "treePrivateMiB": 71.52,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 8242,
+      "desktopWorkingSetMiB": 62.54,
+      "desktopPrivateMiB": 35.68,
+      "treeWorkingSetMiB": 140.8,
+      "treePrivateMiB": 71.46,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 9218,
+      "desktopWorkingSetMiB": 62.58,
+      "desktopPrivateMiB": 35.71,
+      "treeWorkingSetMiB": 140.87,
+      "treePrivateMiB": 71.53,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 10270,
+      "desktopWorkingSetMiB": 62.55,
+      "desktopPrivateMiB": 35.69,
+      "treeWorkingSetMiB": 140.82,
+      "treePrivateMiB": 71.46,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 11273,
+      "desktopWorkingSetMiB": 62.14,
+      "desktopPrivateMiB": 35.06,
+      "treeWorkingSetMiB": 140.41,
+      "treePrivateMiB": 70.83,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 12253,
+      "desktopWorkingSetMiB": 62.82,
+      "desktopPrivateMiB": 35.77,
+      "treeWorkingSetMiB": 141.09,
+      "treePrivateMiB": 71.54,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 13271,
+      "desktopWorkingSetMiB": 62.81,
+      "desktopPrivateMiB": 35.76,
+      "treeWorkingSetMiB": 141.08,
+      "treePrivateMiB": 71.53,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 14279,
+      "desktopWorkingSetMiB": 62.82,
+      "desktopPrivateMiB": 35.77,
+      "treeWorkingSetMiB": 141.09,
+      "treePrivateMiB": 71.54,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 15217,
+      "desktopWorkingSetMiB": 62.81,
+      "desktopPrivateMiB": 35.76,
+      "treeWorkingSetMiB": 141.08,
+      "treePrivateMiB": 71.53,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 16244,
+      "desktopWorkingSetMiB": 62.82,
+      "desktopPrivateMiB": 35.77,
+      "treeWorkingSetMiB": 141.09,
+      "treePrivateMiB": 71.54,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 17248,
+      "desktopWorkingSetMiB": 62.8,
+      "desktopPrivateMiB": 35.75,
+      "treeWorkingSetMiB": 141.07,
+      "treePrivateMiB": 71.52,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 18223,
+      "desktopWorkingSetMiB": 62.81,
+      "desktopPrivateMiB": 35.76,
+      "treeWorkingSetMiB": 141.08,
+      "treePrivateMiB": 71.53,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 19218,
+      "desktopWorkingSetMiB": 62.8,
+      "desktopPrivateMiB": 35.75,
+      "treeWorkingSetMiB": 141.07,
+      "treePrivateMiB": 71.52,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 20243,
+      "desktopWorkingSetMiB": 62.81,
+      "desktopPrivateMiB": 35.76,
+      "treeWorkingSetMiB": 141.08,
+      "treePrivateMiB": 71.53,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 21220,
+      "desktopWorkingSetMiB": 62.8,
+      "desktopPrivateMiB": 35.75,
+      "treeWorkingSetMiB": 141.08,
+      "treePrivateMiB": 71.52,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 22226,
+      "desktopWorkingSetMiB": 62.81,
+      "desktopPrivateMiB": 35.76,
+      "treeWorkingSetMiB": 141.08,
+      "treePrivateMiB": 71.53,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 23226,
+      "desktopWorkingSetMiB": 62.8,
+      "desktopPrivateMiB": 35.76,
+      "treeWorkingSetMiB": 141.07,
+      "treePrivateMiB": 71.53,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 24205,
+      "desktopWorkingSetMiB": 62.54,
+      "desktopPrivateMiB": 35.7,
+      "treeWorkingSetMiB": 140.81,
+      "treePrivateMiB": 71.47,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 25211,
+      "desktopWorkingSetMiB": 62.56,
+      "desktopPrivateMiB": 35.73,
+      "treeWorkingSetMiB": 140.83,
+      "treePrivateMiB": 71.5,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 26223,
+      "desktopWorkingSetMiB": 62.53,
+      "desktopPrivateMiB": 35.7,
+      "treeWorkingSetMiB": 140.8,
+      "treePrivateMiB": 71.46,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 27218,
+      "desktopWorkingSetMiB": 62.57,
+      "desktopPrivateMiB": 35.74,
+      "treeWorkingSetMiB": 140.85,
+      "treePrivateMiB": 71.51,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 28227,
+      "desktopWorkingSetMiB": 62.51,
+      "desktopPrivateMiB": 35.68,
+      "treeWorkingSetMiB": 140.79,
+      "treePrivateMiB": 71.45,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    },
+    {
+      "elapsedMs": 29213,
+      "desktopWorkingSetMiB": 62.53,
+      "desktopPrivateMiB": 35.7,
+      "treeWorkingSetMiB": 140.8,
+      "treePrivateMiB": 71.46,
+      "processes": 3,
+      "cliProcesses": 1,
+      "webviewProcesses": 0
+    }
+  ]
+}

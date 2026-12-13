@@ -44,11 +44,18 @@ The release is unsigned. Compare the downloaded file’s SHA-256 with the releas
 | --- | --- |
 | ![Side-by-side diff](docs/images/review.png) | ![Find text in the embedded terminal](docs/images/terminal.png) |
 
-The separate **desktop tour** ZIP includes a 43-second recording, 35 sample screenshots, and interactive layout and motion viewers. Extract the folder and open `index.html` locally.
+The separate **desktop tour** ZIP was recorded with version 0.1.0, before the new icon. It includes a 43-second recording, 35 sample screenshots, and interactive layout and motion viewers. Extract it under `D:\CodexRust` and open `Screenshots\index.html` locally.
 
 ## Memory use
 
-The included [RAM sampler](measure-ram.ps1) reports working set and private bytes for both the desktop and its process tree. It also counts CLI and WebView2 processes.
+The v0.2.0 Windows x64 release was sampled 30 times at one-second intervals with the signed-in window idle, no active turn and no WebView2 process. Values are **MiB**. [Raw samples and method](docs/checks/README.md#memory)
+
+| Scope | Median working set | Working set range | Median private bytes |
+| --- | ---: | ---: | ---: |
+| Desktop alone | **62.59** | 62.14–62.82 | 35.74 |
+| Desktop with descendants, including the CLI | **140.87** | 140.41–141.09 | 71.52 |
+
+The second row includes the first. A sum of working sets can count shared pages more than once. Private bytes measure committed memory. Browser tabs, terminals, and active agent work can change these numbers.
 
 Measure a running release from PowerShell. With multiple copies open, pass `-ProcessId` to select one. The JSON records memory, timing and process counts without saving chat text, account details, window titles or process arguments.
 
@@ -72,7 +79,14 @@ Set-Location D:\CodexRust
 
 ## Tests
 
-The Windows workflow checks formatting, lint, unit tests and compilation. Additional scripts exercise the installed CLI, two window widths and motion curves.
+| Local checks on Windows x64, v0.2.0 | Result |
+| --- | --- |
+| [Rust tests and isolated Codex CLI](docs/checks/unit.txt) | 170 unit tests and 1 CLI integration test passed |
+| [Compact window](docs/checks/ui-520.json) | 434 checks passed at 520 logical pixels |
+| [Wide window](docs/checks/ui-1300.json) | 434 checks passed at 1300 logical pixels |
+| Rustfmt and Clippy | Passed with warnings treated as errors in Clippy |
+
+[Verification notes](docs/checks/README.md) include the reruns and scope of the earlier motion and layout comparisons. [Windows CI](https://github.com/zackmsa777-a11y/codex-rust/actions/workflows/windows.yml) checks formatting, lint, unit tests and compilation.
 
 ```powershell
 .\test.ps1 -SkipServer
@@ -93,5 +107,7 @@ The CLI test uses an isolated profile and a loopback responder. The interface ch
 | [docs/checks](docs/checks) | Verification records and measurement data |
 | [AGENTS.md](AGENTS.md) | Development and validation instructions |
 | [Third-party notices](THIRD_PARTY_NOTICES.md) | Dependencies, upstream licenses and attribution |
+
+The copper gear surrounds the [OpenAI mark from Bootstrap Icons](https://icons.getbootstrap.com/icons/openai/) ([MIT](licenses/bootstrap-icons.txt)). See it in the [About window](docs/images/about.png).
 
 The original desktop application, account files and privately captured reference images are excluded. The independent sources have no additional project-wide license grant. Third-party components retain their respective licenses.
