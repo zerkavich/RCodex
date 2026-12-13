@@ -1,0 +1,957 @@
+pub mod agents;
+pub mod alerts;
+mod approval;
+pub mod commands;
+pub mod edits;
+mod form;
+pub mod order;
+pub mod picture;
+mod queue;
+pub mod replies;
+mod review;
+pub mod sources;
+pub mod speed;
+use crate::transport::{DATA, DEFAULT_PROJECT};
+pub use form::{Form, FormAction};
+pub use queue::{Queue, Queued};
+pub use review::ReviewKind;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    fs,
+    path::Path,
+    time::Instant,
+};
+
+pub fn s<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+pub fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v.get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+}
+pub fn truncate(text: &str, n: usize) -> String {
+    let mut chars = text.chars();
+    let mut short: String = chars.by_ref().take(n).collect();
+    if chars.next().is_some() {
+        short.push('…')
+    }
+    short
+}
+pub fn one_line(v: &str, limit: usize) -> String {
+    truncate(
+        &v.split_whitespace()
+            .take(limit)
+            .collect::<Vec<_>>()
+            .join(" "),
+        limit,
+    )
+}
+pub fn file_name(path: &str) -> String {
+    Path::new(path)
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
+}
+pub fn effort_label(s: &str) -> String {
+    match s {
+        "low" => "Light".into(),
+        "xhigh" => "Extra High".into(),
+        "" => "Default".into(),
+        s => {
+            let mut c = s.chars();
+            c.next().unwrap().to_uppercase().to_string() + c.as_str()
+        }
+    }
+}
+pub fn display_model(id: &str) -> String {
+    let mut parts = id.split('-');
+    if parts.next() == Some("gpt") {
+        let number = parts.next().unwrap_or_default();
+        let rest = parts.map(effort_label).collect::<Vec<_>>().join(" ");
+        format!("GPT-{number} {rest}").trim().to_string()
+    } else if id.is_empty() {
+        "Model".into()
+    } else {
+        id.to_owned()
+    }
+}
+mod folders;
+pub use folders::is_scratch as projectless;
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Fonts {
+    pub interface: String,
+    pub content: String,
+    pub code: String,
+    pub size: u8,
+}
+impl Default for Fonts {
+    fn default() -> Self {
+        Self {
+            interface: String::new(),
+            content: String::new(),
+            code: String::new(),
+            size: 13,
+        }
+    }
+}
+impl Fonts {
+    pub fn ui(&self) -> gpui::SharedString {
+        if self.interface.is_empty() {
+            "Segoe UI".into()
+        } else {
+            self.interface.clone().into()
+        }
+    }
+    pub fn mono(&self) -> gpui::SharedString {
+        if self.code.is_empty() {
+            "Consolas".into()
+        } else {
+            self.code.clone().into()
+        }
+    }
+    pub fn body(&self) -> gpui::SharedString {
+        if self.content.is_empty() {
+            self.ui()
+        } else {
+            self.content.clone().into()
+        }
+    }
+    pub fn scale(&self) -> f32 {
+        self.size as f32 / 13.
+    }
+    fn sanitize(&mut self) {
+        self.size = self.size.clamp(10, 18);
+        for field in [&mut self.interface, &mut self.content, &mut self.code] {
+            if field.len() > 192
+                || field.starts_with(['@', '.'])
+                || field.chars().any(char::is_control)
+            {
+                field.clear()
+            }
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub markdown_view: crate::workspace::preview::Mode,
+    pub predictions: bool,
+    pub chats_folder: String,
+    pub full_default: bool,
+    pub detached_review: bool,
+    pub fonts: Fonts,
+    pub alerts: alerts::Preferences,
+    pub shortcuts: crate::keymap::Assignments,
+    pub remember_window: bool,
+    pub remember_last: bool,
+    pub placement: Option<crate::placement::Placement>,
+    pub remember_tabs: bool,
+    pub bookmarks_bar: crate::browser::library::Bar,
+    pub new_tab_tools: Vec<String>,
+    pub show_context: bool,
+    pub focus_refresh: bool,
+    pub remember_drafts: bool,
+    pub queue_default: bool,
+    pub system_theme: bool,
+    pub grayscale: bool,
+    pub default_plan: bool,
+    pub default_read_only: bool,
+    pub diff_symbols: bool,
+    pub internal_links: bool,
+    pub sidebar: f32,
+    pub right: f32,
+    pub sidebar_hidden: bool,
+    pub projects: Vec<String>,
+    pub diff_mode: crate::workspace::diff_layout::Mode,
+    pub diff_wrap: bool,
+    pub order: order::Order,
+    pub activity_priority: bool,
+    pub activity_pins: bool,
+    pub pinned: Vec<String>,
+    pub collapsed: HashSet<String>,
+    pub hidden: HashSet<String>,
+    pub model: String,
+    pub effort: String,
+    pub zoom: f32,
+    pub show_projects: bool,
+    pub account_name: String,
+    pub dot_name: String,
+    pub show_dot: bool,
+    pub limit_project_threads: usize,
+    pub word_wrap: bool,
+    pub accent: u32,
+    pub light: bool,
+    pub send_enter: bool,
+    pub ctrl_multiline: bool,
+    pub compact_tools: bool,
+    pub reduce_motion: bool,
+    pub show_times: bool,
+    pub newest_first: bool,
+    pub show_work: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            markdown_view: Default::default(),
+            predictions: false,
+            chats_folder: String::new(),
+            full_default: false,
+            detached_review: false,
+            fonts: Default::default(),
+            alerts: Default::default(),
+            diff_mode: Default::default(),
+            diff_wrap: true,
+            order: Default::default(),
+            activity_priority: true,
+            activity_pins: true,
+            shortcuts: Default::default(),
+            remember_window: true,
+            remember_last: false,
+            placement: None,
+            remember_tabs: false,
+            bookmarks_bar: Default::default(),
+            new_tab_tools: Vec::new(),
+            show_context: true,
+            focus_refresh: true,
+            remember_drafts: true,
+            queue_default: false,
+            system_theme: false,
+            grayscale: true,
+            default_plan: false,
+            default_read_only: false,
+            diff_symbols: true,
+            internal_links: true,
+            sidebar: 405.,
+            right: 649.,
+            sidebar_hidden: false,
+            projects: vec![],
+            pinned: vec![],
+            collapsed: HashSet::new(),
+            hidden: HashSet::new(),
+            model: String::new(),
+            effort: String::new(),
+            zoom: 1.,
+            show_projects: true,
+            account_name: String::new(),
+            dot_name: "Dot".into(),
+            show_dot: true,
+            limit_project_threads: 8,
+            word_wrap: true,
+            accent: 0x2c6732,
+            light: false,
+            send_enter: true,
+            ctrl_multiline: false,
+            compact_tools: true,
+            reduce_motion: false,
+            show_times: false,
+            newest_first: true,
+            show_work: true,
+        }
+    }
+}
+impl Settings {
+    pub fn enter_submits(&self, text: &str) -> bool {
+        self.send_enter && (!self.ctrl_multiline || !text.contains(['\n', '\r']))
+    }
+    pub fn enter_label(&self) -> &'static str {
+        if !self.send_enter {
+            "Ctrl+Enter always"
+        } else if self.ctrl_multiline {
+            "Ctrl+Enter for multiline prompts"
+        } else {
+            "Enter"
+        }
+    }
+    pub fn cycle_enter(&mut self) {
+        (self.send_enter, self.ctrl_multiline) = if !self.send_enter {
+            (true, false)
+        } else if self.ctrl_multiline {
+            (false, false)
+        } else {
+            (true, true)
+        }
+    }
+    pub fn load() -> Self {
+        let mut prefs: Self = fs::read(format!(r"{DATA}\preferences.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        crate::keymap::sanitize(&mut prefs.shortcuts);
+        prefs.fonts.sanitize();
+        prefs.sidebar = prefs.sidebar.clamp(240., 520.);
+        prefs.right = prefs.right.clamp(280., 1400.);
+        prefs.zoom = prefs.zoom.clamp(0.75, 1.5);
+        prefs.limit_project_threads = prefs.limit_project_threads.clamp(1, 50);
+        prefs
+    }
+    /// Apply just the fields that changed in this window. A resize cannot
+    /// silently undo a preference changed from a different window.
+    pub fn changes(&self, before: &Value, mut disk: Self) -> std::io::Result<Self> {
+        let current = serde_json::to_value(self)?;
+        let mut target = serde_json::to_value(&disk)?;
+        for (field, value) in current.as_object().unwrap() {
+            if before.get(field) != Some(value) {
+                target[field] = value.clone()
+            }
+        }
+        disk = serde_json::from_value(target)?;
+        Ok(disk)
+    }
+    pub fn save(&self) -> std::io::Result<()> {
+        let tmp = format!(r"{DATA}\preferences-{}.tmp", std::process::id());
+        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        fs::rename(tmp, format!(r"{DATA}\preferences.json"))
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct Model {
+    pub tiers: Vec<speed::Tier>,
+    pub default_tier: String,
+    pub id: String,
+    pub label: String,
+    pub efforts: Vec<String>,
+    pub default_effort: String,
+    pub is_default: bool,
+}
+impl Model {
+    pub fn parse(v: &Value) -> Self {
+        let id = s(v, "model");
+        Self {
+            tiers: speed::Tier::advertised(v),
+            default_tier: s(v, "defaultServiceTier").into(),
+            id: id.into(),
+            label: if id.starts_with("gpt-") {
+                display_model(id)
+            } else {
+                s(v, "displayName").into()
+            },
+            efforts: list(v, "supportedReasoningEfforts")
+                .iter()
+                .map(|a| s(a, "reasoningEffort").to_owned())
+                .collect(),
+            default_effort: s(v, "defaultReasoningEffort").into(),
+            is_default: v["isDefault"] == true,
+        }
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct Thread {
+    pub id: String,
+    pub title: String,
+    pub cwd: String,
+    pub updated: i64,
+    pub model: String,
+    pub effort: String,
+    pub project_id: String,
+    pub active: bool,
+    pub waiting: bool,
+    pub snippet: String,
+    pub section: String,
+    pub section_id: String,
+    pub archived: bool,
+    pub branch: String,
+}
+impl Thread {
+    pub fn set_status(&mut self, status: &Value) {
+        self.active = s(status, "type") == "active";
+        self.waiting = self.active && !list(status, "activeFlags").is_empty();
+    }
+    pub fn parse(v: &Value) -> Self {
+        let name = s(v, "name").trim();
+        let title = if !name.is_empty() {
+            one_line(name, 160)
+        } else if !s(v, "preview").is_empty() {
+            one_line(s(v, "preview"), 84)
+        } else {
+            "New chat".into()
+        };
+        Self {
+            id: s(v, "id").into(),
+            title,
+            cwd: s(v, "cwd").trim_start_matches(r"\\?\").into(),
+            updated: v["updatedAt"].as_i64().unwrap_or_default(),
+            model: s(v, "model").into(),
+            effort: s(v, "reasoningEffort").into(),
+            snippet: String::new(),
+            section: s(&v["section"], "name").into(),
+            section_id: s(&v["section"], "id").into(),
+            archived: false,
+            branch: s(&v["gitInfo"], "branch").into(),
+            project_id: s(v, "projectId").into(),
+            active: s(&v["status"], "type") == "active",
+            waiting: !list(&v["status"], "activeFlags").is_empty(),
+        }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Access {
+    ReadOnly,
+    #[default]
+    Workspace,
+    Full,
+}
+impl Access {
+    pub fn mode(&self) -> &'static str {
+        match self {
+            Self::ReadOnly => "read-only",
+            Self::Workspace => "workspace-write",
+            Self::Full => "danger-full-access",
+        }
+    }
+    pub fn title(&self) -> &'static str {
+        match self {
+            Self::ReadOnly => "Read only",
+            Self::Workspace => "Default permissions",
+            Self::Full => "Full access",
+        }
+    }
+    pub fn policy(&self) -> &'static str {
+        if *self == Self::Full {
+            "never"
+        } else {
+            "on-request"
+        }
+    }
+    pub fn sandbox(&self) -> Value {
+        match self {
+            Self::ReadOnly => json!({"type":"readOnly","networkAccess":false}),
+            Self::Workspace => {
+                json!({"type":"workspaceWrite","networkAccess":false,"writableRoots":[]})
+            }
+            Self::Full => json!({"type":"dangerFullAccess"}),
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Agent,
+    Tool,
+    Reasoning,
+    Plan,
+    Error,
+    Info,
+}
+#[derive(Clone, Debug)]
+pub struct Message {
+    pub plain_user: bool,
+    pub linked_files: Vec<String>,
+    pub sources: Option<Box<sources::Context>>,
+    pub questions: Vec<replies::Prompt>,
+    pub replies: Vec<replies::Reply>,
+    pub id: String,
+    pub role: Role,
+    pub text: String,
+    pub detail: String,
+    pub running: bool,
+    pub failed: bool,
+    pub activity: commands::Category,
+    pub elapsed_ms: Option<u64>,
+    pub workers: Vec<agents::Worker>,
+    pub edits: Option<std::sync::Arc<edits::Set>>,
+    pub images: Vec<picture::Picture>,
+    pub command: Option<String>,
+    pub exit_code: Option<i64>,
+    pub output_revision: u64,
+}
+pub fn item_key(turn: &str, item: &str) -> String {
+    if turn.is_empty() || item.is_empty() {
+        item.to_owned()
+    } else {
+        format!("{turn}/{item}")
+    }
+}
+impl Message {
+    pub fn new(id: &str, role: Role, text: impl Into<String>) -> Self {
+        Self {
+            plain_user: false,
+            linked_files: vec![],
+            sources: None,
+            questions: vec![],
+            replies: vec![],
+            id: id.into(),
+            role,
+            text: text.into(),
+            detail: String::new(),
+            running: false,
+            failed: false,
+            activity: Default::default(),
+            elapsed_ms: None,
+            workers: vec![],
+            edits: None,
+            images: vec![],
+            command: None,
+            exit_code: None,
+            output_revision: 0,
+        }
+    }
+    // Keep the recent part of a stream, including the final error or exit summary.
+    // Drop a batch at a time so many tiny writes don't shift the buffer on every delta.
+    fn append_output(&mut self, chunk: &str) {
+        const CAP: usize = 96 * 1024;
+        const KEEP: usize = 80 * 1024;
+        const MARK: &str = "[… earlier output omitted …]\n";
+        if chunk.is_empty() {
+            return;
+        }
+        self.output_revision = self.output_revision.wrapping_add(1);
+        if self.detail.len().saturating_add(chunk.len()) > CAP {
+            if chunk.len() >= KEEP {
+                let tail = &chunk[chunk.ceil_char_boundary(chunk.len() - KEEP)..];
+                self.detail.clear();
+                self.detail.push_str(MARK);
+                self.detail.push_str(tail);
+                return;
+            }
+            let split = self
+                .detail
+                .ceil_char_boundary(self.detail.len() - (KEEP - chunk.len()));
+            self.detail.replace_range(..split, MARK);
+        }
+        self.detail.push_str(chunk);
+    }
+    pub fn parse(v: &Value) -> Option<Self> {
+        let id = s(v, "id");
+        let mut m = Self::new(id, Role::Tool, "");
+        m.running = matches!(s(v, "status"), "inProgress" | "running");
+        m.failed = matches!(s(v, "status"), "failed" | "declined" | "denied");
+        match s(v, "type") {
+            "userMessage" => {
+                m.role = Role::User;
+                let mut lines = vec![];
+                for part in list(v, "content") {
+                    match s(part, "type") {
+                        "text" => lines.push(s(part, "text").to_owned()),
+                        "localImage" => {
+                            if picture::previewable(s(part, "path")) {
+                                m.images
+                                    .push(picture::Picture::Local(s(part, "path").into()));
+                            }
+                            lines.push(format!("▧ {}", file_name(s(part, "path"))))
+                        }
+                        "image" => {
+                            if m.images.len() < 12
+                                && let Some(pic) = picture::Picture::inline(s(part, "url"), false)
+                            {
+                                m.images.push(pic)
+                            }
+                            lines.push("▧ Image".into())
+                        }
+                        "audio" | "localAudio" => lines.push("Audio".into()),
+                        "skill" => lines.push(format!("{}{}", "$", s(part, "name"))),
+                        "mention" => lines.push(format!("@{}", s(part, "name"))),
+                        _ => {}
+                    }
+                }
+                m.text = lines.join("\n");
+                m.plain_user = matches!(list(v,"content"),[item] if s(item,"type")=="text"&&list(item,"text_elements").is_empty()&&list(item,"textElements").is_empty())
+                    && !m.text.contains("Referenced local file:");
+                if let Some(replies) = replies::Reply::read(&m.text) {
+                    m.plain_user = false;
+                    m.text = replies::Reply::display(&replies);
+                    m.replies = replies;
+                }
+            }
+            "agentMessage" => {
+                m.role = Role::Agent;
+                m.text = s(v, "text").into();
+                m.questions = replies::Prompt::read(v);
+                if matches!(s(v, "phase"), "" | "final_answer") && !m.running {
+                    m.linked_files = crate::workspace::resources::file_links(&m.text);
+                }
+            }
+            "plan" => {
+                m.role = Role::Plan;
+                m.text = s(v, "text").into();
+            }
+            "reasoning" => {
+                m.role = Role::Reasoning;
+                m.text = list(v, "summary")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if m.text.is_empty() {
+                    return None;
+                }
+            }
+            "commandExecution" => m.shell_item(v),
+            "fileChange" => m.changed_files(list(v, "changes")),
+            "mcpToolCall" | "dynamicToolCall" | "functionCallOutput" => m.tool_result(v),
+            "sleep" => {
+                let ms = v["durationMs"].as_u64().unwrap_or(0);
+                m.text = if ms >= 1000 {
+                    format!("Waited {}s", ms / 1000)
+                } else {
+                    format!("Waited {ms}ms")
+                };
+                m.detail = "Paused between checks".into()
+            }
+            "collabAgentToolCall" | "subAgentActivity" => m.record_workers(v),
+            "webSearch" => m.web_search(v),
+            "imageView" => {
+                m.text = format!("Viewed {}", file_name(s(v, "path")));
+                m.detail = s(v, "path").into();
+                if picture::previewable(&m.detail) {
+                    m.images.push(picture::Picture::Local(m.detail.clone()))
+                }
+            }
+            "imageGeneration" => m.generated(v),
+            "contextCompaction" => {
+                m.role = Role::Info;
+                m.text = "Context automatically compacted".into();
+            }
+            "enteredReviewMode" => {
+                m.role = Role::Info;
+                m.text = format!("Reviewing {}", s(v, "review"))
+            }
+            "exitedReviewMode" => {
+                m.role = Role::Tool;
+                m.text = "Review complete".into();
+                m.detail = s(v, "review").into();
+            }
+            _ => return None,
+        }
+        Some(m)
+    }
+}
+
+/// The list and Find must agree on the position of each visible item.
+pub fn timeline_runs(
+    messages: &[Message],
+    start: usize,
+    show_work: bool,
+) -> Vec<std::ops::Range<usize>> {
+    let mut runs = Vec::new();
+    let mut index = start;
+    while index < messages.len() {
+        let m = &messages[index];
+        if (!show_work && m.images.is_empty() && matches!(m.role, Role::Tool | Role::Reasoning))
+            || (m.text.trim().is_empty() && m.questions.is_empty() && m.images.is_empty())
+        {
+            index += 1;
+            continue;
+        }
+        let from = index;
+        index += 1;
+        if m.command.is_some() {
+            while index < messages.len() && messages[index].command.is_some() {
+                index += 1
+            }
+        }
+        runs.push(from..index)
+    }
+    runs
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Draft {
+    pub text: String,
+    pub files: Vec<String>,
+    pub skills: Vec<(String, String)>,
+}
+impl Draft {
+    pub fn empty(&self) -> bool {
+        self.text.trim().is_empty() && self.files.is_empty() && self.skills.is_empty()
+    }
+    pub fn input(&self) -> Value {
+        let mut content = vec![];
+        let mut text = self.text.trim().to_string();
+        for file in &self.files {
+            let ext = Path::new(file)
+                .extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
+            if matches!(
+                ext.as_str(),
+                "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp"
+            ) {
+                content.push(json!({"type":"localImage","path":file}));
+            } else if matches!(ext.as_str(), "wav" | "mp3" | "m4a" | "ogg" | "flac") {
+                content.push(json!({"type":"localAudio","path":file}));
+            } else {
+                text.push_str(&format!("\n\nReferenced local file: {file}"))
+            }
+        }
+        if !text.is_empty() {
+            content.insert(0, json!({"type":"text","text":text,"text_elements":[]}))
+        }
+        for (name, path) in &self.skills {
+            let kind = if path.starts_with("app://") || path.starts_with("plugin://") {
+                "mention"
+            } else {
+                "skill"
+            };
+            content.push(json!({"type":kind,"name":name,"path":path}))
+        }
+        Value::Array(content)
+    }
+}
+#[derive(Debug)]
+pub struct Question {
+    pub form: Option<Form>,
+    pub id: Value,
+    pub method: String,
+    pub params: Value,
+    pub index: usize,
+    pub answers: HashMap<String, Value>,
+}
+impl Question {
+    pub fn item(&self) -> &Value {
+        &self.params["questions"][self.index]
+    }
+    pub fn describe(&self) -> (String, String) {
+        let p = &self.params;
+        let server = s(p, "serverName");
+        let name = if server.is_empty() {
+            "Connected tool"
+        } else {
+            server
+        };
+        let message = if !s(p, "message").is_empty() {
+            s(p, "message")
+        } else {
+            s(p, "description")
+        };
+        (format!("{name} needs your input"), message.into())
+    }
+    pub fn decision(&self, yes: bool) -> Value {
+        match self.method.as_str() {
+            "execCommandApproval" | "applyPatchApproval" => {
+                json!({"decision":if yes{"approved"}else{"denied"}})
+            }
+            "item/permissions/requestApproval" => {
+                json!({"permissions":if yes{self.params["permissions"].clone()}else{json!({})},"scope":"turn"})
+            }
+            "item/tool/requestUserInput" => json!({"answers":self.answers}),
+            "mcpServer/elicitation/request" => {
+                if yes && self.can_accept() {
+                    json!({"action":"accept","content":self.form.as_ref().map(|f|&f.values),"_meta":null})
+                } else {
+                    json!({"action":"decline","content":null,"_meta":null})
+                }
+            }
+            "item/commandExecution/requestApproval"
+                if !yes
+                    && !list(&self.params, "availableDecisions").is_empty()
+                    && !list(&self.params, "availableDecisions")
+                        .iter()
+                        .any(|d| d == "decline") =>
+            {
+                json!({"decision":"cancel"})
+            }
+            _ => json!({"decision":if yes{"accept"}else{"decline"}}),
+        }
+    }
+}
+pub type RequestKey = (String, Value, usize);
+
+#[derive(Debug, Clone)]
+pub struct Submission {
+    pub speed: Option<String>,
+    pub model: String,
+    pub effort: String,
+    pub cwd: String,
+    pub access: Access,
+    pub planning: Option<bool>,
+}
+#[derive(Debug, Default, Clone)]
+pub struct Goal {
+    pub objective: String,
+    pub status: String,
+    pub tokens: u64,
+    pub seconds: u64,
+    pub budget: Option<u64>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Temporary {
+    Scratch,
+    Side { parent: String, number: u32 },
+}
+#[derive(Debug, Default)]
+pub struct Chat {
+    pub answers: replies::Answers,
+    pub speed: speed::Choice,
+    pub suggestion: crate::session::Suggestion,
+    pub temporary: Option<Temporary>,
+    pub timeline_revision: u64,
+    pub draft_id: String,
+    pub preparing_plan: bool,
+    pub review_turn: bool,
+    pub pending_review: Option<Value>,
+    pub queue: Queue,
+    pub planning: Option<bool>,
+    pub goal: Option<Goal>,
+    pub goal_pending: bool,
+    pub goal_version: u64,
+    pub goal_error: Option<String>,
+    pub submission: Option<Submission>,
+    pub last_finished: Option<String>,
+    pub visible_messages: usize,
+    pub info: Thread,
+    pub messages: Vec<Message>,
+    pub draft: Draft,
+    pub sending: Option<Draft>,
+    pub loaded: bool,
+    pub loading: bool,
+    pub resumed: bool,
+    pub older: Option<String>,
+    pub turn: Option<String>,
+    pub started: Option<Instant>,
+    pub access: Access,
+    pub requests: VecDeque<Question>,
+    pub expanded: HashSet<String>,
+    pub diff: String,
+    pub usage: (u64, u64),
+    pub notice: Option<String>,
+    pub plan: Vec<(String, bool)>,
+    pub cancel_requested: bool,
+    pub unread: bool,
+    pub scroll_y: f32,
+    pub auto_scroll: bool,
+    pub draft_version: u64,
+}
+impl Chat {
+    pub fn side_parent(&self) -> Option<&str> {
+        match &self.temporary {
+            Some(Temporary::Side { parent, .. }) => Some(parent),
+            _ => None,
+        }
+    }
+    pub fn update_goal(&mut self, v: &Value) {
+        self.goal_version = self.goal_version.wrapping_add(1);
+        self.goal_error = None;
+        self.goal = (!v.is_null() && !s(v, "objective").is_empty()).then(|| Goal {
+            objective: s(v, "objective").into(),
+            status: s(v, "status").into(),
+            tokens: v["tokensUsed"].as_u64().unwrap_or(0),
+            seconds: v["timeUsedSeconds"].as_u64().unwrap_or(0),
+            budget: v["tokenBudget"].as_u64(),
+        })
+    }
+    pub fn new(info: Thread) -> Self {
+        Self {
+            info,
+            draft_id: uuid::Uuid::new_v4().to_string(),
+            auto_scroll: true,
+            visible_messages: 80,
+            ..Self::default()
+        }
+    }
+    pub fn busy(&self) -> bool {
+        self.sending.is_some()
+            || self.turn.is_some()
+            || self.pending_review.is_some()
+            || self.queue.dispatching
+    }
+    pub fn push(&mut self, m: Message) {
+        self.timeline_revision += 1;
+        if let Some(old) = self
+            .messages
+            .iter_mut()
+            .rev()
+            .find(|v| v.id == m.id && !m.id.is_empty())
+        {
+            let mut m = m;
+            m.output_revision = old.output_revision.wrapping_add(1);
+            if m.detail.is_empty() {
+                m.detail = std::mem::take(&mut old.detail)
+            }
+            if m.questions.is_empty() && m.role == Role::Agent {
+                m.questions = std::mem::take(&mut old.questions)
+            }
+            *old = m
+        } else {
+            self.messages.push(m)
+        }
+    }
+    pub fn delta(&mut self, id: &str, role: Role, delta: &str) {
+        self.timeline_revision += 1;
+        if let Some(msg) = self.messages.iter_mut().rev().find(|m| m.id == id) {
+            if role == Role::Tool {
+                msg.append_output(delta)
+            } else {
+                msg.text.push_str(delta)
+            }
+        } else if role != Role::Tool {
+            self.messages.push(Message::new(id, role, delta))
+        }
+    }
+    pub fn merge_older(&mut self, resp: &Value) {
+        self.timeline_revision += 1;
+        let mut more = Vec::new();
+        let mut seen: HashSet<_> = self.messages.iter().map(|m| m.id.clone()).collect();
+        for turn in list(resp, "data").iter().rev() {
+            for item in list(turn, "items") {
+                if let Some(mut msg) = Message::parse(item) {
+                    msg.id = item_key(s(turn, "id"), &msg.id);
+                    if msg.id.is_empty() || seen.insert(msg.id.clone()) {
+                        more.push(msg)
+                    }
+                }
+            }
+            if turn["status"] == "failed" {
+                let err = s(&turn["error"], "message");
+                if !err.is_empty() {
+                    let id = format!("failed-{}", s(turn, "id"));
+                    if seen.insert(id.clone()) {
+                        more.push(Message::new(&id, Role::Error, err))
+                    }
+                }
+            } else if turn["status"] == "interrupted" {
+                let id = format!("interrupted-{}", s(turn, "id"));
+                if seen.insert(id.clone()) {
+                    more.push(Message::new(&id, Role::Info, "Turn interrupted"))
+                }
+            }
+        }
+        if self.loaded {
+            self.visible_messages += more.len()
+        }
+        more.append(&mut self.messages);
+        self.messages = more;
+        self.older = resp["nextCursor"].as_str().map(Into::into);
+        self.loaded = true;
+        self.loading = false;
+    }
+    pub fn restore_draft(&mut self, mut d: Draft) {
+        if !self.draft.empty() {
+            d.text.push_str(&format!("\n{}", self.draft.text));
+            d.files.append(&mut self.draft.files);
+            d.skills.append(&mut self.draft.skills);
+        }
+        self.draft = d;
+        self.draft_version += 1;
+    }
+    pub fn reset_queue(&mut self) {
+        if let Some(draft) = self.queue.reset() {
+            self.restore_draft(draft);
+            self.notice =
+                Some("Delivery was not confirmed. Check the queue before sending again.".into())
+        }
+    }
+    pub fn fail(&mut self, msg: String) {
+        self.notice = Some(msg);
+        self.preparing_plan = false;
+        self.submission = None;
+        self.pending_review = None;
+        if !self.answers.sending.is_empty() {
+            self.answers.sending.clear();
+            self.sending = None;
+        } else if let Some(d) = self.sending.take() {
+            self.restore_draft(d)
+        }
+        if self.turn.is_none() {
+            self.started = None
+        }
+        self.cancel_requested = false;
+        self.loading = false;
+    }
+}

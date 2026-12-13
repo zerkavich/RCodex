@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256" role="img" aria-label="Codex Rust">
+  <title>Codex Rust</title>
+  <defs>
+    <linearGradient id="copper" x1="25%" y1="3%" x2="75%" y2="97%">
+      <stop stop-color="#ffb271"/><stop offset=".44" stop-color="#ff7639"/><stop offset="1" stop-color="#ce421d"/>
+    </linearGradient>
+    <linearGradient id="carbon" x2=".35" y2="1">
+      <stop stop-color="#302922"/><stop offset="1" stop-color="#141311"/>
+    </linearGradient>
+  </defs>
+  <path d="M94.94 26.24 L106.63 23.16 L113.23 4.88 L142.77 4.88 L149.37 23.16 L161.06 26.24 L172.34 30.62 L188.42 19.72 L212.31 37.08 L206.91 55.74 L214.56 65.11 L221.11 75.28 L240.53 75.91 L249.66 104 L234.32 115.92 L235 128 L234.32 140.08 L249.66 152 L240.53 180.09 L221.11 180.72 L214.56 190.89 L206.91 200.26 L212.31 218.92 L188.42 236.28 L172.34 225.38 L161.06 229.76 L149.37 232.84 L142.77 251.12 L113.23 251.12 L106.63 232.84 L94.94 229.76 L83.66 225.38 L67.58 236.28 L43.69 218.92 L49.09 200.26 L41.44 190.89 L34.89 180.72 L15.47 180.09 L6.34 152 L21.68 140.08 L21 128 L21.68 115.92 L6.34 104 L15.47 75.91 L34.89 75.28 L41.44 65.11 L49.09 55.74 L43.69 37.08 L67.58 19.72 L83.66 30.62Z" stroke="url(#copper)" stroke-linejoin="round" stroke-width="4" fill="url(#copper)"/>
+  <circle cx="128" cy="128" r="94" fill="url(#carbon)"/>
+
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+
+    <path stroke="#fff8ed" stroke-width="23" d="M77 88L119 128L77 168M143 168H187"/>
+  </g>
+</svg>

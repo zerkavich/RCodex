@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.webm binary
+*.jpg binary
+*.zip binary
+app/vendor/** -text
+licenses/** -text

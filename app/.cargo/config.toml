@@ -1,0 +1,9 @@
+[build]
+target-dir = "D:/CodexRust/build/target"
+jobs = 6
+
+[net]
+retry = 6
+
+[http]
+timeout = 240

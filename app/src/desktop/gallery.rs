@@ -1,0 +1,470 @@
+use super::*;
+use crate::model::picture::{Picture, extension, previewable};
+use std::{
+    fs,
+    io::{self, Write},
+    sync::Arc,
+};
+
+fn source(pic: &Picture) -> ImageSource {
+    match pic {
+        Picture::Local(p) => PathBuf::from(p).into(),
+        Picture::Inline(image, ..) => image.clone().into(),
+    }
+}
+fn save(mut path: PathBuf, image: &Image) -> io::Result<PathBuf> {
+    let ext = extension(image.format);
+    if !path.extension().is_some_and(|v| {
+        v.eq_ignore_ascii_case(ext) || ext == "jpg" && v.eq_ignore_ascii_case("jpeg")
+    }) {
+        let mut name = path
+            .file_name()
+            .ok_or(io::ErrorKind::InvalidInput)?
+            .to_owned();
+        name.push(".");
+        name.push(ext);
+        path.set_file_name(name)
+    }
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(path.parent().ok_or(io::ErrorKind::InvalidInput)?)?;
+    tmp.write_all(&image.bytes)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(&path).map_err(|e| e.error)?;
+    Ok(path)
+}
+#[derive(Default)]
+pub(super) struct Gallery {
+    images: Vec<Picture>,
+    index: usize,
+    pub zoom: usize,
+    pub offset: ScrollHandle,
+    status: Option<String>,
+    loading: bool,
+}
+const LEVELS: &[usize] = &[100, 125, 150, 200, 300, 400];
+impl Gallery {
+    fn current(&self) -> Option<&Picture> {
+        self.images.get(self.index)
+    }
+    pub(super) fn index(&self) -> usize {
+        self.index
+    }
+    fn step(&mut self, back: bool) {
+        let count = self.images.len();
+        if count < 2 || self.loading {
+            return;
+        }
+        self.index = if back {
+            (self.index + count - 1) % count
+        } else {
+            (self.index + 1) % count
+        };
+        self.status = None;
+        self.resize(0)
+    }
+    fn resize(&mut self, dir: i32) {
+        self.zoom = if dir == 0 {
+            0
+        } else {
+            (self.zoom as i32 + dir).clamp(0, LEVELS.len() as i32 - 1) as usize
+        };
+        self.offset = ScrollHandle::new()
+    }
+}
+#[derive(Clone, Copy)]
+enum Action {
+    Save,
+    Copy,
+    Attach,
+}
+impl Desktop {
+    pub(super) fn show_gallery(
+        &mut self,
+        images: Vec<Picture>,
+        index: usize,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        if images.is_empty() {
+            return;
+        }
+        let index = index.min(images.len() - 1);
+        self.gallery = Gallery {
+            images,
+            index,
+            ..Default::default()
+        };
+        self.show_modal(Modal::Image, w, cx)
+    }
+    pub(super) fn gallery_key(&mut self, k: &Keystroke, w: &mut Win, cx: &mut Cx) -> bool {
+        if self.modal != Some(Modal::Image) {
+            return false;
+        }
+        match k.key.as_str() {
+            "left" => self.gallery.step(true),
+            "right" => self.gallery.step(false),
+            "=" | "+" => self.gallery.resize(1),
+            "-" => self.gallery.resize(-1),
+            "0" => self.gallery.resize(0),
+            "c" if k.modifiers.control => self.image_action(Action::Copy, w, cx),
+            "s" if k.modifiers.control => self.image_action(Action::Save, w, cx),
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+    pub(super) fn media_strip(
+        &self,
+        files: &[Picture],
+        idx: usize,
+        width: f32,
+        user: bool,
+        cx: &mut Cx,
+    ) -> Div {
+        let available = files
+            .iter()
+            .filter(|p| p.path().is_none_or(previewable))
+            .take(12)
+            .cloned()
+            .collect::<Vec<_>>();
+        let group = Arc::new(available);
+        let mut strip = row()
+            .flex_wrap()
+            .w(px(width.min(540.)))
+            .when(user, |s| s.justify_end())
+            .gap(px(6.))
+            .mb(px(6.));
+        let c = self.colors();
+        for (n, pic) in group.iter().enumerate() {
+            let all = group.clone();
+            let size = if group.len() == 1 {
+                width.min(if user { 184. } else { 446. })
+            } else {
+                width.min(100.)
+            };
+            let image = img(source(pic))
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .with_fallback(move || {
+                    row()
+                        .justify_center()
+                        .size_full()
+                        .child(icon("image-off", 24., c.muted))
+                        .into_any_element()
+                });
+            let ratio = match pic {
+                Picture::Inline(_, w, h) => (*h as f32 / *w as f32).clamp(0.4, 1.08),
+                _ => 0.78,
+            };
+            strip = strip.child(
+                tile(
+                    (SharedString::from(format!("image-{idx}")), n),
+                    cx,
+                    move |t, w, cx| t.show_gallery((*all).clone(), n, w, cx),
+                )
+                .w(px(size))
+                .h(px(size * ratio))
+                .rounded(px(13.))
+                .bg(rgb(c.raised))
+                .overflow_hidden()
+                .child(image)
+                .tooltip(|w, cx| Tooltip::new("Open image").build(w, cx)),
+            )
+        }
+        strip
+    }
+    fn image_action(&mut self, action: Action, w: &mut Win, cx: &mut Cx) {
+        if self.gallery.loading || self.modal != Some(Modal::Image) {
+            return;
+        }
+        let Some(picture) = self.gallery.current().cloned() else {
+            return;
+        };
+        if matches!(action, Action::Attach)
+            && let Some(path) = picture.path()
+        {
+            if !Path::new(path).is_file() {
+                self.gallery.status = Some("File not found".into());
+                return;
+            }
+            self.attach(&[PathBuf::from(path)]);
+            self.dismiss(w, cx);
+            return;
+        }
+        let scope = (
+            self.session.account_epoch,
+            self.session.active.clone(),
+            self.search_generation,
+        );
+        self.gallery.status = None;
+        self.gallery.loading = true;
+        cx.spawn_in(w, async move |weak, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { picture.read() })
+                .await;
+            let _ = weak.update_in(cx, |t, w, cx| {
+                if t.modal != Some(Modal::Image)
+                    || t.session.account_epoch != scope.0
+                    || t.session.active != scope.1
+                    || t.search_generation != scope.2
+                {
+                    return;
+                }
+                t.gallery.loading = false;
+                let image = match result {
+                    Ok(image) => image,
+                    Err(e) => {
+                        t.gallery.status = Some(e.to_string());
+                        cx.notify();
+                        return;
+                    }
+                };
+                match action {
+                    Action::Copy => {
+                        cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                        t.gallery.status = Some("Image copied".into())
+                    }
+                    Action::Save => t.save_image_as(image, w, cx),
+                    Action::Attach => match media::clipboard_file(&image) {
+                        Ok(path) => {
+                            t.attach(&[path]);
+                            t.dismiss(w, cx)
+                        }
+                        Err(e) => t.gallery.status = Some(e.to_string()),
+                    },
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    fn save_image_as(&mut self, image: Arc<Image>, w: &mut Win, cx: &mut Cx) {
+        let root = Path::new(DATA).parent().unwrap().join("Exports");
+        if let Err(e) = fs::create_dir_all(&root) {
+            self.gallery.status = Some(e.to_string());
+            return;
+        }
+        let name = format!(
+            "Codex image {}.{}",
+            chrono::Local::now().format("%Y-%m-%d %H%M%S"),
+            extension(image.format)
+        );
+        let picker = cx.prompt_for_new_path(&root, Some(&name));
+        let scope = (self.session.account_epoch, self.search_generation);
+        self.gallery.loading = true;
+        cx.spawn_in(w, async move |weak, cx| {
+            let picked = picker.await;
+            if !weak
+                .update(cx, |t, _| {
+                    t.modal == Some(Modal::Image)
+                        && (t.session.account_epoch, t.search_generation) == scope
+                })
+                .unwrap_or(false)
+            {
+                return;
+            }
+            let text = match picked {
+                Ok(Ok(Some(path))) => Some(
+                    match cx
+                        .background_executor()
+                        .spawn(async move { save(path, &image) })
+                        .await
+                    {
+                        Ok(path) => format!("Saved {}", file_name(&path.to_string_lossy())),
+                        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                            "That name is taken. Choose another file.".into()
+                        }
+                        Err(e) => format!("Cannot save the image. {e}"),
+                    },
+                ),
+                Ok(Err(e)) => Some(e.to_string()),
+                _ => None,
+            };
+            let _ = weak.update(cx, |t, cx| {
+                if t.modal == Some(Modal::Image)
+                    && (t.session.account_epoch, t.search_generation) == scope
+                {
+                    t.gallery.status = text;
+                    t.gallery.loading = false;
+                    cx.notify()
+                }
+            });
+        })
+        .detach()
+    }
+
+    pub(super) fn gallery_view(&self, width: f32, height: f32, c: Colors, cx: &mut Cx) -> Div {
+        let g = &self.gallery;
+        let Some(pic) = g.current() else { return col() };
+        let ww = (width - 38.).max(130.);
+        let hh = (height - 212.).clamp(95., 810.);
+        let scale = LEVELS[g.zoom] as f32 / 100.;
+        let mut controls = row().w_full().flex_shrink_0().gap(px(5.));
+        if g.images.len() > 1 {
+            controls = controls
+                .child(button(
+                    "previous-image",
+                    "chevron-left",
+                    "Previous image",
+                    c,
+                    cx,
+                    |t, _, _| t.gallery.step(true),
+                ))
+                .child(label(format!("{}/{}", g.index() + 1, g.images.len())).text_size(px(12.)))
+                .child(button(
+                    "next-image",
+                    "chevron-right",
+                    "Next image",
+                    c,
+                    cx,
+                    |t, _, _| t.gallery.step(false),
+                ))
+        }
+        let busy = g.loading;
+        controls = controls
+            .child(space())
+            .child(button(
+                "smaller-img",
+                "minus",
+                "Zoom out",
+                c,
+                cx,
+                |t, _, _| t.gallery.resize(-1),
+            ))
+            .child(
+                tile("fit-image", cx, |t, _, _| t.gallery.resize(0))
+                    .h(px(27.))
+                    .rounded(px(7.))
+                    .px(px(5.))
+                    .hover(move |s| s.bg(rgb(c.hover)))
+                    .child(
+                        label(if g.zoom == 0 {
+                            "Fit".into()
+                        } else {
+                            format!("{}%", LEVELS[g.zoom])
+                        })
+                        .text_size(px(12.)),
+                    ),
+            )
+            .child(button("larger-img", "plus", "Zoom in", c, cx, |t, _, _| {
+                t.gallery.resize(1)
+            }))
+            .child(space())
+            .when(pic.path().is_some() && ww > 390., |s| {
+                s.child(button(
+                    "image-path",
+                    "link",
+                    "Copy path",
+                    c,
+                    cx,
+                    |t, _, cx| {
+                        if let Some(p) = t.gallery.current().and_then(Picture::path) {
+                            clipboard(p.to_string(), cx);
+                            t.gallery.status = Some("Copied path".into())
+                        }
+                    },
+                ))
+            })
+            .child(button(
+                "copy-image",
+                "copy",
+                "Copy image  Ctrl+C",
+                c,
+                cx,
+                |t, w, cx| t.image_action(Action::Copy, w, cx),
+            ))
+            .child(button(
+                "save-image",
+                "download",
+                "Save image as…  Ctrl+S",
+                c,
+                cx,
+                |t, w, cx| t.image_action(Action::Save, w, cx),
+            ))
+            .child(pill("image-attach", "Attach", true, c, cx, |t, w, cx| {
+                t.image_action(Action::Attach, w, cx)
+            }));
+        let alt = if busy {
+            "Working…".to_owned()
+        } else {
+            g.status.clone().unwrap_or_else(|| pic.label())
+        };
+        let tooltip = SharedString::from(alt.clone());
+        col()
+            .w_full()
+            .gap(px(8.))
+            .child(
+                col()
+                    .relative()
+                    .w(px(ww))
+                    .h(px(hh))
+                    .child(
+                        col()
+                            .id("image-scroller")
+                            .size_full()
+                            .overflow_x_scroll()
+                            .overflow_y_scroll()
+                            .track_scroll(&g.offset)
+                            .child(
+                                img(source(pic))
+                                    .w(px(ww * scale))
+                                    .h(px(hh * scale))
+                                    .flex_shrink_0()
+                                    .object_fit(ObjectFit::Contain)
+                                    .with_fallback(move || {
+                                        row()
+                                            .size_full()
+                                            .justify_center()
+                                            .text_color(rgb(c.muted))
+                                            .child("Image unavailable")
+                                            .into_any_element()
+                                    }),
+                            ),
+                    )
+                    .when(g.zoom > 0, |s| {
+                        s.child(scroll::rail(
+                            "image-v",
+                            &g.offset,
+                            true,
+                            self.prefs().light,
+                            None,
+                        ))
+                        .child(scroll::rail(
+                            "image-h",
+                            &g.offset,
+                            false,
+                            self.prefs().light,
+                            None,
+                        ))
+                    }),
+            )
+            .child(
+                label(alt)
+                    .id("image-name")
+                    .text_center()
+                    .text_color(rgb(c.muted))
+                    .text_size(px(12.))
+                    .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx)),
+            )
+            .child(controls.when(busy, |s| s.opacity(0.52)))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::save;
+    use crate::model::picture;
+    use gpui::{Image, ImageFormat};
+    use std::fs;
+    #[test]
+    fn picture_exports_original_bytes_and_never_overwrites() {
+        let data = picture::tiny_png();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Picture");
+        let image = Image::from_bytes(ImageFormat::Png, data.clone());
+        let dest = save(path.clone(), &image).unwrap();
+        assert_eq!(dest.extension().unwrap(), "png");
+        assert!(save(path, &image).is_err());
+        assert_eq!(fs::read(dest).unwrap(), data)
+    }
+}

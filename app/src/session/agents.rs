@@ -1,0 +1,234 @@
+//! Read-only inspection of descendants. Never resume a worker or direct a
+//! message to it. Ordinary history and approvals remain with the parent.
+use super::*;
+use crate::model::agents::{Status, Worker};
+use std::collections::HashSet;
+
+#[derive(Debug, Clone)]
+pub(super) enum Read {
+    List {
+        parent: String,
+        version: u64,
+    },
+    Turns {
+        parent: String,
+        id: String,
+        version: u64,
+    },
+}
+#[derive(Default)]
+pub struct Board {
+    pub parent: String,
+    pub agents: Vec<Worker>,
+    pub selected: String,
+    pub timeline: Chat,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub history_error: Option<String>,
+    list_epoch: u64,
+    turn_epoch: u64,
+    cursors: HashSet<String>,
+    history_cursors: HashSet<String>,
+    live: HashSet<String>,
+}
+impl Board {
+    pub fn reset(&mut self) {
+        *self = Self {
+            list_epoch: self.list_epoch + 1,
+            turn_epoch: self.turn_epoch + 1,
+            ..Self::default()
+        }
+    }
+    pub fn back(&mut self) {
+        self.selected.clear();
+        self.history_error = None;
+        self.timeline = Chat::default();
+        self.turn_epoch += 1;
+        self.history_cursors.clear()
+    }
+    pub fn current(&self) -> Option<&Worker> {
+        self.agents.iter().find(|v| v.id == self.selected)
+    }
+    pub fn status(&mut self, key: &str, status: &Value) {
+        if let Some(w) = self.agents.iter_mut().find(|w| w.id == key) {
+            self.live.insert(key.into());
+            w.status = Status::from_thread(status)
+        }
+    }
+    fn update(&mut self, new: &Worker, state: bool) {
+        if let Some(item) = self.agents.iter_mut().find(|v| v.id == new.id) {
+            item.extend(new, state)
+        } else if self.agents.len() < 800 {
+            self.agents.push(new.clone())
+        }
+    }
+    pub fn on_parent_item(&mut self, parent: &str, item: &Message) {
+        if parent != self.parent {
+            return;
+        }
+        for w in &item.workers {
+            if w.id == parent {
+                continue;
+            }
+            self.update(w, true);
+            self.live.insert(w.id.clone());
+        }
+    }
+    pub(super) fn observe(&mut self, method: &str, p: &Value) {
+        let key = s(p, "threadId");
+        if key.is_empty() || self.selected != key {
+            return;
+        }
+        let turn = s(p, "turnId");
+        let id = item_key(turn, s(p, "itemId"));
+        match method {
+            "item/started" | "item/completed" => {
+                if let Some(mut row) = Message::parse(&p["item"]) {
+                    row.id = item_key(turn, &row.id);
+                    if method == "item/completed" {
+                        row.running = false
+                    }
+                    self.timeline.push(row)
+                }
+            }
+            "item/agentMessage/delta" => self.timeline.delta(&id, Role::Agent, s(p, "delta")),
+            "item/plan/delta" => self.timeline.delta(&id, Role::Plan, s(p, "delta")),
+            "item/commandExecution/outputDelta" => {
+                self.timeline.delta(&id, Role::Tool, s(p, "delta"))
+            }
+            _ => {}
+        }
+    }
+}
+impl Session {
+    pub fn load_agents(&mut self) {
+        let parent = self.active.clone();
+        self.workers.reset();
+        self.workers.parent = parent.clone();
+        let chat = &self.chats[&parent];
+        for row in &chat.messages {
+            self.workers.on_parent_item(&parent, row)
+        }
+        self.workers.live.clear();
+        if !self.ready || !self.stored() {
+            return;
+        }
+        self.workers.loading = true;
+        self.worker_page(None)
+    }
+    fn worker_page(&mut self, cursor: Option<String>) {
+        let board = &self.workers;
+        let read = Read::List {
+            parent: board.parent.clone(),
+            version: board.list_epoch,
+        };
+        self.ask(Request::Workers(read),"thread/list",json!({"currentAccountOnly":true,"ancestorThreadId":self.active,
+            "sourceKinds":["subAgent","subAgentThreadSpawn","subAgentReview","subAgentOther"],"limit":100,
+            "modelProviders":[],"cursor":cursor,"sortKey":"updated_at"}))
+    }
+    pub fn inspect_agent(&mut self, id: &str) {
+        if self.active != self.workers.parent || !self.workers.agents.iter().any(|a| a.id == id) {
+            return;
+        }
+        self.workers.back();
+        self.workers.selected = id.into();
+        self.agent_history(false)
+    }
+    pub fn agent_history(&mut self, older: bool) {
+        if !self.ready
+            || self.active != self.workers.parent
+            || self.workers.current().is_none()
+            || self.workers.timeline.loading
+        {
+            return;
+        }
+        let board = &mut self.workers;
+        if !older {
+            board.turn_epoch += 1;
+            board.timeline = Chat::default();
+            board.history_cursors.clear()
+        }
+        let cursor = board.timeline.older.clone();
+        if older && cursor.is_none() {
+            return;
+        }
+        board.timeline.loading = true;
+        board.history_error = None;
+        let id = board.selected.clone();
+        let read = Read::Turns {
+            parent: board.parent.clone(),
+            id: id.clone(),
+            version: board.turn_epoch,
+        };
+        self.ask(Request::Workers(read),"thread/turns/list",json!({"threadId":id,"sortDirection":"desc","limit":8,"itemsView":"full","cursor":cursor}))
+    }
+    pub(super) fn worker_result(&mut self, read: Read, result: Option<&Value>) {
+        let board = &mut self.workers;
+        match read {
+            Read::List { parent, version }
+                if parent == self.active
+                    && parent == board.parent
+                    && version == board.list_epoch =>
+            {
+                let Some(r) = result else {
+                    board.loading = false;
+                    board.error = Some("Some subagent details are unavailable.".into());
+                    return;
+                };
+                for raw in list(r, "data") {
+                    if let Some(mut worker) = Worker::read(raw)
+                        && worker.id != parent
+                    {
+                        let status = s(&raw["status"], "type");
+                        let fresh =
+                            !board.live.contains(&worker.id) && !matches!(status, "notLoaded" | "");
+                        if let Some(prev) = board.agents.iter().find(|v| v.id == worker.id)
+                            && status == "idle"
+                            && matches!(
+                                prev.status,
+                                Status::Interrupted | Status::Closed | Status::Failed
+                            )
+                        {
+                            worker.status = prev.status
+                        }
+                        board.update(&worker, fresh)
+                    }
+                }
+                let cursor = s(r, "nextCursor");
+                if cursor.is_empty() {
+                    board.loading = false
+                } else if board.cursors.len() >= 8 || !board.cursors.insert(cursor.into()) {
+                    board.loading = false;
+                    board.error = Some("Showing part of the subagent list.".into())
+                } else {
+                    self.worker_page(Some(cursor.into()))
+                }
+            }
+            Read::Turns {
+                parent,
+                id,
+                version,
+            } if parent == self.active
+                && parent == board.parent
+                && version == board.turn_epoch
+                && id == board.selected =>
+            {
+                board.timeline.loading = false;
+                let Some(response) = result else {
+                    board.history_error =
+                        Some("The subagent’s conversation is unavailable.".into());
+                    return;
+                };
+                board.timeline.merge_older(response);
+                if let Some(cursor) = &board.timeline.older
+                    && (!board.history_cursors.insert(cursor.clone())
+                        || board.timeline.messages.len() > 2400)
+                {
+                    board.timeline.older = None;
+                    board.history_error = Some("Showing the latest available messages.".into())
+                }
+            }
+            _ => {}
+        }
+    }
+}

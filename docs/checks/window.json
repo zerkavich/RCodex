@@ -1,0 +1,58 @@
+{
+  "units": "outer window rectangle in Windows logical pixels at 125% scaling",
+  "columns": [
+    "x",
+    "y",
+    "width",
+    "height"
+  ],
+  "desktop": [
+    1536,
+    864
+  ],
+  "production": {
+    "launch": "--center-window",
+    "bounds": [
+      49,
+      5,
+      1438,
+      807
+    ],
+    "responding": true
+  },
+  "preview": {
+    "launch": "--qa --qa-new --width 780 --height 560",
+    "before": [
+      371,
+      125,
+      794,
+      567
+    ],
+    "minimized": [
+      -25600,
+      -25600,
+      159,
+      27
+    ],
+    "restored": [
+      371,
+      125,
+      794,
+      567
+    ],
+    "maximized": [
+      -7,
+      -7,
+      1550,
+      830
+    ],
+    "normal": [
+      371,
+      125,
+      794,
+      567
+    ],
+    "closed": true
+  },
+  "notes": "A minimized location is a Windows sentinel. Maximized bounds include invisible resize margins. Both returns to normal were checked on the same temporary window using the Windows title bar and window activation."
+}

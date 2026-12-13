@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Layout measurements · Codex Rust</title>
+<style>
+:root{color-scheme:dark;--bg:#161717;--card:#202121;--ink:#f1f1f1;--quiet:#a8aeac;--edge:#383c3a;--ac:#93e3aa;--ref:#b4bcff}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--ink);font:14px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;margin:0}
+main{width:min(1440px,93%);margin:auto;padding:35px 0}
+header,.id,.line,nav,.key{display:flex;gap:12px;align-items:center}header,.line{justify-content:space-between;flex-wrap:wrap}
+h1,h2,p,dl,dd,figure{margin:0}h1{font-size:23px;letter-spacing:-.6px;font-weight:600}h2{font-size:18px;font-weight:550;letter-spacing:-.2px}
+button,a,select{font:inherit;color:inherit;cursor:pointer;background:transparent;border:none;border-radius:7px;padding:6px 9px}
+button{font-size:18px;padding:2px 10px}button:hover,a:hover{background:#333634;color:var(--ink)}
+button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:3px}
+a{color:var(--quiet);text-decoration:none}nav{gap:3px}
+.summary{margin:23px 0 12px;color:var(--quiet);font-size:13px}.summary span{color:var(--ac);font-weight:500}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(305px,29vw,405px);gap:18px;align-items:start}
+.capture,.card{position:relative;border:1px solid var(--edge);border-radius:14px;overflow:hidden;background:var(--card)}
+.capture img{width:100%;height:auto;display:block}.hot{position:absolute;min-width:0;padding:0;margin:0;border-radius:3px;border:1px solid #93e3aa96;background:#93e3aa12}
+.hot.selected{box-shadow:0 0 0 1px var(--ac),0 0 0 2000px #080b0c66;z-index:2;background:transparent;border-color:var(--ac);pointer-events:none}
+.hot:hover{z-index:3;background:#93e3aa2e;border-color:var(--ac)}.hot.large{z-index:0}.hot.large.selected{z-index:0}
+figcaption,p,.counter,dt{color:var(--quiet);font-size:13px}figcaption{margin:12px 0 20px}
+.card{padding:18px}.counter{font-variant-numeric:tabular-nums}.head{margin-bottom:13px}.buttons{display:flex;gap:3px}
+select{width:100%;border:1px solid var(--edge);background:#292c2b;padding:9px 10px;font-weight:500}
+.zoom{position:relative;margin:15px 0 10px;background:#141616;overflow:hidden;border-radius:9px;height:180px;display:grid;place-items:center}
+canvas{display:block;width:100%;height:100%;min-width:0;min-height:0}.keys{display:flex;align-items:center;gap:15px;flex-wrap:wrap}
+.key{gap:5px;cursor:pointer}.key span{border-bottom:2px solid;line-height:1.4}label:first-child{color:var(--ref)}label:first-child span{border-bottom-style:dashed}label:last-child{color:var(--ac)}input{accent-color:currentColor;margin:0 3px 0 0}
+dl{margin:18px 0 0;border-top:1px solid var(--edge);padding-top:9px}dl .line{padding:5px 0;gap:4px}dd{font:13px "Cascadia Mono",Consolas,monospace;color:var(--ink)}#error{color:var(--ac)}
+footer{margin-top:22px;padding-top:16px;border-top:1px solid var(--edge);max-width:92ch}
+@media(max-width:1030px){.grid{gap:12px}.card{padding:14px}.zoom{height:151px}}
+@media(max-width:850px){main{padding:24px 0}.grid{grid-template-columns:1fr}.card{grid-row:1}.detail{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:center}.zoom{height:140px}dl{margin:0;border:0;padding-top:4px}h1{font-size:19px}nav{font-size:13px}.summary{margin:14px 0}}
+@media(max-width:560px){.detail{display:block}.head{margin-bottom:9px}.zoom{height:120px}dl{margin-top:10px;border-top:1px solid var(--edge)}nav{margin-left:-8px}.grid{gap:14px}.summary{gap:4px}.key,dd{font-size:12px}.card{padding:12px}.line{row-gap:4px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="id"><svg aria-hidden="true" width="28" height="28" viewBox="0 0 36 36"><rect width="36" height="36" rx="11" fill="#93e3aa"/><path d="M9 12l6 6-6 6m9 0h8" fill="none" stroke="#152519" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></svg><h1>Layout measurements</h1></div><nav><a href="Motion.html">Motion replay</a><a href="index.html">Desktop tour ↗</a></nav></header>
+<div class="line summary"><span id="total"></span><div>1780 × 1042 px · Windows at 125%</div></div>
+<div class="grid">
+<figure><div class="capture" id="capture"><img id="source" src="Split view.png" width="1780" height="1042" alt="Split view of the independent Rust client with a sample conversation and GitHub tabs"></div><figcaption>Choose an outlined control or use the arrow keys. The screenshot shows the Rust app with sample data.</figcaption></figure>
+<section class="card" aria-label="Selected measurement">
+<div class="line head"><h2>Inspect bounds</h2><div class="line"><div class="counter" id="counter"></div><div class="buttons"><button id="prev" aria-label="Previous region">←</button><button id="next" aria-label="Next region">→</button></div></div></div>
+<select id="region" aria-label="Region"></select>
+<div class="detail">
+<div><div class="zoom"><canvas id="crop" role="img" aria-label="Magnified area with an outline for each measurement"></canvas></div>
+<div class="keys"><label class="key"><input id="showRef" type="checkbox" checked><span>Reference</span></label><label class="key"><input id="showRust" type="checkbox" checked><span>Rust</span></label></div></div>
+<dl aria-live="polite"><div class="line"><dt>Reference</dt><dd id="ref"></dd></div><div class="line"><dt>Rust</dt><dd id="client"></dd></div><div class="line"><dt>Size</dt><dd id="size"></dd></div><div class="line"><dt>Largest edge difference</dt><dd id="error"></dd></div></dl></div>
+</section></div>
+<footer><p>Each set of numbers gives the left, top, right and bottom pixel coordinates, including both edges. A dashed line marks the original measurements over the Rust capture. Only the numeric bounds of the private reference are included. Matching bounds can still contain differences in text, shading and shape.</p></footer>
+</main>
+<script>
+"use strict";
+const data=__DATA__;
+const $=id=>document.getElementById(id);
+const regions=data.regions,select=$("region"),photo=$("source"),canvas=$("crop");
+let selected=3;
+$("total").textContent=data.matched+" of "+regions.length+" measured regions have matching bounds";
+const markers=regions.map(({area:[left,top,right,bottom],name},i)=>{
+  const o=new Option(name,String(i));select.add(o);
+  const el=document.createElement("button");
+  el.title=name;el.setAttribute("aria-label",name);el.className="hot"+(i>=16?" large":"");
+  const [w,h]=data.viewport;
+  Object.assign(el.style,{left:(left/w*100)+"%",top:(top/h*100)+"%",width:((right-left)/w*100)+"%",height:((bottom-top)/h*100)+"%"});
+  el.onclick=()=>choose(i);
+  $("capture").append(el);
+  return el;
+});
+function choose(value){
+  selected=(value+regions.length)%regions.length;
+  const item=regions[selected];
+  markers.forEach((el,i)=>{el.classList.toggle("selected",i===selected);el.setAttribute("aria-pressed",String(i===selected))});
+  select.value=String(selected);
+  $("ref").textContent=item.reference.join(", ");
+  $("client").textContent=item.client.join(", ");
+  const [x,y,r,b]=item.client;
+  $("size").textContent=(r-x+1)+" × "+(b-y+1)+" px";
+  $("counter").textContent=(selected+1)+" / "+regions.length;
+  $("error").textContent=item.largest_edge_difference+" px";
+  paint();
+}
+function paint(){
+  if(!photo.complete||!photo.naturalWidth)return;
+  const parent=canvas.parentElement, ratio=window.devicePixelRatio||1;
+  const w=parent.clientWidth,h=parent.clientHeight;
+  if(!w||!h)return;
+  canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
+  const ctx=canvas.getContext("2d");
+  ctx.scale(ratio,ratio);ctx.imageSmoothingEnabled=false;
+  const {area:[x0,y0,x1,y1],reference,client}=regions[selected];
+  const scale=Math.min((w-24)/(x1-x0),(h-14)/(y1-y0),8);
+  const dx=w/2-scale*(x1+x0)/2,dy=h/2-scale*(y1+y0)/2;
+  ctx.drawImage(photo,dx,dy,photo.naturalWidth*scale,photo.naturalHeight*scale);
+  function box([l,t,r,b],color,dash){
+    ctx.strokeStyle=color;ctx.lineWidth=1.5;ctx.setLineDash(dash);
+    ctx.strokeRect(dx+l*scale,dy+t*scale,(r-l+1)*scale,(b-t+1)*scale);
+  }
+  if($("showRust").checked)box(client,"#93e3aa",[]);
+  if($("showRef").checked)box(reference,"#b4bcff",[5,4]);
+}
+select.onchange=()=>choose(+select.value);
+$("prev").onclick=()=>choose(selected-1);
+$("next").onclick=()=>choose(selected+1);
+$("showRef").onchange=$("showRust").onchange=paint;
+window.addEventListener("keydown",e=>{
+  if(e.target===select||e.metaKey||e.altKey||e.ctrlKey||!["ArrowLeft","ArrowRight"].includes(e.key))return;
+  e.preventDefault();choose(selected+(e.key==="ArrowLeft"?-1:1))
+});
+new ResizeObserver(paint).observe(canvas.parentElement);
+photo.onload=paint;photo.onerror=()=>{$("total").textContent="Split view.png could not be loaded."};
+choose(selected);
+</script>
+</body>
+</html>

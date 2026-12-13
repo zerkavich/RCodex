@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Motion replay · Codex Rust</title>
+<style>
+:root {color-scheme:dark;--bg:#151616;--line:#333635;--panel:#1e2020;--muted:#a3abaa;--white:#f0f3f2;--mint:#93e3aa;--blue:#b6acff;--mono:'Cascadia Mono',Consolas,monospace}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--white);font:14px/1.48 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;margin:0}main{width:min(910px,90vw);margin:auto;padding:30px 0 50px}
+header,.key,.row,nav,.legend,.action,.tools{display:flex;align-items:center;gap:9px}header,.row,.tools{justify-content:space-between}header{margin:0 0 24px;flex-wrap:wrap}header .key{flex-wrap:wrap}h1,h2,p{margin:0}h1{font-size:21px;font-weight:600;letter-spacing:-.6px}h2{font-size:15px;font-weight:550}p{color:var(--muted);max-width:64ch}small{font-size:12px;color:var(--muted)}button,select,a{font:inherit;background:transparent;color:inherit;border:0;border-radius:8px;text-decoration:none;cursor:pointer}select{font-size:13px;background:#262928;padding:5px 8px;border:1px solid #393d3b}button{padding:7px 12px;line-height:1.3;white-space:nowrap}button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:3px}a:hover,button:hover{background:#2c302e;color:var(--white)}
+header a{font-size:13px;color:var(--muted);padding:6px 9px}.key>svg{width:28px;height:28px;flex:none}
+nav{gap:4px;border-bottom:1px solid var(--line);padding:0 0 13px;flex-wrap:wrap}nav button{color:var(--muted)}nav [aria-pressed="true"]{background:#243c2b;color:var(--mint)}
+.row{margin:21px 0 12px;flex-wrap:wrap}#description{font-size:13px}#value,output,.mono{font:13px var(--mono);font-variant-numeric:tabular-nums;color:var(--mint)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:15px;align-items:stretch}
+.preview,.trace{min-width:0;position:relative;overflow:hidden;border:1px solid var(--line);border-radius:13px;background:#1a1d20}
+.preview{aspect-ratio:1.92;box-shadow:0 2px 17px #0002}
+.win{position:absolute;inset:0;overflow:hidden}
+.bar{height:10%;display:flex;align-items:center;gap:1.4%;padding-inline:3%;background:#212326;border-bottom:1px solid #ffffff06}
+.bar b{width:1.5%;height:27%;background:#717574;border-radius:100%}.bar span{margin-left:auto;font-size:9px;color:#959b9a;letter-spacing:.1px}
+.pane{position:absolute;top:10%;bottom:0;overflow:hidden}
+#left{width:28.44%;left:0;background:linear-gradient(#1c1e20,#1a1d26)}
+.sideItems{position:absolute;right:0;top:0;bottom:0;padding:6% 7%;width:100%;font-size:clamp(9px,1.8vw,11px)}
+.sideItems strong{font-weight:600}.sideItems div{height:4.2%;border-radius:3px;background:#363a42;margin-top:9%}.sideItems div:nth-child(2){height:12%;background:#414953}.sideItems div:nth-child(even){width:76%}.sideItems div:nth-child(4n){width:54%}
+#middle{background:#161718;border-radius:8px 0 0 0;border:1px solid #303335;border-bottom:0}
+#middle .user{position:absolute;right:9%;top:11%;width:53%;height:14%;background:#295c36;border-radius:11px}
+#middle .reply{position:absolute;left:11%;top:36%;width:60%;height:22%;display:grid;grid-template-rows:repeat(3,1fr);gap:23%}.reply i{display:block;border-radius:2px;background:#515756}.reply i:last-child{width:55%}
+#composer{position:absolute;left:6%;right:6%;bottom:6%;height:26%;background:#303234;border:1px solid #3e4141;border-radius:12px;display:flex;align-items:end;padding:0 6% 3%;justify-content:space-between}
+#composer b{line-height:1;font-size:12px;font-weight:400;color:#c9d2d0}#composer i{height:37%;aspect-ratio:1;background:#eee;border-radius:50%}
+#popup{position:absolute;bottom:27%;right:18%;width:45%;height:44%;border:1px solid #515351;background:#282a2a;box-shadow:0 4px 10px #0006;color:#bfc4c0;display:grid;gap:13%;padding:6%;border-radius:7px}
+#popup i{border-radius:3px;background:#484d4a}#popup i:nth-child(2){background:#72967b}
+#right{right:0;width:45.58%;background:#191a1a;border-left:1px solid #444}
+.code{position:absolute;left:0;top:0;bottom:0}
+.code .file{padding:4% 7%;background:#292b2c;color:#d6dad9;font-size:10px;white-space:nowrap}
+.code .lines{height:72%;padding:9% 13%;display:grid;grid-template-rows:repeat(6,1fr);gap:11%}.lines i{background:#7b8c87;border-radius:2px;width:58%}.lines i:nth-child(2n){background:#8c80cf;width:72%;margin-left:15%}.lines i:nth-child(3n){background:#589e70;width:50%;margin-left:25%}
+#mark{position:absolute;top:23%;left:calc(50% - 19px);width:38px;height:38px}
+.trace{background:#1c1e1e;display:flex;flex-direction:column;justify-content:center;padding:12px 13px 8px}.trace svg{width:100%;min-height:120px;max-height:237px;display:block;touch-action:none;cursor:crosshair;overflow:visible}
+.legend{row-gap:4px;column-gap:14px;justify-content:center;flex-wrap:wrap;font-size:12px;color:var(--muted)}.legend span{display:inline-flex;align-items:center;gap:6px}.legend b{width:17px;height:2px;border-radius:2px;background:var(--mint)}.legend i{width:7px;height:7px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 1px #191919}
+.tools{margin:15px 0 25px;gap:14px}input[type=range]{accent-color:var(--mint);width:100%;min-width:40px;margin:0;cursor:pointer}#play{display:flex;justify-content:center;gap:8px;align-items:center;font-weight:600;padding:7px 12px;background:var(--mint);color:#18271c;min-width:82px}#play:hover{filter:brightness(1.1)}#time{white-space:nowrap;color:var(--white);min-width:50px;text-align:right}.summary{border-top:1px solid var(--line);padding:17px 0 0;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.summary div{display:flex;flex-direction:column;gap:3px}.summary strong{font-size:21px;line-height:1.2;font-weight:550;letter-spacing:-.5px;font-variant-numeric:tabular-nums}.note{font-size:13px;line-height:1.6;margin-top:18px}footer{display:flex;gap:18px;padding-top:20px;color:var(--muted);font-size:12px;flex-wrap:wrap}footer a{border-radius:3px;text-decoration:underline;text-underline-offset:3px}
+[hidden]{display:none!important}
+@media(max-width:780px){main{max-width:570px;padding-top:22px}header{margin-bottom:16px}.grid{grid-template-columns:1fr;gap:12px}.preview{aspect-ratio:2.5}.trace svg{height:155px}.trace{padding:7px 8px 10px}.row{margin:16px 0 10px}.summary{padding-top:14px}.tools{margin:13px 0 19px}.note{margin-top:13px}nav{padding-bottom:11px}}
+@media(max-width:500px){.preview{aspect-ratio:2.05}.summary{gap:8px}.summary strong{font-size:17px}header a{font-size:12px}#play{min-width:63px}.tools{gap:7px}h1{font-size:19px}.row{gap:4px}.summary small{font-size:11px}nav{gap:1px}nav button{font-size:13px;padding:6px 8px}.tools select{font-size:12px;padding:5px}#time{font-size:11px;min-width:41px}}
+</style>
+<main>
+<header><div class="key"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#93e3aa"/><path d="M9 12l6 6-6 6m9 0h8" stroke="#152519" fill="none" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></svg><h1>Motion replay</h1></div><div class="key"><a href="Alignment.html">Layout measurements</a><a href="index.html">Desktop tour ↗</a></div></header>
+<nav id="tabs" aria-label="Choose a transition"></nav>
+<div class="row"><div><h2 id="heading"></h2><p id="description"></p></div><output id="value"></output></div>
+<div class="grid">
+<div class="preview" role="img" aria-label="Interactive diagram of the native desktop layout">
+  <div class="win">
+    <div class="bar"><b></b><b></b><b></b><span>Codex Rust</span></div>
+    <div id="left" class="pane"><div class="sideItems"><strong>Codex</strong><div></div><div></div><div></div><div></div><div></div><div></div></div></div>
+    <div id="middle" class="pane"><div class="user"></div><div class="reply"><i></i><i></i><i></i></div><div id="composer"><b>+</b><i></i></div><div id="popup"><i></i><i></i><i></i></div><svg id="mark" viewBox="0 0 42 42"><rect x="4" y="4" width="34" height="34" stroke="#bbb" fill="none" stroke-width="3" rx="10"/><path d="m13 15 6 6-6 6m9 0h7" stroke="#bbb" stroke-width="3" fill="none" stroke-linecap="round"/></svg></div>
+    <div id="right" class="pane"><div class="code"><div class="file">motion.rs</div><div class="lines"><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div>
+  </div>
+</div>
+<div class="trace"><svg id="plot" viewBox="0 0 360 154" aria-label="Progress by time" role="img"></svg><div class="legend"><span><b></b>Reference curve</span><span id="measured"><i></i>Rust layout</span></div></div>
+</div>
+<div class="tools">
+<button id="play">Play</button><input type="range" id="range" aria-label="Elapsed time in milliseconds" min="0" max="350" value="75" step="1"><output id="time"></output><select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value=".5">0.5×</option><option value=".25" selected>0.25×</option><option value=".1">0.1×</option></select>
+</div>
+<section class="summary" aria-label="Measurement summary"><div><strong id="span"></strong><small>Duration</small></div><div><strong id="number"></strong><small id="countLabel"></small></div><div><strong id="gap"></strong><small id="gapLabel"></small></div></section>
+<p class="note" id="details"></p>
+<footer><span>Codex Rust · Windows</span><a href="Checks/README.md">Verification notes</a><a href="Checks/layout.json" id="report">Position data</a></footer>
+</main>
+<script>
+"use strict";
+const data=__DATA__;
+const $=q=>document.querySelector(q);
+const formats=[
+["panel","Right panel","Open the workspace","350 ms spring · 0.1 bounce",350],
+["sidebar","Sidebar","Show the sidebar","300 ms spring · 0.1 bounce",300],
+["composer","Composer","First message","200 ms · sampled easing curve",200],
+["menu","Menu","Model menu","150 ms · Bézier easing",150],
+["spin","Welcome","Welcome mark","550 ms spin and 550 ms return to scale",1100]
+];
+const tabs=$("#tabs"), chart=$("#plot"), bar=$("#range"), time=$("#time"), play=$("#play");
+let current, points, trace, playing=false, clock=0, raf=0, drag=false;
+const x=t=>32+t/current[4]*312, y=v=>128-v*112;
+const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
+function position(t) {
+  if (t<=0) return 0;
+  if (t>=points.at(-1)[0]) return 1;
+  let hi=points.findIndex(p=>p[0]>=t), [a,p]=points[hi-1], [b,q]=points[hi];
+  return p+(q-p)*clamp((t-a)/(b-a));
+}
+function stop() {cancelAnimationFrame(raf);playing=false;play.textContent='Play';}
+function refresh() {
+  const t=+bar.value, key=current[0], val=position(t), p=clamp(val);
+  const width=$(".win").clientWidth;
+  const side=width*405/1424, panel=width*649/1424;
+  const l=key==="sidebar"?side*p:side, r=key==="panel"?panel*p:0;
+  $(".sideItems").style.width=side+"px";$(".code").style.width=panel+"px";
+  $("#left").style.width=l+"px";$("#right").style.width=r+"px";
+  $("#middle").style.left=l+"px";$("#middle").style.right=r+"px";
+  const welcome=key==="spin", lifted=key==="composer"?1-p:welcome ? .68 : 0;
+  $("#composer").style.bottom=(6+32*lifted)+"%";
+  $(".user").style.opacity=welcome?0:key==="composer"?p:1;
+  $(".reply").style.opacity=welcome || key==="composer"?0:1;
+  $("#popup").hidden=key!=="menu";$("#popup").style.opacity=p;
+  $("#mark").toggleAttribute("hidden",!welcome);
+  if (welcome) $("#mark").style.transform="rotate("+(-360*val)+"deg) scale("+(1+.18*(val-position(t-550)))+")";
+  const values={panel:Math.round(649*p)+" px",sidebar:Math.round(405*p)+" px",composer:Math.round(100*p)+"%",menu:Math.round(100*p)+"%",spin:Math.round(360*val)+"°"};
+  $("#value").textContent=values[key];time.textContent=Math.round(t)+" ms";bar.setAttribute("aria-valuetext",time.textContent);
+  $("#guide").setAttribute("x1",x(t));$("#guide").setAttribute("x2",x(t));
+  $("#cursor").setAttribute("cx",x(t));$("#cursor").setAttribute("cy",y(val));
+}
+function choose(i) {
+  stop();current=formats[i];const [key,name,title,info,duration]=current;
+  [...tabs.children].forEach((v,n)=>v.setAttribute("aria-pressed",String(n===i)));
+  points=data.curves[key];trace=data.actual[key];
+  $("#heading").textContent=title;$("#description").textContent=info;
+  bar.max=duration;bar.value=Math.round(duration*(key==="spin" ? .17 : .29));
+  const grid=[0,.5,1].map(v=>'<line x1="32" x2="344" y1="'+y(v)+'" y2="'+y(v)+'" stroke="#393d3c"/><text x="26" y="'+(y(v)+3)+'" text-anchor="end">'+(v*100)+'%</text>').join("");
+  const axes=[0,.25,.5,.75,1].map(v=>'<text x="'+x(duration*v)+'" y="146" text-anchor="middle">'+Math.round(v*duration)+'</text>').join("");
+  const path=Array.from({length:241},(_,k)=>{const t=k*duration/240;return (k?"L":"M")+x(t).toFixed(2)+" "+y(position(t)).toFixed(2)}).join(" ");
+  const dots=(trace?.values||[]).map(([t,v])=>'<circle cx="'+x(clamp(t,0,duration))+'" cy="'+y(v)+'" r="2.75" fill="#b6acff" stroke="#191919" stroke-width=".8"/>').join('');
+  chart.innerHTML='<g fill="#a8afac" font-size="9" font-family="Segoe UI, sans-serif">'+grid+axes+'</g><path d="'+path+'" stroke="#93e3aa" stroke-width="2.2" fill="none"/>'+dots+'<line id="guide" y1="10" y2="128" stroke="#f6fff7" opacity=".65" stroke-dasharray="3 4"/><circle id="cursor" r="4.4" fill="#fff" stroke="#162a19" stroke-width="1.5"/>';
+  $("#measured").hidden=!trace;$("#report").hidden=!data.actual.panel;
+  $("#span").textContent=duration+" ms";
+  $("#number").textContent=trace?trace.values.length:points.length;
+  $("#countLabel").textContent=trace?"Rust layout samples":"Reference samples";
+  $("#gap").textContent=trace?trace.median.toFixed(1)+" ms":key==="spin"?"0.15":key==="composer"?"20":"32";
+  $("#gapLabel").textContent=trace?"Median sample interval":key==="spin"?"Spring bounce":key==="composer"?"Easing stops":"Replay configurations";
+  $("#details").textContent=trace?"Dots show the measured layout before Windows presents the frame. Drag the timeline to compare the samples with the reference. The diagram uses the reference curve.":"Drag the timeline to inspect the reference curve. The preview is a diagram. Actual playback depends on your display and the load on your computer.";
+  refresh();
+}
+formats.forEach((f,i)=>{let b=document.createElement("button");b.textContent=f[1];b.onclick=()=>choose(i);tabs.append(b)});
+function tick(now) {
+  if(!playing)return;
+  if(!clock)clock=now-(+bar.value/Number($("#speed").value));
+  bar.value=Math.round((now-clock)*Number($("#speed").value));refresh();
+  if(+bar.value>=current[4])stop();else raf=requestAnimationFrame(tick);
+}
+play.onclick=()=>{if(playing){stop();return}bar.value=0;clock=0;playing=true;play.textContent="Pause";raf=requestAnimationFrame(tick)};
+$("#speed").onchange=()=>{clock=0};bar.oninput=()=>{stop();refresh()};
+function scrub(e) {
+  stop();let pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(chart.getScreenCTM().inverse());
+  bar.value=clamp((pt.x-32)/312)*current[4];refresh();
+}
+chart.onpointerdown=e=>{drag=true;chart.setPointerCapture(e.pointerId);scrub(e)};
+chart.onlostpointercapture=()=>drag=false;chart.onpointermove=e=>{if(drag)scrub(e)};
+window.addEventListener("resize",refresh);choose(0);
+</script>
+</html>

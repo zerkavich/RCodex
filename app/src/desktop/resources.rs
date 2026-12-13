@@ -1,0 +1,262 @@
+//! Output cards are projections of local links in a completed Codex reply.
+//! They retain the original Markdown and resolve the path only on request.
+use super::*;
+use workspace::resources::{self, FileLink};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Open,
+    Reveal,
+    Attach,
+    Save,
+}
+impl Desktop {
+    pub(super) fn output_menu(&mut self, href: &str) {
+        self.target = href.to_owned();
+        self.popup(Menu::Output);
+    }
+    pub(super) fn find_output(&self, href: &str) -> Option<FileLink> {
+        if !self
+            .chat()
+            .messages
+            .iter()
+            .any(|m| m.linked_files.iter().any(|s| s == href))
+        {
+            return None;
+        }
+        resources::cards(Path::new(&self.chat().info.cwd), &[href.to_owned()]).pop()
+    }
+    pub(super) fn output_action(&mut self, href: &str, action: Action, w: &mut Win, cx: &mut Cx) {
+        let Some(file) = self.find_output(href) else {
+            self.session.banner = Some("This file is no longer linked in this chat.".into());
+            cx.notify();
+            return;
+        };
+        let slot = self.chat().draft_id.clone();
+        let root = PathBuf::from(self.cwd());
+        let uri = file.href.clone();
+        let task = cx.background_executor().spawn(async move {
+            if action == Action::Save {
+                file.save_copy(&root, &browser::downloads::folder())
+            } else {
+                file.checked(&root).map(|_| file.path)
+            }
+        });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let result = task.await;
+            let _ = weak.update_in(ctx, |t, w, cx| {
+                if t.chat().draft_id != slot {
+                    return;
+                }
+                match result {
+                    Err(error) => t.session.banner = Some(error.to_string()),
+                    Ok(_) if action == Action::Save => {
+                        t.notify_success("Saved a copy to Downloads", cx)
+                    }
+                    Ok(path) => {
+                        let Some(active) = t.find_output(&uri).filter(|item| item.path == path)
+                        else {
+                            return;
+                        };
+                        if t.modal.is_some() {
+                            return;
+                        }
+                        match action {
+                            Action::Open if active.preview => t.follow_local(&uri, w, cx),
+                            Action::Open | Action::Reveal => cx.reveal_path(&path),
+                            Action::Attach => {
+                                t.attach(&[path]);
+                                t.return_from_web(w, cx)
+                            }
+                            Action::Save => {}
+                        }
+                    }
+                }
+                cx.notify()
+            });
+        })
+        .detach()
+    }
+    pub(super) fn outputs(
+        &self,
+        message: &Message,
+        i: usize,
+        width: f32,
+        cx: &mut Cx,
+    ) -> Option<Div> {
+        if message.running || message.linked_files.is_empty() {
+            return None;
+        }
+        let files = resources::cards(Path::new(&self.chat().info.cwd), &message.linked_files);
+        if files.is_empty() {
+            return None;
+        }
+        let key = format!("outputs/{}", message.id);
+        let count = resources::visible(files.len(), self.chat().expanded.contains(&key));
+        let c = self.colors();
+        let mut group = col()
+            .w_full()
+            .mt(px(11.))
+            .rounded(px(15.))
+            .border_1()
+            .border_color(rgb(c.badge))
+            .overflow_hidden()
+            .flex_shrink_0();
+        for (j, file) in files.iter().enumerate().take(count) {
+            if j > 0 {
+                group = group.child(line(c))
+            }
+            let open = file.href.clone();
+            let more = file.href.clone();
+            let context = more.clone();
+            let hint = file.path.to_string_lossy().into_owned();
+            let action = if file.preview {
+                "Open"
+            } else {
+                "Show in folder"
+            };
+            let color = match file.icon {
+                "file-archive" => {
+                    if self.prefs().light {
+                        0x916617
+                    } else {
+                        0xe8bc69
+                    }
+                }
+                "file-spreadsheet" => c.good,
+                "presentation" => {
+                    if self.prefs().light {
+                        0xc2431c
+                    } else {
+                        0xff9472
+                    }
+                }
+                "file-code" | "file-image" => c.purple,
+                _ => {
+                    if self.prefs().light {
+                        0x3869b5
+                    } else {
+                        0x83b6f9
+                    }
+                }
+            };
+            let open_id = SharedString::from(format!("open-answer-output-{i}-{j}"));
+            let more_id = SharedString::from(format!("choose-answer-output-{i}-{j}"));
+            let wide = width > if file.preview { 245. } else { 354. };
+            let primary = tile(open_id, cx, move |t, w, cx| {
+                t.output_action(&open, Action::Open, w, cx)
+            })
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .gap(px(12.))
+            .pl(px(14.))
+            .pr(px(6.))
+            .child(
+                row()
+                    .justify_center()
+                    .size(px(34.))
+                    .flex_shrink_0()
+                    .rounded(px(9.))
+                    .bg(rgb(c.raised))
+                    .child(icon(file.icon, 19., color)),
+            )
+            .child(
+                col()
+                    .flex_1()
+                    .gap(px(1.))
+                    .overflow_hidden()
+                    .child(
+                        label(file.name.clone())
+                            .text_size(px(13.8))
+                            .line_height(px(19.))
+                            .font_weight(FontWeight::MEDIUM),
+                    )
+                    .child(
+                        label(file.kind)
+                            .text_size(px(12.5))
+                            .line_height(px(17.))
+                            .text_color(rgb(c.muted)),
+                    ),
+            )
+            .when(wide, |s| {
+                s.child(
+                    row()
+                        .h(px(28.))
+                        .px(px(11.))
+                        .flex_shrink_0()
+                        .border_1()
+                        .border_color(rgb(c.badge))
+                        .rounded(px(9.))
+                        .text_size(px(12.8))
+                        .hover(move |v| v.bg(rgb(c.raised)))
+                        .child(action),
+                )
+            })
+            .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx));
+            let menu = tile(more_id, cx, move |t, _, _| t.output_menu(&more))
+                .size(px(28.))
+                .justify_center()
+                .flex_shrink_0()
+                .rounded(px(8.))
+                .hover(move |s| s.bg(rgb(c.raised)))
+                .child(icon(
+                    if wide { "chevron-down" } else { "ellipsis" },
+                    15.,
+                    c.subtle,
+                ))
+                .tooltip(|w, cx| Tooltip::new("Choose where to open").build(w, cx));
+            group = group.child(
+                row()
+                    .h(px(64.))
+                    .w_full()
+                    .pr(px(11.))
+                    .flex_shrink_0()
+                    .when(j == 0, |s| s.rounded_tl(px(14.)).rounded_tr(px(14.)))
+                    .when(j + 1 == files.len(), |s| {
+                        s.rounded_bl(px(14.)).rounded_br(px(14.))
+                    })
+                    .hover(move |s| s.bg(rgb(c.hover)))
+                    .child(primary)
+                    .child(menu)
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |t, e: &MouseDownEvent, _, cx| {
+                            t.click_xy = (e.position.x.into(), e.position.y.into());
+                            t.output_menu(&context);
+                            cx.stop_propagation();
+                            cx.notify()
+                        }),
+                    ),
+            );
+        }
+        if count < files.len() {
+            group = group.child(line(c)).child(
+                tile(("show-outputs", i), cx, move |t, _, _| {
+                    t.session.chat_mut().expanded.insert(key.clone());
+                })
+                .h(px(38.))
+                .rounded_bl(px(14.))
+                .rounded_br(px(14.))
+                .w_full()
+                .justify_center()
+                .gap(px(5.))
+                .text_color(rgb(c.subtle))
+                .text_size(px(13.))
+                .hover(move |s| s.bg(rgb(c.hover)))
+                .child(format!("Show {} more", files.len() - count))
+                .child(icon("chevron-down", 14., c.muted)),
+            )
+        }
+        Some(group)
+    }
+    #[cfg(debug_assertions)]
+    pub(super) fn example_outputs(&mut self) {
+        let chat = self.session.chat_mut();
+        chat.info.cwd = r"D:\CodexRust".into();
+        chat.turn = None;
+        chat.started = None;
+        chat.push(Message::parse(&serde_json::json!({"type":"agentMessage","phase":"final_answer","id":"outputs",
+            "text":"The release is ready. Start with the [Windows guide](README.md), then open the [source archive](Codex%20Rust%20source.zip) for the code.\n\nThe [reconstruction notes](RECONSTRUCTION.md) document motion and layout checks. The [dependency list](THIRD_PARTY_NOTICES.md) and [timing samples](app/tests/motion.jsonl) are included."})).unwrap());
+    }
+}

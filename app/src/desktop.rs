@@ -1,0 +1,1614 @@
+use crate::{
+    browser::{self, Browser, WebEvent},
+    model::*,
+    session::Session,
+    transport::{DATA, DEFAULT_PROJECT},
+    workspace::{self, Entry, Review, Terminal},
+};
+use async_channel::Receiver;
+use gpui::{prelude::*, *};
+use gpui_component::{
+    Theme, ThemeMode,
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    text::TextView,
+    tooltip::Tooltip,
+};
+use serde_json::Value;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+mod activity;
+mod agents;
+mod animation;
+mod annotations;
+mod approvals;
+mod async_questions;
+mod attention;
+mod bookmarks;
+mod branch_ui;
+mod changes;
+mod chrome;
+mod completions;
+mod conversation;
+mod dialogs;
+mod dictation;
+mod downloads;
+mod drafts;
+mod export;
+mod files;
+mod find_chat;
+mod find_page;
+mod fonts;
+mod forms;
+mod gallery;
+mod git_ui;
+mod goals;
+mod integrations;
+mod layout_controls;
+mod media;
+mod menus;
+mod multi_window;
+mod new_tab;
+mod notifications;
+mod ordering;
+mod palette;
+mod panels;
+mod plan;
+mod prediction;
+mod project_editor;
+mod queue;
+mod resources;
+mod review;
+mod revise;
+#[cfg(debug_assertions)]
+mod runtime_checks;
+mod scroll;
+mod settings;
+mod shortcuts;
+mod side_chat;
+mod sources;
+mod startup;
+mod style;
+mod terminal_tools;
+mod terminals;
+#[cfg(debug_assertions)]
+mod tour;
+mod typography;
+mod usage;
+mod web_tools;
+mod welcome;
+mod working;
+use style::*;
+
+#[derive(PartialEq, Eq, Copy, Clone, Debug)]
+enum Panel {
+    Browser,
+    Files,
+    Review,
+    Terminal,
+    Side,
+    Agents,
+}
+#[derive(PartialEq, Eq, Copy, Clone, Debug)]
+enum Menu {
+    Location,
+    Output,
+    Attachment,
+    Terminal,
+    FileMode,
+    DiffDisplay,
+    FileTools,
+    FileEntry,
+    File,
+    Edit,
+    View,
+    Help,
+    Product,
+    Sort,
+    Activity,
+    MarkRead,
+    Account,
+    Project,
+    Thread,
+    Title,
+    Add,
+    Access,
+    ConfirmFull,
+    Models,
+    Speed,
+    Effort,
+    Panels,
+    Web,
+    Usage,
+    Limits,
+    Share,
+    Working,
+    MoveToSection,
+    MoveToProject,
+    Queued,
+    Tab,
+    ReviewTarget,
+}
+#[derive(PartialEq, Eq, Copy, Clone, Debug)]
+enum Modal {
+    LocalBranches,
+    CreateBranch,
+    SwitchBranch,
+    Sources,
+    History,
+    ClearHistory,
+    Downloads,
+    Patch,
+    DiffComment,
+    ChangedFiles,
+    BaseBranch,
+    NewFile,
+    NewFolder,
+    CopyFile,
+    RenameTab,
+    Commit,
+    Bookmarks,
+    EditBookmark,
+    Drafts,
+    DeleteDraft,
+    GoLine,
+    Implement,
+    Search,
+    Archived,
+    Settings,
+    Skills,
+    Plugins,
+    Rename,
+    Profile,
+    DotName,
+    About,
+    Project,
+    Close,
+    CloseTemporary,
+    ConfirmArchive,
+    Image,
+    SectionNew,
+    SectionRename,
+    SectionDelete,
+    ProjectEditor,
+    Goal,
+    EditGoal,
+    ClearGoal,
+    EditQueued,
+    BrowserExcerpt,
+    StartReview,
+    DiscardFile,
+}
+#[derive(PartialEq, Eq, Copy, Clone, Debug)]
+enum Drag {
+    Sidebar,
+    Right,
+}
+type Cx<'a> = Context<'a, Desktop>;
+type Win = Window;
+type Tile = Stateful<Div>;
+
+pub struct Desktop {
+    #[cfg(debug_assertions)]
+    test_child: Option<(AnyWindowHandle, WeakEntity<Self>)>,
+    session: Session,
+    start: startup::Start,
+    alerts: notifications::Inbox,
+    toast: Option<(u64, String)>,
+    toast_seq: u64,
+    meter: usage::Meter,
+    motion: animation::Motion,
+    home: welcome::Mark,
+    scope: palette::Scope,
+    proposal: plan::Proposal,
+    shelf: crate::recovery::Shelf,
+    complete: completions::Completions,
+    response: async_questions::Field,
+    revision: revise::Revision,
+    editor: Entity<TextareaState>,
+    queue_field: Entity<TextareaState>,
+    query: Entity<InputState>,
+    file_filter: Entity<InputState>,
+    address: Entity<InputState>,
+    answer: Entity<InputState>,
+    focus: FocusHandle,
+    term_focus: FocusHandle,
+    session_generation: u64,
+    search_generation: u64,
+    pending_editor: (String, u64),
+    last_q: Option<RequestKey>,
+    focused_request: Option<RequestKey>,
+    changes: changes::Actions,
+    inspector: integrations::Inspector,
+    key_editor: shortcuts::Editor,
+    settings_page: settings::Page,
+    settings_scroll: ScrollHandle,
+    menu_keys: menus::MenuKeys,
+    menu: Option<Menu>,
+    menu_xy: (f32, f32),
+    target: String,
+    modal: Option<Modal>,
+    panel: Option<Panel>,
+    hidden_panel: Option<Panel>,
+    drag: Option<Drag>,
+    saved: bookmarks::SavedPages,
+    launcher: new_tab::Launcher,
+    launch_scroll: ScrollHandle,
+    annotation: Option<annotations::Overlay>,
+    comment: Entity<TextareaState>,
+    prompt: approvals::Prompt,
+    side: side_chat::SidePane,
+    shell_scroll: activity::ShellScroll,
+    tabs_error: Option<String>,
+    finder: find_chat::Finder,
+    find_page: find_page::FindPage,
+    git: git_ui::GitState,
+    branches: branch_ui::Picker,
+    browser: Browser,
+    web_tabs: ScrollHandle,
+    excerpt: String,
+    terminal: terminals::Terminals,
+    review: review::ReviewPane,
+    review_kind: ReviewKind,
+    history: browser::history::History,
+    downloads: downloads::Downloads,
+    gallery: gallery::Gallery,
+    term_tools: terminal_tools::Tools,
+    fonts: fonts::Picker,
+    files: files::FilePane,
+    project_editor: project_editor::Editor,
+    reveal: ordering::Reveal,
+    attention: attention::Attention,
+    chat_scroll: ScrollHandle,
+    side_scroll: ScrollHandle,
+    results_scroll: ScrollHandle,
+    prev_view: (f32, f32),
+    width_anchor: Option<(usize, Pixels)>,
+    earlier_anchor: Option<Pixels>,
+    web_zoom: bool,
+    wide_projects: bool,
+    expanded: HashSet<String>,
+    timestamp: u64,
+    click_xy: (f32, f32),
+    last_bounds: (f32, f32),
+    visible_messages: usize,
+    selected_index: usize,
+    login_waiting: bool,
+    force_close: bool,
+    dictation: dictation::Dictation,
+}
+impl Desktop {
+    pub fn new(window: &mut Win, cx: &mut Cx) -> Self {
+        #[cfg(debug_assertions)]
+        let (session, rx) = if std::env::args().any(|a| a == "--qa") {
+            crate::qa::fixture()
+        } else {
+            Session::new()
+        };
+        #[cfg(not(debug_assertions))]
+        let (session, rx) = Session::new();
+        Self::from_session(window, cx, (session, rx), None)
+    }
+    fn from_session(
+        window: &mut Win,
+        cx: &mut Cx,
+        (session, rx): (Session, Receiver<Value>),
+        opening: Option<Option<String>>,
+    ) -> Self {
+        let secondary = opening.is_some();
+        let send_enter = session.prefs.send_enter;
+        let editor = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder("Work with Codex")
+                .auto_grow(1, 9)
+                .submit_on_enter(send_enter)
+        });
+        let response = async_questions::Field::new(window, cx);
+        let queue_field = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(2, 9)
+                .submit_on_enter(false)
+        });
+        let address = cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder("Search or enter URL");
+            input.set_text_align(TextAlign::Center, cx);
+            input
+        });
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search chats"));
+        let answer = cx.new(|cx| InputState::new(window, cx).placeholder("Type an answer"));
+        let (tx, web_rx) = async_channel::unbounded();
+        let mut this = Self {
+            #[cfg(debug_assertions)]
+            test_child: None,
+            start: startup::Start::new(&session, opening),
+            prompt: Default::default(),
+            side: side_chat::SidePane::new(window, cx, send_enter),
+            shell_scroll: Default::default(),
+            tabs_error: None,
+            finder: find_chat::Finder::new(window, cx),
+            find_page: find_page::FindPage::new(window, cx),
+            git: git_ui::GitState::new(window, cx),
+            branches: Default::default(),
+            session,
+            alerts: Default::default(),
+            toast: None,
+            toast_seq: 0,
+            meter: Default::default(),
+            motion: Default::default(),
+            home: Default::default(),
+            scope: Default::default(),
+            proposal: Default::default(),
+            shelf: Default::default(),
+            complete: Default::default(),
+            response,
+            revision: revise::Revision::new(window, cx),
+            editor,
+            queue_field,
+            query,
+            address,
+            answer,
+            file_filter: cx.new(|c| InputState::new(window, c).placeholder("Filter files…")),
+            focus: cx.focus_handle(),
+            term_focus: cx.focus_handle(),
+            session_generation: 0,
+            search_generation: 0,
+            pending_editor: Default::default(),
+            last_q: None,
+            focused_request: None,
+            changes: Default::default(),
+            inspector: integrations::Inspector::new(window, cx),
+            key_editor: shortcuts::Editor::new(window, cx),
+            settings_page: Default::default(),
+            settings_scroll: ScrollHandle::new(),
+            menu_keys: Default::default(),
+            menu: None,
+            menu_xy: (0., 0.),
+            target: String::new(),
+            modal: None,
+            panel: None,
+            hidden_panel: None,
+            drag: None,
+            saved: bookmarks::SavedPages::new(window, cx),
+            launcher: Default::default(),
+            launch_scroll: ScrollHandle::new(),
+            annotation: None,
+            comment: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .placeholder("Add a comment…")
+                    .auto_grow(1, 5)
+                    .submit_on_enter(true)
+            }),
+            browser: Browser::new(tx),
+            web_tabs: ScrollHandle::new(),
+            excerpt: String::new(),
+            terminal: Default::default(),
+            review: Default::default(),
+            review_kind: Default::default(),
+            history: Default::default(),
+            downloads: Default::default(),
+            gallery: Default::default(),
+            term_tools: terminal_tools::Tools::new(window, cx),
+            fonts: fonts::Picker::new(window, cx),
+            files: Default::default(),
+            project_editor: Default::default(),
+            reveal: Default::default(),
+            attention: Default::default(),
+            chat_scroll: ScrollHandle::new(),
+            side_scroll: ScrollHandle::new(),
+            results_scroll: ScrollHandle::new(),
+            prev_view: (0., 0.),
+            width_anchor: None,
+            earlier_anchor: None,
+            web_zoom: false,
+            wide_projects: false,
+            expanded: HashSet::new(),
+            timestamp: 0,
+            click_xy: (0., 0.),
+            last_bounds: (0., 0.),
+            visible_messages: 80,
+            selected_index: 0,
+            login_waiting: false,
+            force_close: false,
+            dictation: Default::default(),
+        };
+        this.browser.identify(&this.session.chat().draft_id);
+        this.apply_theme(window, cx);
+        cx.observe_window_appearance(window, |t, w, cx| {
+            if t.prefs().system_theme {
+                t.apply_theme(w, cx)
+            }
+        })
+        .detach();
+        let mut last_sync = std::time::Instant::now();
+        cx.observe_window_activation(window, move |t, w, cx| {
+            t.arm_notifications(w, cx);
+            t.peer_focus(w, cx);
+            if w.is_window_active()
+                && t.session.ready
+                && t.prefs().focus_refresh
+                && last_sync.elapsed() > Duration::from_secs(15)
+            {
+                #[cfg(debug_assertions)]
+                if std::env::args().any(|v| v == "--qa") {
+                    return;
+                }
+                last_sync = std::time::Instant::now();
+                t.session.refresh(false);
+                cx.notify()
+            }
+        })
+        .detach();
+        this.listen(rx, window, cx);
+        this.bind(web_rx, window, cx);
+        this.bind_replies(window, cx);
+        this.bind_revision(window, cx);
+        this.sync_editor(window, cx);
+        this.focus_editor(window, cx);
+        if !this.session.is_new() {
+            this.chat_scroll.scroll_to_bottom()
+        }
+        if !secondary {
+            for pair in std::env::args()
+                .collect::<Vec<_>>()
+                .windows(2)
+                .filter(|p| p[0] == "--browser")
+            {
+                if browser::allowed(&pair[1]) {
+                    this.open_url(&pair[1], window, cx)
+                }
+            }
+            #[cfg(debug_assertions)]
+            if std::env::args().any(|a| a == "--qa") {
+                this.start_tour(window, cx)
+            }
+        }
+        this
+    }
+    fn listen(&mut self, rx: Receiver<Value>, window: &mut Win, cx: &mut Cx) {
+        self.session_generation += 1;
+        let generation = self.session_generation;
+        cx.spawn_in(window, async move |weak, ctx| {
+            while let Ok(first) = rx.recv().await {
+                let mut batch = vec![first];
+                while batch.len() < 256 {
+                    if let Ok(v) = rx.try_recv() {
+                        batch.push(v)
+                    } else {
+                        break;
+                    }
+                }
+                if !weak
+                    .update_in(ctx, |this, window, cx| {
+                        if this.session_generation != generation {
+                            return false;
+                        }
+                        let old = this.session.active.clone();
+                        let identity = this.session.account_epoch;
+                        let had_account = this.session.account_loaded;
+                        let count = this.session.chat().messages.len();
+                        let at_end = this.at_end();
+                        for v in batch {
+                            this.session.event(v)
+                        }
+                        if (!had_account || this.session.account_epoch != identity)
+                            && this.session.account_loaded
+                            && this.session.signed_in
+                        {
+                            this.session.limits()
+                        }
+                        if this.session.account_epoch != identity {
+                            this.project_editor = Default::default();
+                            this.clear_modal();
+                            this.menu = None;
+                            this.start.cancel();
+                            this.alerts = Default::default();
+                            this.changes = Default::default();
+                            this.inspector.clear();
+                            for input in &this.inspector.inputs {
+                                input.update(cx, |s, c| s.set_value("", window, c))
+                            }
+                            this.shelf = Default::default();
+                            this.target.clear();
+                            this.expanded.clear();
+                            this.attention = Default::default();
+                            this.side_scroll = ScrollHandle::new();
+                            this.motion = Default::default();
+                            this.meter = Default::default();
+                            this.terminal.clear();
+                            this.term_tools.owner = None;
+                            this.term_tools
+                                .input
+                                .update(cx, |q, c| q.set_value("", window, c));
+                            if let Some(message) = this.files.reset_account(cx) {
+                                this.session.banner = Some(message)
+                            }
+                            this.shell_scroll = Default::default();
+                            this.review = Default::default();
+                            this.git.dir_reset(window, cx);
+                            this.branches = Default::default();
+                            this.panel = None;
+                            this.browser.clear_account();
+                            this.downloads = Default::default();
+                            this.history = Default::default();
+                            this.tabs_error = None;
+                            this.last_q = None;
+                            this.focused_request = None;
+                            this.query.update(cx, |s, c| s.set_value("", window, c));
+                            this.answer.update(cx, |s, c| s.set_value("", window, c));
+                        }
+                        if !this.shelf.connected()
+                            && this.shelf.connect(this.session.recovery_scope())
+                        {
+                            this.recover_active();
+                            if this.prefs().remember_tabs
+                                && let Some(id) = this.session.recovery_scope()
+                                && let Err(e) = this.browser.connect_tabs(id, &this.session.active)
+                            {
+                                this.tabs_error = Some(e.to_string());
+                                this.session.banner = this.tabs_error.clone()
+                            }
+                            if let Some(issue) = &this.shelf.warning {
+                                this.session.banner = Some(issue.clone())
+                            }
+                        }
+                        this.check_selection();
+                        this.attention.capture(&this.session);
+                        if let Some(url) = this.session.open_url.take()
+                            && url.starts_with("https://")
+                        {
+                            cx.open_url(&url)
+                        }
+                        if let Some((save, md)) = this.session.take_transcript() {
+                            this.deliver_transcript(save, md, window, cx)
+                        }
+                        if this.session.active != old {
+                            this.changed_thread(window, cx)
+                        } else {
+                            this.sync_editor(window, cx);
+                            this.update_side(window, cx)
+                        }
+                        this.project_events(window, cx);
+                        this.collect_notifications(window, cx);
+                        let chat = this.session.chat();
+                        if (at_end || count == 0) && chat.auto_scroll {
+                            this.chat_scroll.scroll_to_bottom()
+                        }
+                        if this.session.signed_in {
+                            this.login_waiting = false
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+                ctx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+            }
+        })
+        .detach();
+    }
+    fn bind(&mut self, web_rx: Receiver<WebEvent>, window: &mut Win, cx: &mut Cx) {
+        // Handle list navigation before the toolkit dispatches multiline indentation
+        // and cursor actions. Leave IME composition and ordinary editing untouched.
+        let weak = cx.weak_entity();
+        let source = window.window_handle().window_id();
+        cx.intercept_keystrokes(move |e, w, cx| {
+            if w.window_handle().window_id() != source || !Self::early_key(&e.keystroke) {
+                return;
+            }
+            let _ = weak.update(cx, |t, cx| {
+                if t.revision.input.read(cx).is_composing()
+                    || t.response.input.read(cx).is_composing()
+                    || t.term_tools.input.read(cx).is_composing()
+                    || t.fonts.input.read(cx).is_composing()
+                    || t.queue_field.read(cx).is_composing()
+                    || t.file_filter.read(cx).is_composing()
+                    || t.side.input.read(cx).is_composing()
+                    || t.finder.input.read(cx).is_composing()
+                    || t.address.read(cx).is_composing()
+                    || t.editor.read(cx).is_composing()
+                    || t.query.read(cx).is_composing()
+                    || t.comment.read(cx).is_composing()
+                    || t.answer.read(cx).is_composing()
+                {
+                    return;
+                }
+                let down = KeyDownEvent {
+                    keystroke: e.keystroke.clone(),
+                    is_held: e.is_held,
+                    prefer_character_input: e.input_preference == InputPreference::CharacterInput,
+                };
+                t.handle_key(&down, w, cx)
+            });
+        })
+        .detach();
+        cx.subscribe_in(
+            &self.editor,
+            window,
+            |this, editor, event: &InputEvent, w, cx| match event {
+                InputEvent::Change => {
+                    let value = editor.read(cx).value().to_string();
+                    if this.prefs().ctrl_multiline {
+                        let enter = this.prefs().enter_submits(&value);
+                        editor.update(cx, |s, c| s.set_submit_on_enter(enter, c))
+                    }
+                    if !value.is_empty() {
+                        this.session.chat_mut().suggestion.dismiss()
+                    }
+                    this.session.chat_mut().draft.text = value;
+                    this.update_completions(w, cx);
+                    if this.chat().auto_scroll {
+                        this.chat_scroll.scroll_to_bottom()
+                    }
+                    cx.notify()
+                }
+                InputEvent::PressEnter { secondary, shift }
+                    if this.modal.is_none()
+                        && this.menu.is_none()
+                        && (*secondary
+                            || (!shift && this.prefs().enter_submits(&this.chat().draft.text))) =>
+                {
+                    this.send(w, cx)
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.side.input,
+            window,
+            |t, editor, event: &InputEvent, w, cx| {
+                if t.panel != Some(Panel::Side) {
+                    return;
+                }
+                match event {
+                    InputEvent::Change => {
+                        let text = editor.read(cx).value().to_string();
+                        if t.prefs().ctrl_multiline {
+                            let enter = t.prefs().enter_submits(&text);
+                            editor.update(cx, |s, c| s.set_submit_on_enter(enter, c))
+                        }
+                        t.side_input(text);
+                        cx.notify()
+                    }
+                    InputEvent::PressEnter { secondary, shift }
+                        if *secondary
+                            || (!shift && t.prefs().enter_submits(&editor.read(cx).value())) =>
+                    {
+                        t.send_side(w, cx)
+                    }
+                    _ => {}
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.comment,
+            window,
+            |this, _, event: &InputEvent, w, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { shift: false, .. }
+                    if this.current_annotation() && this.modal.is_none() && this.menu.is_none() =>
+                {
+                    this.save_comment(w, cx)
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        for input in &self.inspector.inputs {
+            cx.subscribe_in(input, window, |t, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    t.settings_scroll.set_offset(point(px(0.), px(0.)));
+                    cx.notify()
+                }
+            })
+            .detach();
+        }
+        cx.subscribe_in(
+            &self.term_tools.input,
+            window,
+            |t, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    t.search_terminal(cx)
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.fonts.input,
+            window,
+            |t, field, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let v = field.read(cx).value().to_string();
+                    t.fonts.filter(&v, cx);
+                    cx.notify()
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.key_editor.input,
+            window,
+            |t, field, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    t.key_editor.filter(field.read(cx).value().to_string());
+                    t.settings_scroll.set_offset(point(px(0.), px(0.)));
+                    cx.notify()
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.finder.input,
+            window,
+            |this, field, event: &InputEvent, w, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.finder_changed(field.read(cx).value().to_string(), w, cx)
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.find_page.input,
+            window,
+            |this, field, event: &InputEvent, w, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.run_find(field.read(cx).value().to_string(), w, cx)
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.file_filter,
+            window,
+            |this, input, event: &InputEvent, w, cx| {
+                if matches!(event, InputEvent::Change) && this.files.directory_visible() {
+                    this.filter_files(&input.read(cx).value(), w, cx)
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.address,
+            window,
+            |this, field, event: &InputEvent, w, cx| match event {
+                InputEvent::Change => this.address_changed(&field.read(cx).value(), w, cx),
+                InputEvent::PressEnter { .. } => {
+                    if this.modal.is_some()
+                        || this.menu.is_some()
+                        || this.panel != Some(Panel::Browser)
+                    {
+                        return;
+                    }
+                    let url = field.read(cx).value().to_string();
+                    this.browser.navigate(&url);
+                    w.focus(&this.focus, cx);
+                    this.sync_url(w, cx);
+                    cx.notify()
+                }
+                InputEvent::Focus => {
+                    let url = this
+                        .browser
+                        .current()
+                        .map(|t| t.url.clone())
+                        .unwrap_or_default();
+                    if !url.is_empty() {
+                        field.update(cx, |s, c| {
+                            s.set_value(url, w, c);
+                            s.select_all(w, c)
+                        });
+                    }
+                }
+                InputEvent::Blur => this.sync_url(w, cx),
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.answer,
+            window,
+            |this, _, event: &InputEvent, w, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::Focus => this.focused_request = this.session.request_key(),
+                InputEvent::Blur => this.focused_request = None,
+                InputEvent::PressEnter { .. } if this.modal.is_none() && this.menu.is_none() => {
+                    if let Some(expected) = this.focused_request.clone() {
+                        if this
+                            .chat()
+                            .requests
+                            .front()
+                            .is_some_and(|r| r.method == "item/tool/requestUserInput")
+                        {
+                            this.submit_question(&expected, w, cx)
+                        } else if this
+                            .chat()
+                            .requests
+                            .front()
+                            .is_some_and(|r| r.form.is_some())
+                        {
+                            let value = this.answer.read(cx).value().to_string();
+                            this.form_step(&expected, FormAction::Next(value), w, cx)
+                        }
+                    }
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &self.query,
+            window,
+            |this, query, event: &InputEvent, w, cx| match event {
+                InputEvent::Change => {
+                    this.selected_index = 0;
+                    this.results_scroll.set_offset(point(px(0.), px(0.)));
+                    if this.modal == Some(Modal::Search) {
+                        let term = query.read(cx).value().to_string();
+                        this.search_generation += 1;
+                        let generation = this.search_generation;
+                        cx.spawn_in(w, async move |weak, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(230))
+                                .await;
+                            let _ = weak.update(cx, |this, cx| {
+                                if this.search_generation == generation
+                                    && this.modal == Some(Modal::Search)
+                                {
+                                    this.query_palette(term.trim().to_owned());
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach()
+                    }
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.commit_dialog(w, cx),
+                _ => {}
+            },
+        )
+        .detach();
+        cx.spawn_in(window, async move |weak, ctx| {
+            while let Ok(evt) = web_rx.recv().await {
+                if weak
+                    .update_in(ctx, |this, w, cx| {
+                        match evt {
+                            WebEvent::Download(event) => this.download_event(event, w, cx),
+                            WebEvent::Matches(id, request, value) => {
+                                this.find_page.receive(id, request, value)
+                            }
+                            WebEvent::Audio(id, muted, playing) => {
+                                if let Some(tab) = this.browser.live_tab(id) {
+                                    tab.muted = muted;
+                                    tab.playing = playing
+                                }
+                            }
+                            WebEvent::AudioFailed(id) => {
+                                if this.browser.tabs.iter().any(|t| t.id == id) {
+                                    this.session.banner =
+                                        Some("Unable to change the audio for this tab.".into())
+                                }
+                            }
+                            WebEvent::Title(id, title) => this.page_title(id, &title),
+                            WebEvent::Location(id, url, loading) => {
+                                if browser::allowed(&url) {
+                                    this.page_location(id, url, Some(loading));
+                                }
+                            }
+                            WebEvent::Source(id, url) => this.page_location(id, url, None),
+                            WebEvent::Favicon(id, url, bytes) => {
+                                if let Some(t) = this
+                                    .browser
+                                    .live_tab(id)
+                                    .filter(|t| browser::host(&t.url) == browser::host(&url))
+                                {
+                                    t.favicon = Some(std::sync::Arc::new(gpui::Image::from_bytes(
+                                        ImageFormat::Png,
+                                        bytes,
+                                    )))
+                                }
+                            }
+                            WebEvent::PageImage(id, token, result) => {
+                                if this.browser.is_backdrop(id, &token) {
+                                    this.browser.set_backdrop(id, &token, result)
+                                } else {
+                                    this.accept_page_image(id, &token, result, w, cx)
+                                }
+                            }
+                            WebEvent::Selection(id, token, data) => {
+                                this.accept_web_element(id, &token, &data, w, cx)
+                            }
+                            WebEvent::History(id, back, forward) => {
+                                if let Some(t) = this.browser.live_tab(id) {
+                                    t.can_back = back;
+                                    t.can_forward = forward
+                                }
+                            }
+                            WebEvent::SpaceReleased(id) => {
+                                if this.browser.current().is_some_and(|v| v.id == id) {
+                                    this.resume_annotation(w, cx)
+                                }
+                            }
+                            WebEvent::Shortcut(id, key) => {
+                                if this.panel == Some(Panel::Browser)
+                                    && this.modal.is_none()
+                                    && this.menu.is_none()
+                                    && this
+                                        .browser
+                                        .current()
+                                        .is_some_and(|tab| tab.id == id && tab.visible)
+                                {
+                                    if let Some(page) = this.browser.view() {
+                                        page.focus_parent()
+                                    }
+                                    this.browser_shortcut(key, w, cx)
+                                }
+                            }
+                            WebEvent::DocumentLink(path, href) => {
+                                this.follow_document_link(path, &href, w, cx)
+                            }
+                            WebEvent::LocalLink(source, href) => {
+                                if this.session.active == source && this.modal.is_none() {
+                                    this.follow_local(&href, w, cx)
+                                }
+                            }
+                            WebEvent::New(url) => {
+                                if this.prefs().internal_links {
+                                    this.open_url(&url, w, cx)
+                                } else if browser::allowed(&url) {
+                                    cx.open_url(&url)
+                                }
+                            }
+                            WebEvent::Popup(id, url) => {
+                                if this
+                                    .browser
+                                    .current()
+                                    .is_some_and(|t| t.id == id && t.visible)
+                                {
+                                    this.open_url(&url, w, cx)
+                                }
+                            }
+                            WebEvent::Failed(id, error) => {
+                                if let Some(t) = this.browser.live_tab(id) {
+                                    t.error = Some(error);
+                                    t.view = None;
+                                    t.visible = false;
+                                    t.loading = false
+                                }
+                            }
+                        }
+                        this.sync_url(w, cx);
+                        cx.notify()
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn_in(window, async move |weak, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if weak
+                    .update_in(cx, |this, w, cx| {
+                        this.peer_preferences(w, cx);
+                        this.timestamp += 1;
+                        if this.checkpoint()
+                            || this.dictation.recording.is_some()
+                            || this.session.chats.values().any(Chat::busy)
+                            || this.session.prefs.show_times && this.timestamp % 60 == 0
+                        {
+                            cx.notify()
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |w, cx| {
+            weak.update(cx, |this, cx| {
+                if this.git.busy {
+                    this.session.banner = Some("Wait for Git to finish before closing.".into());
+                    cx.notify();
+                    return false;
+                }
+                if this.files.saving() {
+                    this.session.banner =
+                        Some("A file is being saved. Wait for it to finish before closing.".into());
+                    cx.notify();
+                    return false;
+                }
+                if !this.force_close && this.needs_confirmation() {
+                    this.show_modal(Modal::Close, w, cx);
+                    false
+                } else {
+                    this.save_before_close(w, cx);
+                    true
+                }
+            })
+            .unwrap_or(true)
+        });
+    }
+    fn chat(&self) -> &Chat {
+        self.session.chat()
+    }
+    fn prefs(&self) -> &Settings {
+        &self.session.prefs
+    }
+    fn colors(&self) -> Colors {
+        Colors::new(self.prefs().light)
+    }
+    fn at_end(&self) -> bool {
+        f32::from(self.chat_scroll.max_offset().y + self.chat_scroll.offset().y) < 45.
+    }
+    fn sync_editor(&mut self, w: &mut Win, cx: &mut Cx) {
+        let key = (self.session.active.clone(), self.chat().draft_version);
+        if key != self.pending_editor {
+            self.pending_editor = key;
+            let text = self.chat().draft.text.clone();
+            let submit = self.prefs().enter_submits(&text);
+            self.editor.update(cx, |s, c| {
+                let end = text.len();
+                s.set_submit_on_enter(submit, c);
+                s.set_value(text, w, c);
+                s.set_selected_range(end..end, c)
+            })
+        }
+        self.update_revision(w, cx);
+        self.update_reply(w, cx);
+        let q = self.session.request_key();
+        if q != self.last_q {
+            let returning = self.last_q.is_some() && q.is_none();
+            let prompt_focus =
+                self.answer.focus_handle(cx).is_focused(w) || self.focus.is_focused(w);
+            self.last_q = q;
+            self.focused_request = None;
+            self.prompt = Default::default();
+            if self.last_q.is_some() {
+                self.prompt.opened = Some(std::time::Instant::now())
+            }
+            if self.answer.focus_handle(cx).is_focused(w)
+                || self.last_q.is_some() && self.editor.focus_handle(cx).is_focused(w)
+            {
+                w.focus(&self.focus, cx)
+            }
+            let secret = self
+                .chat()
+                .requests
+                .front()
+                .is_some_and(|q| q.item()["isSecret"] == true);
+            let mut initial = self
+                .chat()
+                .requests
+                .front()
+                .map(|q| {
+                    q.form
+                        .as_ref()
+                        .map(|f| f.initial_text(q.index))
+                        .unwrap_or_else(|| q.previous_answer())
+                })
+                .unwrap_or_default();
+            if let Some(question) = self.session.chat().requests.front()
+                && question.method == "item/tool/requestUserInput"
+                && !secret
+            {
+                let options = crate::model::list(question.item(), "options");
+                self.prompt.option = options.iter().position(|v| s(v, "label") == initial);
+                if self.prompt.option.is_some() {
+                    initial.clear()
+                } else if initial.is_empty() && !options.is_empty() {
+                    self.prompt.option = Some(0)
+                }
+            }
+            self.answer.update(cx, |s, c| {
+                s.set_masked(secret, w, c);
+                s.set_value(initial, w, c)
+            });
+            if returning && prompt_focus && self.modal.is_none() && self.menu.is_none() {
+                self.focus_editor(w, cx)
+            }
+        }
+    }
+    fn sync_url(&self, w: &mut Win, cx: &mut Cx) {
+        if self.address.focus_handle(cx).is_focused(w) {
+            return;
+        }
+        let url = self
+            .browser
+            .current()
+            .map(|t| browser::host(&t.url))
+            .unwrap_or_default();
+        if self.address.read(cx).value().as_str() != url {
+            self.address.update(cx, |s, c| s.set_value(url, w, c))
+        }
+    }
+    fn insert_text(&mut self, text: String, w: &mut Win, cx: &mut Cx) {
+        self.session.chat_mut().suggestion.dismiss();
+        self.editor.update(cx, |s, c| {
+            s.replace(text, w, c);
+            s.focus(w, c)
+        });
+        self.session.chat_mut().draft.text = self.editor.read(cx).value().to_string();
+        self.complete.close();
+        cx.notify()
+    }
+    fn focus_editor(&self, w: &mut Win, cx: &mut Cx) {
+        // A full-width panel removes the composer from GPUI's focus tree.
+        // Leave shortcuts attached to the window until the chat is visible.
+        if !self.chat().requests.is_empty()
+            || self.panel.is_some() && (self.web_zoom || self.last_bounds.0 < 700.)
+        {
+            w.focus(&self.focus, cx)
+        } else {
+            self.editor.update(cx, |s, c| s.focus(w, c))
+        }
+    }
+    fn changed_thread(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.start.cancel();
+        self.hidden_panel = None;
+        self.review.forget_edit();
+        self.session.workers.reset();
+        if self.panel == Some(Panel::Agents) {
+            self.session.load_agents()
+        }
+        self.prepare_reveal();
+        self.clear_side(w, cx);
+        self.clear_finder();
+        self.dictation.cancel();
+        self.browser.cancel();
+        self.annotation = None;
+        self.excerpt.clear();
+        self.complete.close();
+        self.recover_active();
+        if let Some(visible) = self.browser.switch_chat(
+            &self.session.chat().draft_id,
+            &self.session.active,
+            self.panel == Some(Panel::Browser),
+        ) {
+            self.web_tabs = ScrollHandle::new();
+            self.launcher = Default::default();
+            self.launch_scroll = ScrollHandle::new();
+            if self.panel == Some(Panel::Browser) {
+                self.panel = None
+            }
+            if visible && self.last_bounds.0 >= 700. {
+                self.panel = Some(Panel::Browser)
+            }
+            self.reveal_tab(w, cx)
+        }
+        if self.session.stored() && !self.chat().busy() {
+            self.session.get_goal()
+        }
+        if self.session.stored() && !self.chat().info.archived {
+            self.session.load_queue(&self.session.active.clone())
+        }
+        self.motion.drawer_open = false;
+        self.visible_messages = self.chat().visible_messages.max(80);
+        self.sync_editor(w, cx);
+        self.menu = None;
+        self.clear_modal();
+        self.web_zoom = false;
+        if self.last_bounds.0 < 700. {
+            self.panel = None;
+            self.browser.hide()
+        }
+        self.chat_scroll = ScrollHandle::new();
+        self.earlier_anchor = None;
+        self.width_anchor = None;
+        self.prev_view = (0., 0.);
+        if self.chat().auto_scroll {
+            self.chat_scroll.scroll_to_bottom()
+        } else {
+            self.chat_scroll
+                .set_offset(point(px(0.), px(self.chat().scroll_y)))
+        }
+        self.terminal.show(&self.cwd());
+        if self.panel == Some(Panel::Review) {
+            self.refresh_review(w, cx)
+        }
+        if self.panel == Some(Panel::Files) {
+            self.show_files(w, cx)
+        }
+        self.focus_editor(w, cx);
+        self.sync_url(w, cx);
+        cx.notify()
+    }
+    fn maintain_position(&mut self, mid: f32, height: f32, w: &mut Win, cx: &mut Cx) {
+        if !self.chat().auto_scroll {
+            self.visible_messages = self.visible_messages.max(self.chat().visible_messages)
+        }
+        if self.earlier_anchor.is_some() && !self.chat().loading {
+            let bottom = self.earlier_anchor.take().unwrap();
+            self.visible_messages = self.visible_messages.max(self.chat().visible_messages);
+            let handle = self.chat_scroll.clone();
+            let entity = cx.weak_entity();
+            w.on_next_frame(move |_, cx| {
+                handle.set_offset(point(px(0.), (bottom - handle.max_offset().y).min(px(0.))));
+                let _ = entity.update(cx, |_, cx| cx.notify());
+            });
+        }
+        let changed =
+            (self.prev_view.0 - mid).abs() > 0.05 || (self.prev_view.1 - height).abs() > 0.05;
+        let was_visible = self.prev_view.0 > 1.;
+        self.prev_view = (mid, height);
+        if changed && mid > 1. && self.chat().auto_scroll {
+            self.chat_scroll.scroll_to_bottom()
+        }
+        if changed
+            && mid > 1.
+            && was_visible
+            && !self.chat().auto_scroll
+            && self.chat_scroll.children_count() > 0
+        {
+            let (index, delta) = *self
+                .width_anchor
+                .get_or_insert_with(|| self.chat_scroll.logical_scroll_top());
+            let handle = self.chat_scroll.clone();
+            let entity = cx.weak_entity();
+            w.on_next_frame(move |_, cx| {
+                if let Some(item) = handle.bounds_for_item(index) {
+                    handle.set_offset(point(
+                        px(0.),
+                        (delta + handle.bounds().top() - item.top())
+                            .clamp(-handle.max_offset().y, px(0.)),
+                    ));
+                    let _ = entity.update(cx, |_, cx| cx.notify());
+                }
+            })
+        } else {
+            self.width_anchor = None
+        }
+    }
+    fn load_earlier(&mut self, start: usize) {
+        self.earlier_anchor = Some(self.chat_scroll.max_offset().y + self.chat_scroll.offset().y);
+        self.session.chat_mut().auto_scroll = false;
+        if start > 0 {
+            self.visible_messages += 60;
+            self.session.chat_mut().visible_messages = self.visible_messages
+        } else {
+            self.session.chat_mut().visible_messages = self.visible_messages;
+            self.session.history(true)
+        }
+    }
+    fn prev_scroll(&mut self) {
+        let offset = f32::from(self.chat_scroll.offset().y);
+        self.session.chat_mut().scroll_y = offset;
+        self.session.chat_mut().visible_messages = self.visible_messages;
+    }
+    fn new_chat(&mut self, dir: String, w: &mut Win, cx: &mut Cx) {
+        self.prev_scroll();
+        self.home = Default::default();
+        self.session.new_chat(dir);
+        self.changed_thread(w, cx)
+    }
+    fn switch(&mut self, key: String, w: &mut Win, cx: &mut Cx) {
+        self.prev_scroll();
+        self.session.switch(key, true);
+        self.changed_thread(w, cx)
+    }
+    fn navigate(&mut self, back: bool, w: &mut Win, cx: &mut Cx) {
+        self.prev_scroll();
+        self.session.navigate(back);
+        self.changed_thread(w, cx)
+    }
+    fn send(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.send_action(self.prefs().queue_default, w, cx)
+    }
+    fn send_action(&mut self, queue: bool, w: &mut Win, cx: &mut Cx) {
+        if self.dictation.active() {
+            return;
+        }
+        self.session.chat_mut().draft.text = self.editor.read(cx).value().to_string();
+        let cmd = self.chat().draft.text.trim().to_lowercase();
+        if self.chat().draft.files.is_empty() && self.chat().draft.skills.is_empty() {
+            let source = self.session.active.clone();
+            if cmd.starts_with('/') && self.run_command(&cmd, w, cx) {
+                if let Some(old) = self.session.chats.get_mut(&source) {
+                    old.draft.text.clear();
+                    old.draft_version += 1
+                }
+                self.sync_editor(w, cx);
+                cx.notify();
+                return;
+            }
+        }
+        self.complete.close();
+        let was_new = self.session.is_new();
+        if queue && self.chat().turn.is_some() && self.session.stored() {
+            self.session.enqueue()
+        } else {
+            self.session.submit();
+            if was_new && self.chat().busy() {
+                self.motion.on_first_send()
+            }
+        }
+        self.checkpoint();
+        self.sync_editor(w, cx);
+        self.chat_scroll.scroll_to_bottom();
+        self.focus_editor(w, cx);
+        cx.notify()
+    }
+    fn respond(
+        &mut self,
+        expected: &RequestKey,
+        yes: bool,
+        answer: Option<String>,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        let answer = answer.unwrap_or_else(|| self.answer.read(cx).value().to_string());
+        if yes
+            && answer.trim().is_empty()
+            && self
+                .chat()
+                .requests
+                .front()
+                .is_some_and(|q| q.method == "item/tool/requestUserInput")
+        {
+            return;
+        }
+        if self.session.respond_if_current(expected, yes, answer) {
+            self.sync_editor(w, cx);
+            cx.notify()
+        }
+    }
+    fn reconnect(&mut self, w: &mut Win, cx: &mut Cx) {
+        if self.session.client.multiple() && self.session.ready {
+            self.session.refresh(true);
+            self.session.banner = Some(
+                "Windows share the connection. Close other windows to restart the server.".into(),
+            );
+            cx.notify();
+            return;
+        }
+        self.alerts = Default::default();
+        let rx = self.session.reconnect();
+        self.listen(rx, w, cx);
+        cx.notify()
+    }
+    fn attach(&mut self, paths: &[PathBuf]) {
+        for p in paths {
+            let file = p.to_string_lossy().to_string();
+            let draft = &mut self.session.chat_mut().draft;
+            if !draft.files.contains(&file) && p.exists() {
+                draft.files.push(file)
+            }
+        }
+    }
+    fn picker(&mut self, directory: bool, w: &mut Win, cx: &mut Cx) {
+        self.menu = None;
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: !directory,
+            directories: directory,
+            multiple: !directory,
+            prompt: Some(if directory { "Open project" } else { "Attach" }.into()),
+        });
+        cx.spawn_in(w, async move |weak, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                let _ = weak.update_in(cx, |this, w, cx| {
+                    if directory {
+                        if let Some(p) = paths.first() {
+                            this.choose_project(p.to_string_lossy().into_owned(), w, cx)
+                        }
+                    } else {
+                        this.attach(&paths);
+                        this.focus_editor(w, cx);
+                        cx.notify()
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+    fn choose_project(&mut self, path: String, w: &mut Win, cx: &mut Cx) {
+        let prefs = &mut self.session.prefs;
+        prefs.projects.retain(|p| p != &path);
+        prefs.projects.insert(0, path.clone());
+        prefs.hidden.remove(&path);
+        self.session.save();
+        if self.session.is_new() && !self.chat().busy() {
+            self.session.chat_mut().info.cwd = path;
+            self.changed_thread(w, cx)
+        } else {
+            self.new_chat(path, w, cx)
+        }
+    }
+    fn clear_modal(&mut self) {
+        if self.modal == Some(Modal::Image) {
+            self.gallery = Default::default()
+        }
+        if self.modal == Some(Modal::Patch) {
+            self.changes.dismiss()
+        }
+        if self.modal == Some(Modal::DiffComment) {
+            self.review.discard_note()
+        }
+        if self.modal == Some(Modal::EditQueued) {
+            self.session.chat_mut().queue.editing = None
+        }
+        if self.modal == Some(Modal::Implement) {
+            self.proposal = Default::default()
+        }
+        self.inspector.clear();
+        self.fonts.face = None;
+        self.key_editor.clear();
+        self.modal = None;
+        self.focused_request = None;
+        self.search_generation += 1
+    }
+    fn popup(&mut self, menu: Menu) {
+        self.clear_modal();
+        self.complete.close();
+        self.menu_keys = Default::default();
+        self.menu_xy = self.click_xy;
+        self.menu = if self.menu == Some(menu) {
+            None
+        } else {
+            Some(menu)
+        }
+    }
+    fn open_url(&mut self, url: &str, w: &mut Win, cx: &mut Cx) {
+        if !browser::allowed(url) {
+            return;
+        }
+        if self.modal.is_some() {
+            return;
+        }
+        self.prefer_full_view(Panel::Browser);
+        self.motion.drawer_open = false;
+        self.menu = None;
+        self.panel = Some(Panel::Browser);
+        if self.browser.current().is_none_or(|t| !t.url.is_empty()) {
+            self.browser.add()
+        }
+        self.browser.navigate(url);
+        self.reveal_tab(w, cx);
+        w.focus(&self.focus, cx);
+        self.sync_url(w, cx);
+        cx.notify()
+    }
+    fn browser_shortcut(&mut self, key: browser::BrowserKey, w: &mut Win, cx: &mut Cx) {
+        use browser::BrowserKey::*;
+        match key {
+            History => self.show_modal(Modal::History, w, cx),
+            Downloads => self.show_modal(Modal::Downloads, w, cx),
+            FullView => self.full_view(w, cx),
+            CycleLayout => self.step_layout(w, cx),
+            HidePanel => self.toggle_workspace(w, cx),
+            Find => self.open_page_find(w, cx),
+            New => self.add_tab(w, cx),
+            Palette => self.show_modal(Modal::Search, w, cx),
+            Bookmark => self.bookmark_current(w, cx),
+            Bookmarks => self.show_modal(Modal::Bookmarks, w, cx),
+            Annotate => self.toggle_annotation(w, cx),
+            CloseOthers => {
+                self.browser.close_others(self.browser.active);
+                self.reveal_tab(w, cx);
+                self.sync_url(w, cx)
+            }
+            SelectTab(i) => {
+                let len = self.browser.tabs.len();
+                if i < len || i == 8 {
+                    self.browser
+                        .select(if i == 8 { len.saturating_sub(1) } else { i });
+                    self.reveal_tab(w, cx);
+                    w.focus(&self.focus, cx);
+                    self.sync_url(w, cx)
+                }
+            }
+            Reopen => self.reopen_tab(w, cx),
+            Close => self.close_tab(self.browser.active, w, cx),
+            Location => self.address.update(cx, |s, c| {
+                s.focus(w, c);
+                s.select_all(w, c)
+            }),
+            Next | Previous => {
+                let count = self.browser.tabs.len();
+                if count > 1 {
+                    let off = if key == Next { 1 } else { count - 1 };
+                    self.browser.select((self.browser.active + off) % count);
+                    self.reveal_tab(w, cx);
+                    w.focus(&self.focus, cx);
+                    self.sync_url(w, cx)
+                }
+            }
+            FocusChat => {
+                if self.last_bounds.0 < 700. {
+                    self.close_panel(w, cx)
+                } else {
+                    self.web_zoom = false;
+                    self.focus_editor(w, cx)
+                }
+            }
+        }
+    }
+    fn add_tab(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.prefer_full_view(Panel::Browser);
+        self.launcher = Default::default();
+        self.launch_scroll = ScrollHandle::new();
+        self.motion.drawer_open = false;
+        self.panel = Some(Panel::Browser);
+        self.browser.add();
+        self.reveal_tab(w, cx);
+        self.sync_url(w, cx);
+        self.address.update(cx, |s, c| {
+            s.set_placeholder("Search files or enter a URL", w, c);
+            s.set_value("", w, c);
+            s.focus(w, c)
+        });
+        cx.notify()
+    }
+    fn close_tab(&mut self, i: usize, w: &mut Win, cx: &mut Cx) {
+        self.browser.close(i);
+        self.reveal_tab(w, cx);
+        if self.address.focus_handle(cx).is_focused(w) {
+            w.focus(&self.focus, cx)
+        }
+        if self.browser.tabs.is_empty() {
+            self.close_panel(w, cx)
+        } else {
+            self.sync_url(w, cx)
+        }
+        cx.notify()
+    }
+    fn close_panel(&mut self, w: &mut Win, cx: &mut Cx) {
+        if let Some(old) = self.panel.take() {
+            self.hidden_panel = Some(old)
+        }
+        self.web_zoom = false;
+        self.focus_editor(w, cx);
+        cx.notify()
+    }
+    fn prefer_full_view(&mut self, panel: Panel) {
+        if self.panel.is_none() || !matches!(panel, Panel::Browser | Panel::Files | Panel::Review) {
+            self.web_zoom = self.last_bounds.0 >= 700.
+                && self.prefs().full_default
+                && matches!(panel, Panel::Browser | Panel::Files | Panel::Review)
+        }
+    }
+    fn open_panel(&mut self, panel: Panel, w: &mut Win, cx: &mut Cx) {
+        self.prefer_full_view(panel);
+        self.motion.drawer_open = false;
+        self.menu = None;
+        self.clear_modal();
+        self.panel = Some(panel);
+        // When a compact pane replaces the whole chat, keep a focus target
+        // in the drawn tree until the pane moves focus to an editor or tab.
+        if self.web_zoom || self.last_bounds.0 < 700. {
+            w.focus(&self.focus, cx)
+        }
+        match panel {
+            Panel::Browser => {
+                if self.browser.tabs.is_empty() {
+                    self.add_tab(w, cx)
+                } else {
+                    self.sync_url(w, cx)
+                }
+            }
+            Panel::Terminal => {
+                self.terminal.show(&self.cwd());
+                if !self.terminal.is_some() {
+                    self.start_terminal(w, cx)
+                } else {
+                    self.reveal_terminal(w, cx)
+                }
+            }
+            Panel::Review => self.refresh_review(w, cx),
+            Panel::Agents => self.session.load_agents(),
+            Panel::Side => self.show_side_chat(false, w, cx),
+            Panel::Files => self.show_files(w, cx),
+        }
+        cx.notify()
+    }
+}

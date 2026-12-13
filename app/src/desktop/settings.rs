@@ -1,0 +1,1204 @@
+//! Local settings window. Page selection and scrolling are independent of the chat.
+use super::*;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Page {
+    #[default]
+    General,
+    Account,
+    Appearance,
+    Notifications,
+    Accessibility,
+    Keys,
+    Usage,
+    Agent,
+    Git,
+    Browser,
+    Plugins,
+    Skills,
+    Mcp,
+    Storage,
+    Archived,
+}
+const NAV: &[(Page, &str, &str, &str)] = &[
+    (Page::General, "General", "settings-2", ""),
+    (Page::Account, "Account", "user-round", ""),
+    (Page::Appearance, "Appearance", "palette", ""),
+    (Page::Notifications, "Notifications", "bell", ""),
+    (Page::Accessibility, "Accessibility", "accessibility", ""),
+    (Page::Keys, "Keyboard shortcuts", "keyboard", ""),
+    (Page::Usage, "Usage", "chart-no-axes-column", ""),
+    (Page::Agent, "Agent", "square-terminal", "Coding"),
+    (Page::Git, "Git", "git-branch", ""),
+    (Page::Browser, "Browser", "globe", ""),
+    (Page::Plugins, "Apps and plugins", "puzzle", "Integrations"),
+    (Page::Skills, "Skills", "blocks", ""),
+    (Page::Mcp, "MCP servers", "server", ""),
+    (Page::Storage, "Storage", "hard-drive", "Data"),
+    (Page::Archived, "Archived chats", "archive", ""),
+];
+fn page_title(page: Page) -> &'static str {
+    NAV.iter()
+        .find(|v| v.0 == page)
+        .map(|v| v.1)
+        .unwrap_or("General")
+}
+pub(super) fn category(title: &str, c: Colors) -> Div {
+    label(title.to_owned())
+        .text_color(rgb(c.muted))
+        .text_size(px(13.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .mt(px(17.))
+        .mb(px(7.))
+        .flex_shrink_0()
+}
+pub(super) fn record(label_text: impl Into<String>, detail: impl Into<String>, c: Colors) -> Div {
+    let detail = detail.into();
+    row()
+        .w_full()
+        .flex_shrink_0()
+        .min_h(px(58.))
+        .py(px(12.))
+        .gap(px(14.))
+        .border_b_1()
+        .border_color(rgb(c.border))
+        .child(
+            col()
+                .flex_1()
+                .gap(px(3.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .line_height(px(21.))
+                        .child(label_text.into()),
+                )
+                .when(!detail.is_empty(), |s| {
+                    s.child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(px(18.))
+                            .text_color(rgb(c.muted))
+                            .child(detail),
+                    )
+                }),
+        )
+}
+pub(super) fn toggle(
+    id: &'static str,
+    enabled: bool,
+    c: Colors,
+    cx: &mut Cx,
+    action: impl Fn(&mut Desktop, &mut Win, &mut Cx) + 'static,
+) -> Tile {
+    tile(id, cx, action)
+        .w(px(34.))
+        .h(px(20.))
+        .px(px(2.))
+        .rounded_full()
+        .flex_shrink_0()
+        .bg(rgb(if enabled {
+            if c.bg == 0xffffff { 0x238549 } else { 0x589261 }
+        } else {
+            c.dim
+        }))
+        .hover(|s| s.opacity(0.88))
+        .when(enabled, |s| s.justify_end())
+        .child(
+            div()
+                .size(px(16.))
+                .rounded_full()
+                .bg(rgb(0xffffff))
+                .shadow_sm(),
+        )
+}
+impl Desktop {
+    fn choose_chat_folder(&mut self, w: &mut Win, cx: &mut Cx) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose folder".into()),
+        });
+        let account = self.session.account_epoch;
+        cx.spawn_in(w, async move |weak, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await
+                && let Some(path) = paths.first()
+                && path.is_absolute()
+                && path.is_dir()
+            {
+                let _ = weak.update_in(cx, |t, _, cx| {
+                    if t.session.account_epoch != account || t.modal != Some(Modal::Settings) {
+                        return;
+                    }
+                    if let Some(value) = path.to_str() {
+                        t.session.prefs.chats_folder = value.into();
+                        t.session.save();
+                        t.terminal.show(&t.cwd());
+                        cx.notify()
+                    }
+                });
+            }
+        })
+        .detach()
+    }
+    pub(super) fn cycle_enter(&mut self, cx: &mut Cx) {
+        self.session.prefs.cycle_enter();
+        for editor in [&self.editor, &self.side.input] {
+            let submit = self.prefs().enter_submits(&editor.read(cx).value());
+            editor.update(cx, |s, c| s.set_submit_on_enter(submit, c));
+        }
+        self.session.save();
+        cx.notify()
+    }
+    pub(super) fn apply_theme(&mut self, w: &mut Win, cx: &mut Cx) {
+        if self.prefs().system_theme {
+            self.session.prefs.light = matches!(
+                w.appearance(),
+                WindowAppearance::Light | WindowAppearance::VibrantLight
+            )
+        }
+        Theme::change(
+            if self.prefs().light {
+                ThemeMode::Light
+            } else {
+                ThemeMode::Dark
+            },
+            Some(w),
+            cx,
+        );
+        Theme::global_mut(cx).colors.muted_foreground = rgb(if self.prefs().light {
+            0x77787a
+        } else {
+            0x6b6b6d
+        })
+        .into();
+        let f = &self.prefs().fonts;
+        let theme = Theme::global_mut(cx);
+        theme.font_family = f.ui();
+        theme.mono_font_family = f.mono();
+        theme.mono_font_size = px(f.size as f32);
+        Theme::sync_base(cx);
+        #[cfg(windows)]
+        {
+            let amount = if self.prefs().light { 24 } else { 98 };
+            #[cfg(debug_assertions)]
+            let amount = std::env::args()
+                .skip_while(|s| s != "--qa-contrast")
+                .nth(1)
+                .and_then(|v| v.parse::<u8>().ok())
+                .unwrap_or(amount);
+            gpui::set_windows_grayscale_contrast(amount);
+        }
+        cx.set_text_rendering_mode(if self.prefs().grayscale {
+            TextRenderingMode::Grayscale
+        } else {
+            TextRenderingMode::PlatformDefault
+        });
+        cx.notify()
+    }
+    pub(super) fn select_page(&mut self, page: Page, cx: &mut Cx) {
+        self.inspector.clear();
+        self.fonts.face = None;
+        self.key_editor.clear();
+        self.settings_page = page;
+        self.settings_scroll = ScrollHandle::new();
+        if self.session.ready {
+            match page {
+                Page::Mcp => self.session.server_status(),
+                Page::Plugins => self.session.plugins(),
+                Page::Skills => self.session.skills(),
+                Page::Usage => self.session.load_activity(),
+                Page::Archived => self.session.index(true, false),
+                _ => {}
+            }
+        }
+        cx.notify()
+    }
+    pub(super) fn settings_dialog(&self, width: f32, height: f32, cx: &mut Cx) -> Tile {
+        let c = self.colors();
+        let p = self.prefs();
+        let page = self.settings_page;
+        let ww = (width * 0.92).min(1200.);
+        let wh = (height * 0.85).min(784.);
+        let compact = ww < 710.;
+        let sidebar = if compact {
+            58.
+        } else {
+            (ww / 3.).min(p.sidebar.min(275.))
+        };
+        let area = ww - sidebar;
+        let pad = if compact { 15. } else { 24. };
+        let mut nav = col()
+            .id("settings-nav")
+            .w(px(sidebar))
+            .h_full()
+            .flex_shrink_0()
+            .pt(px(12.))
+            .px(px(9.))
+            .bg(rgb(if p.light { 0xf6f6f6 } else { 0x1f2022 }))
+            .rounded_tl(px(19.))
+            .rounded_bl(px(19.))
+            .border_r_1()
+            .border_color(rgb(c.border))
+            .child(
+                row()
+                    .h(px(42.))
+                    .flex_shrink_0()
+                    .gap(px(7.))
+                    .px(px(4.))
+                    .child(button(
+                        "settings-back",
+                        "arrow-left",
+                        "Back to chat",
+                        c,
+                        cx,
+                        |t, w, cx| t.dismiss(w, cx),
+                    ))
+                    .when(!compact, |s| {
+                        s.child(
+                            label("Settings")
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(15.)),
+                        )
+                    }),
+            );
+        let mut nav_items = col()
+            .id("settings-options")
+            .w_full()
+            .flex_1()
+            .overflow_y_scroll()
+            .gap(px(2.))
+            .pt(px(8.))
+            .pb(px(12.));
+        for (i, &(dest, title, glyph, heading)) in NAV.iter().enumerate() {
+            if !heading.is_empty() {
+                nav_items = nav_items.child(if compact {
+                    line(c).my(px(8.))
+                } else {
+                    category(heading, c).mx(px(10.))
+                })
+            }
+            nav_items = nav_items.child(
+                tile(("nav", i), cx, move |t, _, cx| t.select_page(dest, cx))
+                    .w_full()
+                    .flex_shrink_0()
+                    .gap(px(10.))
+                    .rounded(px(9.))
+                    .h(px(34.))
+                    .px(px(11.))
+                    .when(page == dest, |s| {
+                        s.bg(rgb(c.selected)).text_color(rgb(c.fg))
+                    })
+                    .when(page != dest, |s| {
+                        s.text_color(rgb(c.subtle))
+                            .hover(move |s| s.bg(rgb(c.hover)))
+                    })
+                    .child(icon(glyph, 16., if page == dest { c.fg } else { c.subtle }))
+                    .when(!compact, |s| s.child(label(title).text_size(px(14.))))
+                    .tooltip(move |w, cx| Tooltip::new(title).build(w, cx)),
+            )
+        }
+        nav = nav.child(nav_items);
+        let mut content = col()
+            .id(("preference-page", page as usize))
+            .track_scroll(&self.settings_scroll)
+            .w_full()
+            .flex_1()
+            .overflow_y_scroll()
+            .pb(px(36.))
+            .px(px(pad));
+        macro_rules! setting {
+            ($id:literal,$title:expr,$detail:expr,$field:ident) => {{
+                content = content.child(record($title, $detail, c).child(toggle(
+                    $id,
+                    p.$field,
+                    c,
+                    cx,
+                    |t, _, _| {
+                        t.session.prefs.$field = !t.prefs().$field;
+                        t.session.save()
+                    },
+                )))
+            }};
+        }
+        macro_rules! action {
+            ($id:literal,$title:expr,$detail:expr,$value:expr,$callback:expr) => {{
+                content = content.child(
+                    record($title, $detail, c).child(pill($id, $value, false, c, cx, $callback)),
+                )
+            }};
+        }
+        match page {
+            Page::General => {
+                content = content.child(category("Window", c)).child(
+                    record(
+                        "Remember window position",
+                        "Restore size, monitor and maximized state on launch.",
+                        c,
+                    )
+                    .child(toggle(
+                        "remember-window",
+                        p.remember_window,
+                        c,
+                        cx,
+                        |t, _, _| {
+                            t.session.prefs.remember_window = !t.prefs().remember_window;
+                            if !t.prefs().remember_window {
+                                t.session.prefs.placement = None
+                            }
+                            t.session.save()
+                        },
+                    )),
+                );
+                action!(
+                    "start-screen",
+                    "Start screen",
+                    "Choose what opens when you launch the app.",
+                    if p.remember_last {
+                        "Last item"
+                    } else {
+                        "New chat"
+                    },
+                    |t, _, _| t.toggle_start_screen()
+                );
+                setting!(
+                    "workspace-default",
+                    "Full view by default",
+                    "Open content tabs in full view when you open a panel.",
+                    full_default
+                );
+                let mut location = record("Folder for chats outside projects", p.chat_root(), c)
+                    .child(pill(
+                        "chat-location",
+                        "Choose",
+                        false,
+                        c,
+                        cx,
+                        Self::choose_chat_folder,
+                    ));
+                if !p.chats_folder.is_empty() {
+                    location = location.child(button(
+                        "chat-location-default",
+                        "rotate-ccw",
+                        "Reset to the default folder",
+                        c,
+                        cx,
+                        |t, _, _| {
+                            t.session.prefs.chats_folder.clear();
+                            t.session.save();
+                            t.terminal.show(&t.cwd())
+                        },
+                    ))
+                }
+                content = content.child(location);
+                content = content.child(category("Composer", c));
+                let choices = if compact && p.ctrl_multiline {
+                    "Multiline"
+                } else {
+                    p.enter_label()
+                };
+                action!(
+                    "enter-send",
+                    "Enter behavior",
+                    if compact {
+                        p.enter_label()
+                    } else {
+                        "Choose when Enter sends a prompt or inserts a new line."
+                    },
+                    choices,
+                    |t, _, cx| t.cycle_enter(cx)
+                );
+                content=content.child(record("Show predictions",if self.chat().suggestion.unavailable{"Predictions are unavailable for this chat. Turn off and on to retry."}else{"Ask Codex for a suggested follow-up after a reply. May use your account allowance. Press Tab to add it to your draft."},c)
+                    .child(toggle("show-predictions",p.predictions,c,cx,|t,_,_|t.session.toggle_predictions())));
+                setting!(
+                    "context-meter",
+                    "Show context usage",
+                    "See how close the current chat is to its context limit.",
+                    show_context
+                );
+                setting!(
+                    "follow-up",
+                    "Queue follow-ups",
+                    if p.ctrl_multiline {
+                        "Ctrl+Shift+Enter switches behavior for multiline prompts. Ctrl+Enter switches it for one line."
+                    } else if p.send_enter {
+                        "While working, Ctrl+Enter uses the other behavior."
+                    } else {
+                        "While working, Ctrl+Shift+Enter uses the other behavior."
+                    },
+                    queue_default
+                );
+                action!(
+                    "review-delivery",
+                    "Review delivery",
+                    "Start /review in this chat or launch a separate read-only review chat.",
+                    if p.detached_review {
+                        "Detached"
+                    } else {
+                        "Inline"
+                    },
+                    |t, _, _| {
+                        t.session.prefs.detached_review = !t.prefs().detached_review;
+                        t.session.save()
+                    }
+                );
+                setting!(
+                    "default-plan",
+                    "Start in Plan mode",
+                    "Ask Codex to plan before implementing in new chats.",
+                    default_plan
+                );
+                content = content.child(category("Sidebar", c));
+                setting!(
+                    "show-dot",
+                    "Show Dot",
+                    "Open your Dot in the installed Codex app from the sidebar.",
+                    show_dot
+                );
+                if p.show_dot {
+                    action!(
+                        "dot-label",
+                        "Sidebar shortcut",
+                        p.dot_name.clone(),
+                        "Edit name",
+                        |t, w, cx| t.show_modal(Modal::DotName, w, cx)
+                    );
+                }
+                setting!(
+                    "projects",
+                    "Group by project",
+                    "Show project folders above recent chats.",
+                    show_projects
+                );
+                content = content.child(
+                    record(
+                        "Manual order",
+                        "Drag chats within a group to reorder them.",
+                        c,
+                    )
+                    .child(toggle(
+                        "manual-order",
+                        p.order.manual,
+                        c,
+                        cx,
+                        |t, _, _| {
+                            t.session.prefs.order.manual = !t.prefs().order.manual;
+                            t.session.save()
+                        },
+                    )),
+                );
+                if !p.order.manual {
+                    setting!(
+                        "recent-first",
+                        "Newest first",
+                        "Order chats by their most recent activity.",
+                        newest_first
+                    );
+                }
+                setting!(
+                    "focus-refresh",
+                    "Refresh chats when returning",
+                    "Check for updates from other Codex windows.",
+                    focus_refresh
+                );
+                setting!(
+                    "show-times",
+                    "Show timestamps",
+                    "Display the age of each chat in the sidebar.",
+                    show_times
+                );
+                content = content.child(
+                    record(
+                        "Chats per project",
+                        "Show more chats by expanding a folder.",
+                        c,
+                    )
+                    .child(button(
+                        "count-down",
+                        "minus",
+                        "Show fewer chats",
+                        c,
+                        cx,
+                        |t, _, _| {
+                            t.session.prefs.limit_project_threads =
+                                t.prefs().limit_project_threads.saturating_sub(1).max(1);
+                            t.session.save()
+                        },
+                    ))
+                    .child(label(p.limit_project_threads.to_string()).text_size(px(13.)))
+                    .child(button(
+                        "count-up",
+                        "plus",
+                        "Show more chats",
+                        c,
+                        cx,
+                        |t, _, _| {
+                            t.session.prefs.limit_project_threads =
+                                (t.prefs().limit_project_threads + 1).min(50);
+                            t.session.save()
+                        },
+                    )),
+                );
+                action!(
+                    "layout-reset",
+                    "Reset layout",
+                    "Restore sidebar and panel widths and show hidden projects.",
+                    "Reset",
+                    |t, _, _| {
+                        let p = &mut t.session.prefs;
+                        p.hidden.clear();
+                        p.collapsed.clear();
+                        p.sidebar = 405.;
+                        p.right = 649.;
+                        p.sidebar_hidden = false;
+                        p.zoom = 1.;
+                        t.session.save()
+                    }
+                );
+            }
+            Page::Account => {
+                content = content.child(category("Profile", c));
+                if self.session.signed_in {
+                    let info = if self.session.account.is_empty() {
+                        "Connected to the local Codex server".to_owned()
+                    } else {
+                        self.session.account.clone()
+                    };
+                    action!(
+                        "profile",
+                        self.session.name(),
+                        info,
+                        "Edit name",
+                        |t, w, cx| t.show_modal(Modal::Profile, w, cx)
+                    );
+                    action!(
+                        "account-usage",
+                        "Subscription",
+                        self.session.plan.clone(),
+                        "Usage",
+                        |t, _, cx| t.select_page(Page::Usage, cx)
+                    );
+                } else {
+                    action!(
+                        "sign-in",
+                        "Connect your account",
+                        "Continue in your browser with the Codex sign-in flow.",
+                        "Sign in",
+                        |t, _, _| {
+                            t.login_waiting = true;
+                            t.session.login()
+                        }
+                    );
+                }
+                content = content.child(category("Local connection", c));
+                action!(
+                    "client-info",
+                    "Codex Rust",
+                    format!(
+                        "Independent Windows client  ·  v{}",
+                        env!("CARGO_PKG_VERSION")
+                    ),
+                    "About",
+                    |t, w, cx| t.show_modal(Modal::About, w, cx)
+                );
+                action!(
+                    "server-info",
+                    "Codex app server",
+                    if self.session.ready {
+                        "Connected"
+                    } else {
+                        "Disconnected"
+                    },
+                    "Reconnect",
+                    |t, w, cx| {
+                        t.dismiss(w, cx);
+                        t.reconnect(w, cx)
+                    }
+                );
+            }
+            Page::Appearance if self.fonts.face.is_some() => {}
+            Page::Appearance => {
+                content = content.child(category("Theme", c));
+                let mut choices = row().w_full().gap(px(11.)).py(px(9.)).flex_shrink_0();
+                for (i, name) in ["Light", "Dark", "System"].into_iter().enumerate() {
+                    let active = if i == 2 {
+                        p.system_theme
+                    } else {
+                        !p.system_theme && p.light == (i == 0)
+                    };
+                    let light = i == 0 || (i == 2 && p.light);
+                    let base = if light { 0xffffff } else { 0x171819 };
+                    let nav = if light { 0xf1f1f4 } else { 0x25272d };
+                    let ink = if light { 0xd2d4d9 } else { 0x46494e };
+                    choices = choices.child(
+                        tile(("mode", i), cx, move |t, w, cx| {
+                            t.session.prefs.system_theme = i == 2;
+                            t.session.prefs.light = i == 0;
+                            t.apply_theme(w, cx);
+                            t.session.save()
+                        })
+                        .flex_1()
+                        .flex_col()
+                        .gap(px(6.))
+                        .min_w_0()
+                        .child(
+                            row()
+                                .items_stretch()
+                                .overflow_hidden()
+                                .w_full()
+                                .h(px(if compact { 66. } else { 91. }))
+                                .rounded(px(11.))
+                                .border_2()
+                                .border_color(rgb(if active { c.fg } else { c.border }))
+                                .bg(rgb(base))
+                                .child(
+                                    col()
+                                        .w(relative(0.28))
+                                        .bg(rgb(nav))
+                                        .rounded_tl(px(9.))
+                                        .rounded_bl(px(9.))
+                                        .px(px(6.))
+                                        .pt(px(12.))
+                                        .gap(px(6.))
+                                        .children((0..3).map(move |_| {
+                                            div().w_full().h(px(3.)).rounded_full().bg(rgb(ink))
+                                        })),
+                                )
+                                .child(
+                                    col()
+                                        .flex_1()
+                                        .p(px(9.))
+                                        .gap(px(6.))
+                                        .child(
+                                            row().justify_end().child(
+                                                div()
+                                                    .w(relative(0.57))
+                                                    .h(px(12.))
+                                                    .rounded_full()
+                                                    .bg(rgb(p.accent)),
+                                            ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(relative(0.8))
+                                                .h(px(3.))
+                                                .rounded_full()
+                                                .bg(rgb(ink)),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(relative(0.6))
+                                                .h(px(3.))
+                                                .rounded_full()
+                                                .bg(rgb(ink)),
+                                        )
+                                        .child(space())
+                                        .child(
+                                            div().w_full().h(px(12.)).rounded_full().bg(rgb(nav)),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            label(name).text_size(px(13.)).text_color(rgb(if active {
+                                c.fg
+                            } else {
+                                c.muted
+                            })),
+                        ),
+                    )
+                }
+                content = content.child(choices);
+                let mut colors = record("Accent color", "Color of your messages.", c);
+                let mut dots = row().gap(px(if compact { 4. } else { 9. }));
+                for (i, color) in [0x2c6732, 0x374a73, 0x225f65, 0x614387, 0x914827, 0x383838]
+                    .into_iter()
+                    .enumerate()
+                {
+                    dots = dots.child(
+                        tile(("color", i), cx, move |t, _, _| {
+                            t.session.prefs.accent = color;
+                            t.session.save()
+                        })
+                        .size(px(if compact { 21. } else { 25. }))
+                        .rounded_full()
+                        .bg(rgb(color))
+                        .justify_center()
+                        .when(color == p.accent, |s| s.child(icon("check", 14., 0xffffff))),
+                    )
+                }
+                colors = colors.child(dots);
+                content = content.child(colors).child(category("Text", c));
+                content = content.child(
+                    record("UI font size", "Adjust chat and interface text.", c)
+                        .child(button("smaller", "minus", "Smaller", c, cx, |t, w, cx| {
+                            t.zoom(-0.05, w, cx)
+                        }))
+                        .child(
+                            tile("reset-font", cx, |t, w, cx| t.zoom(0., w, cx))
+                                .child(label(format!("{:.0}%", p.zoom * 100.)).text_size(px(13.))),
+                        )
+                        .child(button("larger", "plus", "Larger", c, cx, |t, w, cx| {
+                            t.zoom(0.05, w, cx)
+                        })),
+                );
+                content = content.child(self.font_settings(compact, c, cx));
+                content = content.child(
+                    record("Font smoothing", "Use grayscale anti-aliasing for text.", c).child(
+                        toggle("font-smoothing", p.grayscale, c, cx, |t, w, cx| {
+                            t.session.prefs.grayscale = !t.prefs().grayscale;
+                            t.apply_theme(w, cx);
+                            t.session.save()
+                        }),
+                    ),
+                );
+                content =
+                    content.child(
+                        record("Wrap long lines", "Wrap source files in the editor.", c)
+                            .child(toggle("code-wrap", p.word_wrap, c, cx, Self::set_wrap)),
+                    );
+                setting!(
+                    "show-tools",
+                    "Show tool activity",
+                    "Include commands, file changes, and progress.",
+                    show_work
+                );
+                setting!(
+                    "fold-tools",
+                    "Collapse tool details",
+                    "Expand an activity to see its output.",
+                    compact_tools
+                );
+            }
+            Page::Notifications => {
+                content = content.child(self.notifications_view(area - pad * 2., c, cx))
+            }
+            Page::Accessibility => {
+                content = content.child(category("Motion", c));
+                setting!(
+                    "reduce-motion",
+                    "Reduce motion",
+                    "Skip panel transitions, animated icons, and streaming text effects. Windows motion preferences also apply.",
+                    reduce_motion
+                );
+                content = content.child(category("Reading", c));
+                setting!(
+                    "activity-visible",
+                    "Show tool activity",
+                    "Keep commands and file changes in the conversation.",
+                    show_work
+                );
+                action!(
+                    "accessibility-size",
+                    "Text size",
+                    format!("{:.0}% of the default size", p.zoom * 100.),
+                    "Adjust",
+                    |t, _, cx| t.select_page(Page::Appearance, cx)
+                );
+                action!(
+                    "keyboard-list",
+                    "Keyboard controls",
+                    "See shortcuts for the composer, panels, and browser.",
+                    "Shortcuts",
+                    |t, _, cx| t.select_page(Page::Keys, cx)
+                );
+            }
+            Page::Keys => content = content.child(self.shortcut_list(c, cx)),
+            Page::Usage => {
+                content = content.child(category("Rate limits", c));
+                let usage = &self.session.usage;
+                if usage.windows.iter().all(Option::is_none) {
+                    for message in usage.summaries() {
+                        content = content.child(record("Usage", message, c))
+                    }
+                }
+                for limit in usage.windows.iter().flatten() {
+                    content = content.child(usage::meter_row(limit, c, false))
+                }
+                if usage.server_allowed == Some(false) {
+                    content = content.child(record(
+                        "Included usage",
+                        "The server reports that included usage is currently unavailable.",
+                        c,
+                    ))
+                }
+                for (name, limit) in &usage.other {
+                    content = content
+                        .child(category(name, c))
+                        .child(usage::meter_row(limit, c, false))
+                }
+                action!(
+                    "usage-refresh",
+                    "Account usage",
+                    "Values are reported by your account.",
+                    "Refresh",
+                    |t, _, _| t.session.load_activity()
+                );
+                if let Some(activity) = &usage.activity {
+                    content = content
+                        .child(category("Token usage history", c))
+                        .child(usage::chart(activity, area - 2. * pad, c))
+                } else if usage.loading_activity {
+                    content = content.child(record("Token usage history", "Loading…", c))
+                }
+                content = content.child(category("Current chat", c));
+                let (used, max) = self.chat().usage;
+                let context = if max > 0 {
+                    format!("{used} of {max} tokens used")
+                } else {
+                    "Available after a turn in this chat.".into()
+                };
+                content = content.child(record("Context window", context, c));
+            }
+            Page::Agent => {
+                content = content.child(category("Model", c));
+                action!(
+                    "agent-model",
+                    "Model",
+                    display_model(&self.chat().info.model),
+                    "Change",
+                    |t, _, _| t.popup(Menu::Models)
+                );
+                action!(
+                    "agent-effort",
+                    "Reasoning effort",
+                    effort_label(&self.chat().info.effort),
+                    "Change",
+                    |t, _, _| t.popup(Menu::Effort)
+                );
+                if self.session.model().is_some_and(|m| m.tiers.len() > 1) {
+                    action!(
+                        "agent-speed",
+                        "Speed",
+                        "Faster replies can use more of your allowance.",
+                        &self.session.speed_label(),
+                        |t, _, _| t.popup(Menu::Speed)
+                    );
+                }
+                content = content.child(category("Permissions", c));
+                action!(
+                    "agent-access",
+                    "Current chat",
+                    self.chat().access.title(),
+                    "Change",
+                    |t, _, _| t.popup(Menu::Access)
+                );
+                setting!(
+                    "read-only-default",
+                    "Start chats in read-only mode",
+                    "New chats can read your project. Editing requires a change of permissions.",
+                    default_read_only
+                );
+                content = content.child(category("Activity", c));
+                setting!(
+                    "agent-plan",
+                    "Plan mode for new chats",
+                    "Toggle with Shift+Tab in the composer.",
+                    default_plan
+                );
+                setting!(
+                    "agent-compact",
+                    "Collapse tool details",
+                    "Click any command to view its output.",
+                    compact_tools
+                );
+            }
+            Page::Git => {
+                content = content.child(category("Current project", c));
+                action!(
+                    "git-review",
+                    "Review changes",
+                    self.cwd(),
+                    "Review",
+                    |t, w, cx| t.open_panel(Panel::Review, w, cx)
+                );
+                action!(
+                    "git-commit",
+                    "Commit or push",
+                    "Review staged files before creating a commit.",
+                    "Open",
+                    Self::git_dialog
+                );
+                action!(
+                    "git-files",
+                    "Project files",
+                    "Browse files or edit an open tab.",
+                    "Open",
+                    |t, w, cx| t.open_panel(Panel::Files, w, cx)
+                );
+                action!(
+                    "git-terminal",
+                    "PowerShell",
+                    "Open a local terminal for this workspace.",
+                    "Open",
+                    |t, w, cx| t.open_panel(Panel::Terminal, w, cx)
+                );
+                setting!(
+                    "diff-wrap",
+                    "Word wrap",
+                    "Wrap long lines in code review.",
+                    diff_wrap
+                );
+                setting!(
+                    "diff-markers",
+                    "Show diff symbols",
+                    "Show plus and minus signs beside changed lines.",
+                    diff_symbols
+                );
+            }
+            Page::Browser => {
+                content = content.child(category("Web pages", c));
+                action!(
+                    "browser-open",
+                    "In-app browser",
+                    "Open a page beside this conversation.",
+                    "Open",
+                    |t, w, cx| t.open_panel(Panel::Browser, w, cx)
+                );
+                action!(
+                    "download-manager",
+                    "Downloads",
+                    "Ask before saving browser files to D. Clearing the list leaves your files on disk.",
+                    "Manage",
+                    |t, w, cx| t.show_modal(Modal::Downloads, w, cx)
+                );
+                setting!(
+                    "open-links",
+                    "Open links in Codex",
+                    "Open web links from chat in the browser panel.",
+                    internal_links
+                );
+                content=content.child(record("Remember tabs after restart","Save tab URLs and names with each chat on this PC. Pages load when opened. Turning this off removes the saved tab list for this account.",c)
+                    .child(toggle("remember-tabs",p.remember_tabs,c,cx,|t,_,_|{
+                        let enabled=!t.prefs().remember_tabs;
+                        let Some(identity)=t.session.recovery_scope()else{t.tabs_error=Some("Sign in to save tabs by chat.".into());return};
+                        if let Err(e)=t.browser.connect_tabs(identity,&t.session.active).and_then(|_|if enabled{t.browser.sync_tabs(&t.session.chats)}else{t.browser.forget_saved_tabs()}){
+                            t.tabs_error=Some(e.to_string());return
+                        }
+                        t.tabs_error=None;t.session.prefs.remember_tabs=enabled;t.session.save()
+                    })));
+                if let Some(e) = &self.tabs_error {
+                    content = content.child(
+                        div()
+                            .py(px(8.))
+                            .text_size(px(13.))
+                            .text_color(rgb(c.bad))
+                            .child(e.clone()),
+                    )
+                }
+                action!(
+                    "browser-history",
+                    "History",
+                    "Recent pages in this window.",
+                    "View",
+                    |t, w, cx| t.show_modal(Modal::History, w, cx)
+                );
+                action!(
+                    "bookmark-manager",
+                    "Bookmarks",
+                    "Saved in this app’s local browser profile.",
+                    "Manage",
+                    |t, w, cx| t.show_modal(Modal::Bookmarks, w, cx)
+                );
+                action!(
+                    "bookmark-bar",
+                    "Bookmarks bar",
+                    p.bookmarks_bar.title(),
+                    "Change",
+                    |t, _, _| {
+                        t.session.prefs.bookmarks_bar = t.prefs().bookmarks_bar.next();
+                        t.session.save()
+                    }
+                );
+                action!(
+                    "storage-web",
+                    "Website data",
+                    format!(r"{DATA}\browser"),
+                    "Open folder",
+                    |_, _, cx| cx.open_with_system(&Path::new(DATA).join("browser"))
+                );
+                if !self.browser.tabs.is_empty() {
+                    content = content.child(category("Open tabs", c));
+                    for (i, tab) in self.browser.tabs.iter().enumerate() {
+                        let title = tab.label();
+                        content = content.child(
+                            tile(("settings-tab", i), cx, move |t, w, cx| {
+                                t.browser.select(i);
+                                t.open_panel(Panel::Browser, w, cx)
+                            })
+                            .w_full()
+                            .h(px(40.))
+                            .gap(px(10.))
+                            .px(px(8.))
+                            .flex_shrink_0()
+                            .rounded(px(8.))
+                            .hover(move |s| s.bg(rgb(c.raised)))
+                            .child(icon("globe", 14., c.muted))
+                            .child(label(if title.is_empty() {
+                                "New tab".into()
+                            } else {
+                                title
+                            })),
+                        )
+                    }
+                }
+            }
+            Page::Mcp | Page::Plugins | Page::Skills => {
+                content = content.child(self.integrations_view(c, cx))
+            }
+            Page::Storage => {
+                content = content.child(category("On this PC", c));
+                setting!(
+                    "recover-drafts",
+                    "Save drafts on this PC",
+                    "Protect unsent drafts with Windows for your signed-in account. Existing saved drafts remain available when this is off.",
+                    remember_drafts
+                );
+                action!(
+                    "drafts",
+                    "Drafts",
+                    if self.shelf.connected() {
+                        "Reopen unsent messages. Attachments stay in their original locations."
+                    } else {
+                        "Only in memory until you sign in with a ChatGPT account."
+                    },
+                    "Manage",
+                    |t, w, cx| t.show_modal(Modal::Drafts, w, cx)
+                );
+                action!("prefs-folder", "App data", DATA, "Open", |_, _, cx| cx
+                    .open_with_system(Path::new(DATA)));
+                action!(
+                    "project-folder",
+                    "New chats without a project",
+                    p.chat_root(),
+                    "Open",
+                    |t, _, cx| cx.open_with_system(Path::new(t.prefs().chat_root()))
+                );
+                action!(
+                    "archive-browser",
+                    "Archived chats",
+                    "Find or restore an archived conversation.",
+                    "Manage",
+                    |t, _, cx| t.select_page(Page::Archived, cx)
+                );
+                content = content.child(record(
+                    "Chat history",
+                    "Your installed Codex CLI manages your account and conversation history.",
+                    c,
+                ));
+            }
+            Page::Archived => {
+                action!(
+                    "archived-browse",
+                    "Archived chats",
+                    "Restore a chat to continue it in your sidebar.",
+                    "Search",
+                    |t, w, cx| t.show_modal(Modal::Archived, w, cx)
+                );
+                if self.session.archived.is_empty() {
+                    content = content.child(category(
+                        if self.session.listing {
+                            "Loading…"
+                        } else {
+                            "No archived chats"
+                        },
+                        c,
+                    ))
+                }
+                for (i, chat) in self.session.archived.iter().enumerate() {
+                    let key = chat.id.clone();
+                    content = content.child(
+                        record(chat.title.clone(), short_time(chat.updated), c).child(
+                            tile(("restore", i), cx, move |t, _, _| {
+                                t.session.archive(key.clone(), false)
+                            })
+                            .rounded_full()
+                            .py(px(5.))
+                            .px(px(12.))
+                            .bg(rgb(c.badge))
+                            .child("Restore"),
+                        ),
+                    )
+                }
+                if self.session.arch_more.is_some() {
+                    content = content.child(
+                        pill("older-archive", "Load more", false, c, cx, |t, _, _| {
+                            t.session.index(true, true)
+                        })
+                        .mt(px(12.)),
+                    )
+                }
+            }
+        }
+        let panel = col()
+            .w(px(area))
+            .h_full()
+            .child(
+                row()
+                    .pt(px(if compact { 24. } else { 40. }))
+                    .pb(px(8.))
+                    .px(px(pad))
+                    .flex_shrink_0()
+                    .gap(px(7.))
+                    .child(
+                        label(page_title(page))
+                            .flex_1()
+                            .text_size(px(if compact { 22. } else { 28. }))
+                            .line_height(px(35.))
+                            .font_weight(FontWeight::NORMAL),
+                    )
+                    .child(
+                        button("settings-x", "x", "Close  Esc", c, cx, |t, w, cx| {
+                            t.dismiss(w, cx)
+                        })
+                        .rounded_full(),
+                    ),
+            )
+            .when(
+                matches!(page, Page::Mcp | Page::Plugins | Page::Skills),
+                |s| s.child(self.integrations_bar(c, cx).px(px(pad))),
+            )
+            .when(page == Page::Keys, |s| {
+                s.child(self.shortcut_toolbar(compact, c, cx).px(px(pad)))
+            })
+            .child(if let Some(face) = self.fonts.face {
+                self.font_view(face, compact, c, cx)
+            } else {
+                col()
+                    .relative()
+                    .flex_1()
+                    .w_full()
+                    .child(content)
+                    .child(typography::scrollbar(&self.settings_scroll, p.light))
+            });
+        let card = row()
+            .id("settings-surface")
+            .relative()
+            .top(px(10. * (1. - self.motion.dialog_opacity)))
+            .w(px(ww))
+            .h(px(wh))
+            .overflow_hidden()
+            .rounded(px(20.))
+            .shadow_lg()
+            .occlude()
+            .items_stretch()
+            .border_1()
+            .border_color(rgb(c.border))
+            .bg(rgb(if p.light { 0xffffff } else { 0x252526 }))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(nav)
+            .child(panel);
+        row()
+            .id("settings-overlay")
+            .absolute()
+            .inset_0()
+            .size_full()
+            .justify_center()
+            .opacity(self.motion.dialog_opacity)
+            .bg(rgba(0x0000002e))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|t, _, w, cx| t.dismiss(w, cx)),
+            )
+            .child(card)
+    }
+}

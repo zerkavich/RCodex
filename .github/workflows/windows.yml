@@ -1,0 +1,56 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - '*.ps1'
+      - '.github/workflows/windows.yml'
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 70
+    env:
+      CARGO_TERM_COLOR: always
+      GIT_AUTHOR_NAME: CI
+      GIT_AUTHOR_EMAIL: ci@example.invalid
+      GIT_COMMITTER_NAME: CI
+      GIT_COMMITTER_EMAIL: ci@example.invalid
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare Windows test paths
+        run: |
+          if (!(Test-Path 'D:\')) {
+            $drive = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\desktop-volume"
+            subst D: $drive.FullName
+          }
+          New-Item -ItemType Directory -Force D:\CodexRust\work | Out-Null
+          Copy-Item -LiteralPath app -Destination D:\CodexRust\app -Recurse
+          Copy-Item -LiteralPath dev.ps1 -Destination D:\CodexRust
+          rustup component add rustfmt clippy
+          rustc --version
+      - name: Check formatting
+        run: |
+          . D:\CodexRust\dev.ps1
+          rustfmt --edition 2024 --check src/main.rs build.rs tests/replay/positions.rs
+      - name: Lint the native application
+        run: |
+          . D:\CodexRust\dev.ps1
+          cargo clippy --locked --all-targets -- -D warnings
+      - name: Run offline unit tests
+        run: |
+          . D:\CodexRust\dev.ps1
+          cargo test --locked --offline
+      - name: Build the Windows client
+        run: |
+          . D:\CodexRust\dev.ps1
+          cargo build --locked --offline

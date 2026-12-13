@@ -1,0 +1,317 @@
+{
+  "method": "Threshold pixels in preselected screen regions. All bounds use inclusive physical pixels. Each search area's upper bounds are exclusive. For green contrast, require G minus R of at least 35 and G minus B of at least 31.",
+  "viewport": [
+    1780,
+    1042
+  ],
+  "scale": 1.25,
+  "limits": "This covers selected controls and two landmarks in a single sample. Matching boxes do not establish identical pixels, behavior or fonts.",
+  "regions": [
+    {
+      "name": "Add",
+      "area": [
+        530,
+        977,
+        570,
+        1017
+      ],
+      "channel": "green",
+      "threshold": 148,
+      "reference": [
+        547,
+        988,
+        562,
+        1003
+      ]
+    },
+    {
+      "name": "Permissions",
+      "area": [
+        575,
+        982,
+        609,
+        1008
+      ],
+      "channel": "red",
+      "threshold": 116,
+      "reference": [
+        584,
+        988,
+        597,
+        1003
+      ]
+    },
+    {
+      "name": "Context",
+      "area": [
+        610,
+        983,
+        656,
+        1016
+      ],
+      "channel": "green",
+      "threshold": 62,
+      "reference": [
+        632,
+        988,
+        646,
+        1002
+      ]
+    },
+    {
+      "name": "Model",
+      "area": [
+        659,
+        980,
+        767,
+        1010
+      ],
+      "channel": "green",
+      "threshold": 129,
+      "reference": [
+        666,
+        991,
+        762,
+        1001
+      ]
+    },
+    {
+      "name": "Effort",
+      "area": [
+        768,
+        979,
+        851,
+        1008
+      ],
+      "channel": "green",
+      "threshold": 130,
+      "reference": [
+        770,
+        990,
+        835,
+        1001
+      ]
+    },
+    {
+      "name": "Dictate",
+      "area": [
+        856,
+        977,
+        896,
+        1012
+      ],
+      "channel": "green",
+      "threshold": 135,
+      "reference": [
+        869,
+        987,
+        882,
+        1004
+      ]
+    },
+    {
+      "name": "Stop",
+      "area": [
+        897,
+        971,
+        941,
+        1016
+      ],
+      "channel": "green",
+      "threshold": 128,
+      "reference": [
+        903,
+        978,
+        937,
+        1012
+      ]
+    },
+    {
+      "name": "Command success",
+      "area": [
+        842,
+        476,
+        930,
+        500
+      ],
+      "channel": "green",
+      "threshold": 85,
+      "reference": [
+        844,
+        480,
+        920,
+        492
+      ]
+    },
+    {
+      "name": "First favicon",
+      "area": [
+        978,
+        52,
+        1014,
+        94
+      ],
+      "channel": "green",
+      "threshold": 96,
+      "reference": [
+        991,
+        64,
+        1010,
+        83
+      ]
+    },
+    {
+      "name": "First tab text",
+      "area": [
+        1015,
+        51,
+        1267,
+        99
+      ],
+      "channel": "green",
+      "threshold": 64,
+      "reference": [
+        1016,
+        67,
+        1258,
+        82
+      ]
+    },
+    {
+      "name": "Active favicon",
+      "area": [
+        1290,
+        51,
+        1315,
+        96
+      ],
+      "channel": "green",
+      "threshold": 81,
+      "reference": [
+        1291,
+        64,
+        1310,
+        83
+      ]
+    },
+    {
+      "name": "Active tab text",
+      "area": [
+        1315,
+        51,
+        1541,
+        96
+      ],
+      "channel": "green",
+      "threshold": 128,
+      "reference": [
+        1316,
+        67,
+        1531,
+        82
+      ]
+    },
+    {
+      "name": "Close tab",
+      "area": [
+        1545,
+        50,
+        1571,
+        93
+      ],
+      "channel": "green",
+      "threshold": 70,
+      "reference": [
+        1550,
+        69,
+        1558,
+        77
+      ]
+    },
+    {
+      "name": "New tab",
+      "area": [
+        1581,
+        50,
+        1614,
+        92
+      ],
+      "channel": "green",
+      "threshold": 95,
+      "reference": [
+        1589,
+        66,
+        1602,
+        79
+      ]
+    },
+    {
+      "name": "Expand",
+      "area": [
+        1688,
+        53,
+        1719,
+        92
+      ],
+      "channel": "green",
+      "threshold": 70,
+      "reference": [
+        1696,
+        69,
+        1705,
+        78
+      ]
+    },
+    {
+      "name": "Hide panel",
+      "area": [
+        1723,
+        50,
+        1766,
+        94
+      ],
+      "channel": "green",
+      "threshold": 70,
+      "reference": [
+        1735,
+        67,
+        1752,
+        80
+      ]
+    },
+    {
+      "name": "Command card",
+      "area": [
+        564,
+        192,
+        947,
+        506
+      ],
+      "channel": "green",
+      "threshold": 38,
+      "reference": [
+        570,
+        198,
+        934,
+        504
+      ]
+    },
+    {
+      "name": "User message",
+      "area": [
+        630,
+        607,
+        951,
+        731
+      ],
+      "channel": "green contrast",
+      "threshold": 35,
+      "reference": [
+        659,
+        629,
+        934,
+        709
+      ]
+    }
+  ]
+}
