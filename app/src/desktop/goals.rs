@@ -138,7 +138,7 @@ impl Desktop {
                         })
                         .child(pill(
                             "goal-toggle",
-                            if active { "Pause" } else { "Resume" },
+                            if active { tr("Pause") } else { tr("Resume") },
                             true,
                             c,
                             cx,
@@ -158,12 +158,12 @@ impl Desktop {
 }
 fn goal_status(value: &str) -> &'static str {
     match value {
-        "paused" => "Paused",
-        "active" => "Active",
-        "blocked" => "Blocked",
+        "paused" => tr("Paused"),
+        "active" => tr("Active"),
+        "blocked" => tr("Blocked"),
         "usageLimited" => "Usage limit",
         "budgetLimited" => "Budget limit",
-        "complete" => "Complete",
-        _ => "Goal",
+        "complete" => tr("Complete"),
+        _ => tr("Goal"),
     }
 }

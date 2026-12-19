@@ -1,6 +1,46 @@
 use super::*;
+use std::{collections::HashMap, io::Read};
+
+#[derive(Default)]
+pub(super) struct WorldNames {
+    dirs: HashSet<String>,
+    names: HashMap<String, String>,
+}
+
+fn section_display_name(name: &str) -> String {
+    if matches!(name, "Pinned" | "Закреплённые") {
+        tr("Pinned").to_owned()
+    } else {
+        name.to_owned()
+    }
+}
+
+fn bedrock_label(root: &Path) -> Option<String> {
+    if !root
+        .parent()?
+        .file_name()?
+        .to_str()?
+        .eq_ignore_ascii_case("minecraftWorlds")
+    {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(root.join("levelname.txt"))
+        .ok()?
+        .take(512)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let title = one_line(
+        std::str::from_utf8(&bytes)
+            .ok()?
+            .trim_start_matches('\u{feff}'),
+        80,
+    );
+    (!title.is_empty()).then_some(title)
+}
+
 impl Desktop {
-    pub(super) fn titlebar(&self, width: f32, cx: &mut Cx) -> Div {
+    pub(super) fn titlebar(&self, maximized: bool, cx: &mut Cx) -> Div {
         let c = self.colors();
         let drag = |n: f32| {
             div()
@@ -14,12 +54,12 @@ impl Desktop {
             .flex_shrink_0()
             .text_size(px(14.65))
             .text_color(rgb(c.muted))
-            .child(drag(if width > 1120. { 142.5 } else { 6. }))
+            .child(drag(6.))
             .child(
                 button(
                     "sidebar",
                     "panel-left",
-                    self.hint("Toggle sidebar  Ctrl+B"),
+                    self.hint(tr("Боковая панель · Ctrl+B")),
                     c,
                     cx,
                     |t, _, _| t.toggle_sidebar(),
@@ -31,7 +71,7 @@ impl Desktop {
                 button(
                     "back",
                     "chevron-left",
-                    "Back  Alt+Left",
+                    tr("Назад · Alt+←"),
                     c,
                     cx,
                     |t, w, cx| t.navigate(true, w, cx),
@@ -46,7 +86,7 @@ impl Desktop {
                 button(
                     "forward",
                     "chevron-right",
-                    "Forward  Alt+Right",
+                    tr("Вперёд · Alt+→"),
                     c,
                     cx,
                     |t, w, cx| t.navigate(false, w, cx),
@@ -59,10 +99,10 @@ impl Desktop {
             )
             .child(div().w(px(9.5)));
         for (i, (name, menu)) in [
-            ("File", Menu::File),
-            ("Edit", Menu::Edit),
-            ("View", Menu::View),
-            ("Help", Menu::Help),
+            (tr("Файл"), Menu::File),
+            (tr("Правка"), Menu::Edit),
+            (tr("Вид"), Menu::View),
+            (tr("Справка"), Menu::Help),
         ]
         .into_iter()
         .enumerate()
@@ -74,6 +114,11 @@ impl Desktop {
                     .pr(px(if i == 0 { 11.7 } else { 10.55 }))
                     .rounded_md()
                     .hover(move |s| s.bg(rgb(c.hover)).text_color(rgb(c.fg)))
+                    .aria_label(if menu == Menu::View {
+                        tr("Вид · Alt+V")
+                    } else {
+                        name
+                    })
                     .child(name),
             )
         }
@@ -83,9 +128,9 @@ impl Desktop {
                 .window_control_area(WindowControlArea::Drag),
         );
         for (name, area) in [
-            ("x", WindowControlArea::Close),
-            ("square", WindowControlArea::Max),
             ("minus", WindowControlArea::Min),
+            ("square", WindowControlArea::Max),
+            ("x", WindowControlArea::Close),
         ] {
             let n = match name {
                 "square" => 12.5,
@@ -103,7 +148,14 @@ impl Desktop {
                     .hover(move |s| s.bg(rgb(if name == "x" { 0xbf333c } else { c.badge })))
                     .child(
                         svg()
-                            .path(format!("icons/{name}.svg"))
+                            .path(format!(
+                                "icons/{}.svg",
+                                if name == "square" && maximized {
+                                    "restore-window"
+                                } else {
+                                    name
+                                }
+                            ))
                             .size(px(n))
                             .text_color(rgb(c.fg)),
                     ),
@@ -139,6 +191,49 @@ impl Desktop {
         self.prefs().order.sort_folders(&mut paths);
         paths
     }
+    pub(super) fn refresh_sidebar_labels(&mut self, cx: &mut Cx) {
+        let mut seen = HashSet::new();
+        self.repeated_titles.clear();
+        for thread in &self.session.threads {
+            let prefix = one_line(&thread.title, 28);
+            if !seen.insert(prefix.clone()) {
+                self.repeated_titles.insert(prefix);
+            }
+        }
+        let dirs: HashSet<String> = self
+            .project_paths()
+            .into_iter()
+            .filter(|dir| {
+                self.session.projects.label(dir) == file_name(dir)
+                    && Path::new(dir)
+                        .parent()
+                        .and_then(Path::file_name)
+                        .is_some_and(|name| name.eq_ignore_ascii_case("minecraftWorlds"))
+            })
+            .collect();
+        if dirs == self.world_names.dirs {
+            return;
+        }
+        self.world_names.dirs.clone_from(&dirs);
+        let lookup = dirs.clone();
+        let job = cx.background_spawn(async move {
+            lookup
+                .into_iter()
+                .filter_map(|dir| bedrock_label(Path::new(&dir)).map(|label| (dir, label)))
+                .collect()
+        });
+        cx.spawn(async move |weak, cx| {
+            let names = job.await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.world_names.dirs == dirs {
+                    this.world_names.names = names;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn thread_row(&self, t: &Thread, indent: bool, index: usize, cx: &mut Cx) -> Tile {
         let c = self.colors();
         let id = t.id.clone();
@@ -151,6 +246,9 @@ impl Desktop {
         let z = self.prefs().zoom;
         let grp = SharedString::from(format!("history-{index}"));
         let title = t.title.clone();
+        let hint = SharedString::from(format!("{}\n{}", title, t.cwd));
+        let similar = self.repeated_titles.contains(&one_line(&title, 28));
+
         let mut entry = tile(("thread", index), cx, move |t, w, cx| {
             t.switch(id.clone(), w, cx)
         })
@@ -175,7 +273,8 @@ impl Desktop {
                 cx.notify()
             }),
         )
-        .child(label(title).flex_1());
+        .child(label(title).flex_1())
+        .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx));
         entry = self.ordered_row(entry, self.thread_group(t, indent), &t.id, &t.title, cx);
         if selected {
             entry = self.reveal.attach(entry, &self.side_scroll)
@@ -185,8 +284,8 @@ impl Desktop {
         } else if busy {
             entry = entry.child(self.spinner(index, c.subtle))
         } else if self.session.unread(&t.id) {
-            entry = entry.child(div().size(px(7.)).rounded_full().bg(rgb(c.good)))
-        } else if self.prefs().show_times {
+            entry = entry.child(div().size(px(7.)).rounded_full().bg(rgb(self.prefs().accent)))
+        } else if self.prefs().show_times || similar {
             entry = entry.child(
                 label(short_time(t.updated))
                     .text_size(px(11.5))
@@ -214,6 +313,7 @@ impl Desktop {
         let c = self.colors();
         let z = self.prefs().zoom;
         let mut side = col()
+            .when(!self.prefs().light, |s| s.bg(rgb(c.top)))
             .w(px(width))
             .h_full()
             .flex_shrink_0()
@@ -254,7 +354,7 @@ impl Desktop {
                             } else {
                                 "list-filter"
                             },
-                            "Filter and sort",
+                            tr("Фильтр и сортировка"),
                             c,
                             cx,
                             |t, _, _| t.popup(Menu::Sort),
@@ -266,7 +366,7 @@ impl Desktop {
                         button(
                             "search",
                             "search",
-                            self.hint("Open command menu  Ctrl+K"),
+                            self.hint(tr("Меню команд · Ctrl+K")),
                             c,
                             cx,
                             |t, w, cx| t.show_modal(Modal::Search, w, cx),
@@ -289,41 +389,24 @@ impl Desktop {
                             .rounded(px(10.))
                             .hover(move |s| s.bg(rgb(c.hover)))
                             .child(icon("square-pen", 15., c.subtle))
-                            .child("New chat"),
+                            .child(tr("Новый чат")),
                     )
-                    .when(self.prefs().show_dot, |s| {
-                        s.child(
-                            tile("open-dot", cx, |_, _, cx| cx.open_url("codex://dots"))
-                                .gap(px(9.))
-                                .px(px(8.))
-                                .h(px(31. * z))
-                                .rounded(px(10.))
-                                .hover(move |s| s.bg(rgb(c.hover)))
-                                .child(icon("dot-link", 15., c.subtle))
-                                .child(label(self.prefs().dot_name.clone()).flex_1())
-                                .tooltip(|w, cx| {
-                                    Tooltip::new("Open Dot in the installed Codex app").build(w, cx)
-                                }),
-                        )
-                    })
-                    .when(!self.prefs().show_dot, |s| {
-                        s.child(
-                            tile("open-project", cx, |t, w, cx| t.picker(true, w, cx))
-                                .gap(px(9.))
-                                .px(px(8.))
-                                .h(px(31. * z))
-                                .rounded(px(10.))
-                                .hover(move |s| s.bg(rgb(c.hover)))
-                                .child(icon("folder-plus", 15., c.subtle))
-                                .child("Open project")
-                                .child(space())
-                                .child(
-                                    label(self.hint("Ctrl+O"))
-                                        .text_size(px(11.))
-                                        .text_color(rgb(c.dim)),
-                                ),
-                        )
-                    }),
+                    .child(
+                        tile("open-project", cx, |t, w, cx| t.picker(true, w, cx))
+                            .gap(px(9.))
+                            .px(px(8.))
+                            .h(px(31. * z))
+                            .rounded(px(10.))
+                            .hover(move |s| s.bg(rgb(c.hover)))
+                            .child(icon("folder-plus", 15., c.subtle))
+                            .child(tr("Открыть проект"))
+                            .child(space())
+                            .child(
+                                label(self.hint("Ctrl+O"))
+                                    .text_size(px(11.))
+                                    .text_color(rgb(c.dim)),
+                            ),
+                    ),
             )
             .child(line(c));
         let mut scroll = col()
@@ -355,7 +438,7 @@ impl Desktop {
             .collect();
         local.sort_by_key(|(_, chat)| std::cmp::Reverse(chat.info.updated));
         if !local.is_empty() {
-            scroll = scroll.child(section("Temporary"));
+            scroll = scroll.child(section(tr("Временные")));
             for (i, (key, chat)) in local.into_iter().enumerate() {
                 let key = key.clone();
                 let is_side = chat.side_parent().is_some();
@@ -406,7 +489,7 @@ impl Desktop {
                     ))
                     .child(label(name).flex_1())
                     .when(chat.unread || !chat.requests.is_empty(), |s| {
-                        s.child(div().size(px(7.)).rounded_full().bg(rgb(c.good)))
+                        s.child(div().size(px(7.)).rounded_full().bg(rgb(self.prefs().accent)))
                     })
                     .when(chat.busy(), |s| {
                         s.child(icon("loader-circle", 14., c.subtle))
@@ -438,7 +521,7 @@ impl Desktop {
                     .flex_shrink_0()
                     .hover(move |s| s.bg(rgb(c.hover)))
                     .child(icon("pencil", 15., c.muted))
-                    .child("Drafts")
+                    .child(tr("Черновики"))
                     .child(space())
                     .child(
                         label(drafts.to_string())
@@ -455,7 +538,7 @@ impl Desktop {
             for key in &self.prefs().pinned {
                 if let Some(t) = self.session.threads.iter().find(|t| &t.id == key) {
                     if ix == 0 {
-                        scroll = scroll.child(section("Pinned"))
+                        scroll = scroll.child(section(tr("Закреплённые")))
                     }
                     scroll = scroll.child(self.thread_row(t, false, ix, cx));
                     ix += 1;
@@ -467,7 +550,13 @@ impl Desktop {
                 .catalog
                 .sections
                 .iter()
-                .map(|s| (format!("section/{}", s.id), s.name.clone(), vec![]))
+                .map(|s| {
+                    (
+                        format!("section/{}", s.id),
+                        section_display_name(&s.name),
+                        vec![],
+                    )
+                })
                 .collect();
             for t in &self.session.threads {
                 if t.section.is_empty() || shown.contains(&t.id) {
@@ -482,12 +571,15 @@ impl Desktop {
                 if let Some(g) = groups.iter_mut().find(|g| g.0 == key) {
                     g.2.push(t)
                 } else {
-                    groups.push((key, t.section.clone(), vec![t]))
+                    groups.push((key, section_display_name(&t.section), vec![t]))
                 }
             }
             let dirs = self.project_paths();
             let limit = if self.wide_projects { dirs.len() } else { 6 };
             if self.prefs().show_projects {
+                if !dirs.is_empty() {
+                    scroll = scroll.child(section(tr("Проекты")));
+                }
                 for dir in dirs.iter().take(limit) {
                     let threads = self
                         .session
@@ -499,7 +591,13 @@ impl Desktop {
                                 && !shown.contains(&t.id)
                         })
                         .collect::<Vec<_>>();
-                    groups.push((dir.clone(), self.session.projects.label(dir), threads))
+                    let name = self
+                        .world_names
+                        .names
+                        .get(dir)
+                        .cloned()
+                        .unwrap_or_else(|| self.session.projects.label(dir));
+                    groups.push((dir.clone(), name, threads))
                 }
             }
             for (i, (dir, name, mut items)) in groups.into_iter().enumerate() {
@@ -618,9 +716,9 @@ impl Desktop {
                             .text_color(rgb(c.muted))
                             .hover(move |s| s.text_color(rgb(c.fg)))
                             .child(if lim == usize::MAX {
-                                "Show less"
+                                tr("Показать меньше")
                             } else {
-                                "Show more"
+                                tr("Показать ещё")
                             }),
                         )
                     }
@@ -646,13 +744,13 @@ impl Desktop {
                     .text_color(rgb(c.muted))
                     .hover(move |s| s.text_color(rgb(c.fg)))
                     .child(if self.wide_projects {
-                        "Show fewer"
+                        tr("Показать меньше")
                     } else {
-                        "Show more"
+                        tr("Показать ещё")
                     }),
                 )
             }
-            scroll = scroll.child(section("Recents"));
+            scroll = scroll.child(section(tr("Недавние")));
             let mut recent = self
                 .session
                 .threads
@@ -669,11 +767,11 @@ impl Desktop {
         }
         if self.session.listing || !self.session.ready || self.session.threads.is_empty() {
             let status = if self.session.offline {
-                "Server unavailable"
+                tr("Сервер недоступен")
             } else if self.session.listing || !self.session.ready {
-                "Loading chats…"
+                tr("Загрузка чатов…")
             } else {
-                "No chats yet"
+                tr("Чатов пока нет")
             };
             scroll = scroll.child(
                 label(status)
@@ -690,7 +788,7 @@ impl Desktop {
                     .flex_shrink_0()
                     .text_color(rgb(c.muted))
                     .hover(move |s| s.text_color(rgb(c.fg)))
-                    .child("Show more"),
+                    .child(tr("Показать ещё")),
             )
         }
         let name = self.session.name();
@@ -707,7 +805,7 @@ impl Desktop {
                             let color = if self.prefs().light {
                                 c.bottom
                             } else {
-                                0x191d27
+                                0x151518
                             };
                             s.child(
                                 div()

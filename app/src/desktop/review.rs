@@ -366,7 +366,7 @@ impl Desktop {
                 .when(!current, |s| s.hover(move |s| s.bg(rgb(c.hover))))
                 .text_size(px(12.7))
                 .text_color(rgb(if current { c.fg } else { c.muted }))
-                .child(title),
+                .child(tr(title)),
             )
         }
         let mut view = col().w_full().flex_1().child(tabs);
@@ -390,7 +390,7 @@ impl Desktop {
                         .p(px(18.))
                         .gap(px(10.))
                         .text_color(rgb(c.muted))
-                        .child(div().child(err.clone()).text_size(px(13.)))
+                        .child(div().child(tr(err).to_owned()).text_size(px(13.)))
                         .child(pill(
                             "diff-base",
                             "Choose branch",
@@ -419,10 +419,10 @@ impl Desktop {
                         .gap(px(10.))
                         .text_color(rgb(c.muted))
                         .child(icon("git-branch", 22., c.muted))
-                        .child(div().child(err.clone()).text_size(px(13.)))
+                        .child(div().child(tr(err).to_owned()).text_size(px(13.)))
                         .child(pill(
                             "diff-folder",
-                            "Choose project",
+                            tr("Choose project"),
                             false,
                             c,
                             cx,
@@ -433,7 +433,7 @@ impl Desktop {
         }
         let branch = match state.scope {
             Scope::Branch => state.branches.label.clone(),
-            Scope::Message => "Chat message".to_owned(),
+            Scope::Message => tr("Chat message").to_owned(),
             Scope::Turn => "Latest turn".to_owned(),
             _ => state.snapshot.branch.clone(),
         };
@@ -482,10 +482,7 @@ impl Desktop {
                         .hover(move |e| e.bg(rgb(c.hover)))
                         .child(icon("files", 14., c.muted))
                         .when(width > 414., |r| {
-                            r.child(
-                                label(format!("{count} file{}", if count == 1 { "" } else { "s" }))
-                                    .text_color(rgb(c.muted)),
-                            )
+                            r.child(label(crate::i18n::file_count(count)).text_color(rgb(c.muted)))
                         })
                         .tooltip(|w, cx| Tooltip::new("Jump to file").build(w, cx)),
                     )
@@ -688,7 +685,7 @@ impl Desktop {
         .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx));
         if !file.flag.is_empty() && (width > 400. || !summary) {
             entry = entry.child(
-                label(file.flag)
+                label(tr(file.flag))
                     .text_color(rgb(c.muted))
                     .text_size(px(11.5)),
             )

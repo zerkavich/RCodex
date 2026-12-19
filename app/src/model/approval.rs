@@ -1,6 +1,7 @@
 //! Map the request kinds to display data and the choices offered by this server.
 //! Only explicit actions are sent. Managed checkpoints never get session scope.
 use super::*;
+use crate::i18n::{message, tr};
 pub struct Approval {
     pub title: String,
     pub icon: &'static str,
@@ -33,27 +34,35 @@ fn add_permissions(rows: &mut Vec<(String, String)>, value: &Value) {
     let initial = rows.len();
     if let Some(net) = value["network"]["enabled"].as_bool() {
         rows.push((
-            "Internet access".into(),
-            if net { "Requested" } else { "Disabled" }.into(),
+            tr("Доступ к сети").into(),
+            if net {
+                tr("Запрошен")
+            } else {
+                tr("Отключён")
+            }
+            .into(),
         ))
     }
     let fs = &value["fileSystem"];
-    for (key, label) in [("read", "Read"), ("write", "Write")] {
+    for (key, label) in [("read", tr("Чтение")), ("write", tr("Запись"))] {
         for v in list(fs, key) {
             rows.push((label.into(), path(v)))
         }
     }
     for entry in list(fs, "entries") {
         let label = match s(entry, "access") {
-            "read" => "Read",
-            "write" => "Write",
-            "deny" => "Deny",
+            "read" => tr("Чтение"),
+            "write" => tr("Запись"),
+            "deny" => tr("Запрет"),
             v => v,
         };
         rows.push((label.to_owned(), path(&entry["path"])))
     }
     if !fs["globScanMaxDepth"].is_null() {
-        rows.push(("Scan depth".into(), json_value(&fs["globScanMaxDepth"])))
+        rows.push((
+            tr("Глубина поиска").into(),
+            json_value(&fs["globScanMaxDepth"]),
+        ))
     }
     let extra = |v: &Value, known: &[&str]| {
         v.as_object().is_some_and(|m| {
@@ -66,7 +75,7 @@ fn add_permissions(rows: &mut Vec<(String, String)>, value: &Value) {
         || extra(&value["network"], &["enabled"])
         || extra(fs, &["entries", "globScanMaxDepth", "read", "write"])
     {
-        rows.push(("Requested permissions".into(), json_value(value)))
+        rows.push((tr("Запрошенные разрешения").into(), json_value(value)))
     }
 }
 impl Question {
@@ -74,9 +83,9 @@ impl Question {
         let p = &self.params;
         let command = s(p, "command");
         let mut info = Approval {
-            title: "Allow Codex to run this command?".into(),
+            title: tr("Разрешить Codex выполнить эту команду?").into(),
             icon: "square-terminal",
-            kind: "Terminal",
+            kind: tr("Терминал"),
             reason: s(p, "reason").trim().to_owned(),
             code: None,
             details: Vec::new(),
@@ -84,12 +93,12 @@ impl Question {
         match self.method.as_str() {
             "item/fileChange/requestApproval" | "applyPatchApproval" => {
                 info.icon = "file-pen-line";
-                info.kind = "Edit files";
-                info.title = "Allow these file changes?".into();
+                info.kind = tr("Изменение файлов");
+                info.title = tr("Разрешить эти изменения файлов?").into();
                 let root = s(p, "grantRoot");
                 if !root.is_empty() {
                     info.details.push((
-                        "Write access for the rest of this session".into(),
+                        tr("Доступ на запись до конца сессии").into(),
                         root.to_owned(),
                     ))
                 }
@@ -109,31 +118,31 @@ impl Question {
                     info.code = Some(json_value(&p["fileChanges"]))
                 } else if !id.is_empty() {
                     info.details.push((
-                        "File change".into(),
-                        "The server did not include a patch preview.".into(),
+                        tr("Изменение файла").into(),
+                        tr("Сервер не прислал предварительный просмотр изменений.").into(),
                     ))
                 }
             }
             "item/permissions/requestApproval" => {
                 info.icon = "shield";
-                info.kind = "Ask permission";
-                info.title = "Allow these permissions for this turn?".into();
+                info.kind = tr("Запрос разрешений");
+                info.title = tr("Выдать эти разрешения на один ход?").into();
                 add_permissions(&mut info.details, &p["permissions"])
             }
             _ => {
                 let network = &p["networkApprovalContext"];
                 if !network.is_null() {
                     info.icon = "globe";
-                    info.kind = "Internet access";
+                    info.kind = tr("Доступ к сети");
                     let host = s(network, "host");
                     let protocol = s(network, "protocol");
                     info.title = if host.is_empty() {
-                        "Allow this network connection?".into()
+                        tr("Разрешить это сетевое подключение?").into()
                     } else {
-                        format!("Allow Codex to connect to {host}?")
+                        message("Разрешить Codex подключиться к {}?", host)
                     };
                     info.details.push((
-                        "Destination".into(),
+                        tr("Адрес").into(),
                         if protocol.is_empty() {
                             host.into()
                         } else {
@@ -141,18 +150,19 @@ impl Question {
                         },
                     ));
                     info.details.push((
-                        "Scope".into(),
-                        "Pending requests to this same destination can share this approval.".into(),
+                        tr("Область действия").into(),
+                        tr("Ожидающие запросы к этому адресу могут использовать это разрешение.")
+                            .into(),
                     ));
                 } else {
                     match s(p, "kind") {
                         "humanCommand" => {
-                            info.kind = "Manual approval required";
-                            info.title = "Do you want Codex to run this command?".into()
+                            info.kind = tr("Требуется подтверждение");
+                            info.title = tr("Выполнить эту команду?").into()
                         }
                         "writeStdin" => {
-                            info.kind = "Terminal input";
-                            info.title = "Allow this input in the running terminal?".into()
+                            info.kind = tr("Ввод в терминал");
+                            info.title = tr("Разрешить отправку этого ввода в терминал?").into()
                         }
                         _ => {}
                     }
@@ -168,8 +178,8 @@ impl Question {
             }
         }
         for (k, label) in [
-            ("cwd", "Working directory"),
-            ("environmentId", "Environment"),
+            ("cwd", tr("Рабочая папка")),
+            ("environmentId", tr("Окружение")),
         ] {
             if !s(p, k).is_empty() {
                 info.details.push((label.into(), s(p, k).to_owned()))
@@ -181,11 +191,11 @@ impl Question {
         let p = &self.params;
         match self.method.as_str() {
             "item/permissions/requestApproval" if self.can_accept() => {
-                Some("Keep these permissions for the rest of the session, including later turns.")
+                Some(tr("Сохранить эти разрешения до конца сессии."))
             }
-            "item/fileChange/requestApproval" if s(p, "grantRoot").is_empty() => Some(
-                "Allow future edits to these same files during this session without asking again.",
-            ),
+            "item/fileChange/requestApproval" if s(p, "grantRoot").is_empty() => {
+                Some(tr("Разрешить изменения этих файлов до конца сессии."))
+            }
             "item/commandExecution/requestApproval"
                 if matches!(s(p, "kind"), "" | "command")
                     && (if p["networkApprovalContext"].is_null() {
@@ -198,9 +208,9 @@ impl Question {
                         .any(|v| v == "acceptForSession") =>
             {
                 Some(if p["networkApprovalContext"].is_null() {
-                    "Allow matching command requests for the rest of this session without asking again."
+                    tr("Разрешить совпадающие команды до конца сессии.")
                 } else {
-                    "Allow connections to this destination for the rest of this session without asking again."
+                    tr("Разрешить подключения к этому адресу до конца сессии.")
                 })
             }
             _ => None,
@@ -216,20 +226,20 @@ impl Question {
     }
     pub fn one_time_label(&self) -> &'static str {
         if self.method == "item/permissions/requestApproval" {
-            "Allow this turn"
+            tr("Разрешить на этот ход")
         } else if !s(&self.params, "grantRoot").is_empty() {
-            "Allow requested access"
+            tr("Выдать запрошенный доступ")
         } else {
-            "Allow once"
+            tr("Разрешить один раз")
         }
     }
     pub fn negative_label(&self) -> &'static str {
         if self.method == "item/commandExecution/requestApproval"
             && self.decision(false)["decision"] == "cancel"
         {
-            "Cancel turn"
+            tr("Отменить ход")
         } else {
-            "Decline"
+            tr("Отклонить")
         }
     }
     pub fn previous_answer(&self) -> String {

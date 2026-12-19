@@ -54,7 +54,9 @@ impl Desktop {
                     .child(icon(info.icon, 15., c.muted))
                     .child(label(info.kind))
                     .child(space())
-                    .when(count > 1, |s| s.child(label(format!("1 of {count}")))),
+                    .when(count > 1, |s| {
+                        s.child(label(format!("1 {} {count}", tr("из"))))
+                    }),
             )
             .child(
                 div()
@@ -96,7 +98,7 @@ impl Desktop {
                             button(
                                 "copy-request",
                                 "copy",
-                                "Copy details",
+                                tr("Копировать детали"),
                                 c,
                                 cx,
                                 move |t, _, cx| {
@@ -126,7 +128,7 @@ impl Desktop {
                     )
                     .child(
                         div()
-                            .when(name != "Scope", |v| {
+                            .when(name != tr("Область действия"), |v| {
                                 v.font_family(self.prefs().fonts.mono())
                             })
                             .text_size(px(12.5))
@@ -153,12 +155,17 @@ impl Desktop {
                     .child(scope),
             );
             buttons = buttons
-                .child(pill("scope-back", "Back", false, c, cx, move |t, _, _| {
-                    t.show_session_scope(&deny, false)
-                }))
+                .child(pill(
+                    "scope-back",
+                    tr("Назад"),
+                    false,
+                    c,
+                    cx,
+                    move |t, _, _| t.show_session_scope(&deny, false),
+                ))
                 .child(pill(
                     "scope-confirm",
-                    "Allow for session",
+                    tr("Разрешить на сессию"),
                     true,
                     c,
                     cx,
@@ -177,9 +184,9 @@ impl Desktop {
                 buttons = buttons.child(pill(
                     "scope",
                     if width < 430. {
-                        "Session…"
+                        tr("Сессия…")
                     } else {
-                        "Allow for session…"
+                        tr("Разрешить на сессию…")
                     },
                     false,
                     c,
@@ -202,7 +209,7 @@ impl Desktop {
                         .text_size(px(13.))
                         .text_color(rgb(c.muted))
                         .flex_shrink_0()
-                        .child("This request has no supported one-time approval."),
+                        .child(tr("Для этого запроса разовое разрешение недоступно.")),
                 )
             }
         }
@@ -343,7 +350,7 @@ impl Desktop {
                     .child(icon("message-circle-question-mark", 14., c.muted))
                     .child(
                         label(if header.is_empty() {
-                            "Question".to_owned()
+                            tr("Вопрос").to_owned()
                         } else {
                             header.to_owned()
                         })
@@ -413,14 +420,19 @@ impl Desktop {
             .w_full()
             .gap(px(7.))
             .flex_wrap()
-            .child(pill("deny", "Skip", false, c, cx, move |t, w, cx| {
-                t.respond(&deny, false, None, w, cx)
-            }))
+            .child(pill(
+                "deny",
+                tr("Пропустить"),
+                false,
+                c,
+                cx,
+                move |t, w, cx| t.respond(&deny, false, None, w, cx),
+            ))
             .child(space())
             .when(q.index > 0, |s| {
                 s.child(pill(
                     "choice-back",
-                    "Back",
+                    tr("Назад"),
                     false,
                     c,
                     cx,
@@ -433,7 +445,11 @@ impl Desktop {
             .child(
                 pill(
                     "accept",
-                    if more { "Next" } else { "Submit" },
+                    if more {
+                        tr("Далее")
+                    } else {
+                        tr("Ответить")
+                    },
                     true,
                     c,
                     cx,
@@ -468,9 +484,9 @@ impl Desktop {
             )
             .child(
                 Input::new(&self.answer).aria_label(if item["isSecret"] == true {
-                    "Masked answer"
+                    tr("Скрытый ответ")
                 } else {
-                    "Type an answer"
+                    tr("Введите ответ")
                 }),
             )
             .child(actions)

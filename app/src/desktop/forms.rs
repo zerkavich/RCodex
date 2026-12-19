@@ -52,7 +52,7 @@ impl Desktop {
         if let Some(form) = &q.form {
             if q.index > 0 {
                 let back = key.clone();
-                buttons = buttons.child(pill("form-back", "Back", false, c, cx, move |t, w, cx| {
+                buttons = buttons.child(pill("form-back", tr("Back"), false, c, cx, move |t, w, cx| {
                     t.form_step(&back, FormAction::Back, w, cx)
                 }))
             }
@@ -131,16 +131,16 @@ impl Desktop {
                 if !field.required {
                     let skip = key.clone();
                     buttons =
-                        buttons.child(pill("form-skip", "Skip", false, c, cx, move |t, w, cx| {
+                        buttons.child(pill("form-skip", tr("Skip"), false, c, cx, move |t, w, cx| {
                             t.form_step(&skip, FormAction::Skip, w, cx)
                         }))
                 }
                 buttons = buttons.child(pill(
                     "form-next",
                     if q.index + 1 == count {
-                        "Review"
+                        tr("Review")
                     } else {
-                        "Next"
+                        tr("Next")
                     },
                     true,
                     c,
@@ -202,7 +202,7 @@ impl Desktop {
             buttons = buttons
                 .child(pill(
                     "open-elicitation",
-                    "Open in browser",
+                    tr("Open in browser"),
                     false,
                     c,
                     cx,
@@ -214,7 +214,7 @@ impl Desktop {
                 ))
                 .child(pill(
                     "complete-url",
-                    "Done",
+                    tr("Done"),
                     true,
                     c,
                     cx,

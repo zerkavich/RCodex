@@ -20,18 +20,23 @@ pub(super) enum Page {
     Archived,
 }
 const NAV: &[(Page, &str, &str, &str)] = &[
-    (Page::General, "General", "settings-2", ""),
-    (Page::Account, "Account", "user-round", ""),
-    (Page::Appearance, "Appearance", "palette", ""),
-    (Page::Notifications, "Notifications", "bell", ""),
+    (Page::General, "Общие", "settings-2", ""),
+    (Page::Account, "Аккаунт", "user-round", ""),
+    (Page::Appearance, "Оформление", "palette", ""),
+    (Page::Notifications, "Уведомления", "bell", ""),
     (Page::Accessibility, "Accessibility", "accessibility", ""),
-    (Page::Keys, "Keyboard shortcuts", "keyboard", ""),
+    (Page::Keys, "Горячие клавиши", "keyboard", ""),
     (Page::Usage, "Usage", "chart-no-axes-column", ""),
     (Page::Agent, "Agent", "square-terminal", "Coding"),
     (Page::Git, "Git", "git-branch", ""),
-    (Page::Browser, "Browser", "globe", ""),
-    (Page::Plugins, "Apps and plugins", "puzzle", "Integrations"),
-    (Page::Skills, "Skills", "blocks", ""),
+    (Page::Browser, "Браузер", "globe", ""),
+    (
+        Page::Plugins,
+        "Приложения и плагины",
+        "puzzle",
+        "Интеграции",
+    ),
+    (Page::Skills, "Навыки", "blocks", ""),
     (Page::Mcp, "MCP servers", "server", ""),
     (Page::Storage, "Storage", "hard-drive", "Data"),
     (Page::Archived, "Archived chats", "archive", ""),
@@ -40,7 +45,7 @@ fn page_title(page: Page) -> &'static str {
     NAV.iter()
         .find(|v| v.0 == page)
         .map(|v| v.1)
-        .unwrap_or("General")
+        .unwrap_or(tr("Общие"))
 }
 pub(super) fn category(title: &str, c: Colors) -> Div {
     label(title.to_owned())
@@ -111,12 +116,40 @@ pub(super) fn toggle(
         )
 }
 impl Desktop {
+    pub(super) fn choose_language(&mut self, language: UiLanguage, w: &mut Win, cx: &mut Cx) {
+        if self.prefs().ui_language != language {
+            self.session.prefs.ui_language = language;
+            self.refresh_language(w, cx);
+            self.session.save();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn refresh_language(&mut self, w: &mut Win, cx: &mut Cx) {
+        crate::i18n::set(self.prefs().ui_language);
+        self.editor.update(cx, |s, cx| {
+            s.set_placeholder(tr("Работайте с Codex"), w, cx)
+        });
+        self.address.update(cx, |s, cx| {
+            s.set_placeholder(tr("Search or enter URL"), w, cx)
+        });
+        self.answer
+            .update(cx, |s, cx| s.set_placeholder(tr("Введите ответ"), w, cx));
+        self.file_filter
+            .update(cx, |s, cx| s.set_placeholder(tr("Filter files…"), w, cx));
+        if matches!(self.modal, None | Some(Modal::Settings)) {
+            self.query
+                .update(cx, |s, cx| s.set_placeholder(tr("Поиск по чатам"), w, cx));
+        }
+        self.localize_solver(w, cx);
+    }
+
     fn choose_chat_folder(&mut self, w: &mut Win, cx: &mut Cx) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose folder".into()),
+            prompt: Some(tr("Choose folder").into()),
         });
         let account = self.session.account_epoch;
         cx.spawn_in(w, async move |weak, cx| {
@@ -168,7 +201,7 @@ impl Desktop {
         Theme::global_mut(cx).colors.muted_foreground = rgb(if self.prefs().light {
             0x77787a
         } else {
-            0x6b6b6d
+            0x86868e
         })
         .into();
         let f = &self.prefs().fonts;
@@ -248,14 +281,14 @@ impl Desktop {
                     .child(button(
                         "settings-back",
                         "arrow-left",
-                        "Back to chat",
+                        tr("Back to chat"),
                         c,
                         cx,
                         |t, w, cx| t.dismiss(w, cx),
                     ))
                     .when(!compact, |s| {
                         s.child(
-                            label("Settings")
+                            label(tr("Настройки"))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_size(px(15.)),
                         )
@@ -270,6 +303,7 @@ impl Desktop {
             .pt(px(8.))
             .pb(px(12.));
         for (i, &(dest, title, glyph, heading)) in NAV.iter().enumerate() {
+            let (title, heading) = (tr(title), tr(heading));
             if !heading.is_empty() {
                 nav_items = nav_items.child(if compact {
                     line(c).my(px(8.))
@@ -329,10 +363,26 @@ impl Desktop {
         }
         match page {
             Page::General => {
-                content = content.child(category("Window", c)).child(
+                let mut language = record(tr("Язык"), tr("Укажите язык интерфейса клиента."), c);
+                for option in UiLanguage::ALL {
+                    language = language.child(pill(
+                        if option == UiLanguage::Ru {
+                            "language-ru"
+                        } else {
+                            "language-en"
+                        },
+                        option.name(),
+                        p.ui_language == option,
+                        c,
+                        cx,
+                        move |t, w, cx| t.choose_language(option, w, cx),
+                    ));
+                }
+                content = content.child(language);
+                content = content.child(category(tr("Window"), c)).child(
                     record(
-                        "Remember window position",
-                        "Restore size, monitor and maximized state on launch.",
+                        tr("Remember window position"),
+                        tr("Restore size, monitor and maximized state on launch."),
                         c,
                     )
                     .child(toggle(
@@ -351,25 +401,25 @@ impl Desktop {
                 );
                 action!(
                     "start-screen",
-                    "Start screen",
-                    "Choose what opens when you launch the app.",
+                    tr("Start screen"),
+                    tr("Choose what opens when you launch the app."),
                     if p.remember_last {
-                        "Last item"
+                        tr("Last item")
                     } else {
-                        "New chat"
+                        tr("New chat")
                     },
                     |t, _, _| t.toggle_start_screen()
                 );
                 setting!(
                     "workspace-default",
-                    "Full view by default",
-                    "Open content tabs in full view when you open a panel.",
+                    tr("Full view by default"),
+                    tr("Open content tabs in full view when you open a panel."),
                     full_default
                 );
-                let mut location = record("Folder for chats outside projects", p.chat_root(), c)
-                    .child(pill(
+                let mut location =
+                    record(tr("Folder for chats outside projects"), p.chat_root(), c).child(pill(
                         "chat-location",
-                        "Choose",
+                        tr("Choose"),
                         false,
                         c,
                         cx,
@@ -379,7 +429,7 @@ impl Desktop {
                     location = location.child(button(
                         "chat-location-default",
                         "rotate-ccw",
-                        "Reset to the default folder",
+                        tr("Reset to the default folder"),
                         c,
                         cx,
                         |t, _, _| {
@@ -390,51 +440,51 @@ impl Desktop {
                     ))
                 }
                 content = content.child(location);
-                content = content.child(category("Composer", c));
+                content = content.child(category(tr("Composer"), c));
                 let choices = if compact && p.ctrl_multiline {
-                    "Multiline"
+                    tr("Multiline")
                 } else {
                     p.enter_label()
                 };
                 action!(
                     "enter-send",
-                    "Enter behavior",
+                    tr("Enter behavior"),
                     if compact {
                         p.enter_label()
                     } else {
-                        "Choose when Enter sends a prompt or inserts a new line."
+                        tr("Choose when Enter sends a prompt or inserts a new line.")
                     },
                     choices,
                     |t, _, cx| t.cycle_enter(cx)
                 );
-                content=content.child(record("Show predictions",if self.chat().suggestion.unavailable{"Predictions are unavailable for this chat. Turn off and on to retry."}else{"Ask Codex for a suggested follow-up after a reply. May use your account allowance. Press Tab to add it to your draft."},c)
+                content=content.child(record(tr("Show predictions"),if self.chat().suggestion.unavailable{tr("Predictions are unavailable for this chat. Turn off and on to retry.")}else{tr("Ask Codex for a suggested follow-up after a reply. May use your account allowance. Press Tab to add it to your draft.")},c)
                     .child(toggle("show-predictions",p.predictions,c,cx,|t,_,_|t.session.toggle_predictions())));
                 setting!(
                     "context-meter",
-                    "Show context usage",
-                    "See how close the current chat is to its context limit.",
+                    tr("Показывать контекст"),
+                    tr("See how close the current chat is to its context limit."),
                     show_context
                 );
                 setting!(
                     "follow-up",
-                    "Queue follow-ups",
+                    tr("Queue follow-ups"),
                     if p.ctrl_multiline {
                         "Ctrl+Shift+Enter switches behavior for multiline prompts. Ctrl+Enter switches it for one line."
                     } else if p.send_enter {
-                        "While working, Ctrl+Enter uses the other behavior."
+                        tr("While working, Ctrl+Enter uses the other behavior.")
                     } else {
-                        "While working, Ctrl+Shift+Enter uses the other behavior."
+                        tr("While working, Ctrl+Shift+Enter uses the other behavior.")
                     },
                     queue_default
                 );
                 action!(
                     "review-delivery",
-                    "Review delivery",
-                    "Start /review in this chat or launch a separate read-only review chat.",
+                    tr("Review delivery"),
+                    tr("Start /review in this chat or launch a separate read-only review chat."),
                     if p.detached_review {
-                        "Detached"
+                        tr("Detached")
                     } else {
-                        "Inline"
+                        tr("Inline")
                     },
                     |t, _, _| {
                         t.session.prefs.detached_review = !t.prefs().detached_review;
@@ -443,36 +493,21 @@ impl Desktop {
                 );
                 setting!(
                     "default-plan",
-                    "Start in Plan mode",
-                    "Ask Codex to plan before implementing in new chats.",
+                    tr("Start in Plan mode"),
+                    tr("Ask Codex to plan before implementing in new chats."),
                     default_plan
                 );
-                content = content.child(category("Sidebar", c));
-                setting!(
-                    "show-dot",
-                    "Show Dot",
-                    "Open your Dot in the installed Codex app from the sidebar.",
-                    show_dot
-                );
-                if p.show_dot {
-                    action!(
-                        "dot-label",
-                        "Sidebar shortcut",
-                        p.dot_name.clone(),
-                        "Edit name",
-                        |t, w, cx| t.show_modal(Modal::DotName, w, cx)
-                    );
-                }
+                content = content.child(category(tr("Sidebar"), c));
                 setting!(
                     "projects",
-                    "Group by project",
-                    "Show project folders above recent chats.",
+                    tr("Group by project"),
+                    tr("Show project folders above recent chats."),
                     show_projects
                 );
                 content = content.child(
                     record(
-                        "Manual order",
-                        "Drag chats within a group to reorder them.",
+                        tr("Manual order"),
+                        tr("Drag chats within a group to reorder them."),
                         c,
                     )
                     .child(toggle(
@@ -489,33 +524,33 @@ impl Desktop {
                 if !p.order.manual {
                     setting!(
                         "recent-first",
-                        "Newest first",
-                        "Order chats by their most recent activity.",
+                        tr("Newest first"),
+                        tr("Order chats by their most recent activity."),
                         newest_first
                     );
                 }
                 setting!(
                     "focus-refresh",
-                    "Refresh chats when returning",
-                    "Check for updates from other Codex windows.",
+                    tr("Refresh chats when returning"),
+                    tr("Check for updates from other Codex windows."),
                     focus_refresh
                 );
                 setting!(
                     "show-times",
-                    "Show timestamps",
-                    "Display the age of each chat in the sidebar.",
+                    tr("Show timestamps"),
+                    tr("Display the age of each chat in the sidebar."),
                     show_times
                 );
                 content = content.child(
                     record(
-                        "Chats per project",
-                        "Show more chats by expanding a folder.",
+                        tr("Chats per project"),
+                        tr("Show more chats by expanding a folder."),
                         c,
                     )
                     .child(button(
                         "count-down",
                         "minus",
-                        "Show fewer chats",
+                        tr("Show fewer chats"),
                         c,
                         cx,
                         |t, _, _| {
@@ -528,7 +563,7 @@ impl Desktop {
                     .child(button(
                         "count-up",
                         "plus",
-                        "Show more chats",
+                        tr("Show more chats"),
                         c,
                         cx,
                         |t, _, _| {
@@ -540,9 +575,9 @@ impl Desktop {
                 );
                 action!(
                     "layout-reset",
-                    "Reset layout",
-                    "Restore sidebar and panel widths and show hidden projects.",
-                    "Reset",
+                    tr("Reset layout"),
+                    tr("Restore sidebar and panel widths and show hidden projects."),
+                    tr("Сбросить"),
                     |t, _, _| {
                         let p = &mut t.session.prefs;
                         p.hidden.clear();
@@ -556,10 +591,10 @@ impl Desktop {
                 );
             }
             Page::Account => {
-                content = content.child(category("Profile", c));
+                content = content.child(category(tr("Profile"), c));
                 if self.session.signed_in {
                     let info = if self.session.account.is_empty() {
-                        "Connected to the local Codex server".to_owned()
+                        tr("Connected to the local Codex server").to_owned()
                     } else {
                         self.session.account.clone()
                     };
@@ -567,29 +602,29 @@ impl Desktop {
                         "profile",
                         self.session.name(),
                         info,
-                        "Edit name",
+                        tr("Edit name"),
                         |t, w, cx| t.show_modal(Modal::Profile, w, cx)
                     );
                     action!(
                         "account-usage",
-                        "Subscription",
+                        tr("Subscription"),
                         self.session.plan.clone(),
-                        "Usage",
+                        tr("Usage"),
                         |t, _, cx| t.select_page(Page::Usage, cx)
                     );
                 } else {
                     action!(
                         "sign-in",
-                        "Connect your account",
-                        "Continue in your browser with the Codex sign-in flow.",
-                        "Sign in",
+                        tr("Connect your account"),
+                        tr("Continue in your browser with the Codex sign-in flow."),
+                        tr("Sign in"),
                         |t, _, _| {
                             t.login_waiting = true;
                             t.session.login()
                         }
                     );
                 }
-                content = content.child(category("Local connection", c));
+                content = content.child(category(tr("Local connection"), c));
                 action!(
                     "client-info",
                     "Codex Rust",
@@ -597,18 +632,18 @@ impl Desktop {
                         "Independent Windows client  ·  v{}",
                         env!("CARGO_PKG_VERSION")
                     ),
-                    "About",
+                    tr("О программе"),
                     |t, w, cx| t.show_modal(Modal::About, w, cx)
                 );
                 action!(
                     "server-info",
-                    "Codex app server",
+                    tr("Codex app server"),
                     if self.session.ready {
-                        "Connected"
+                        tr("Connected")
                     } else {
-                        "Disconnected"
+                        tr("Disconnected")
                     },
-                    "Reconnect",
+                    tr("Reconnect"),
                     |t, w, cx| {
                         t.dismiss(w, cx);
                         t.reconnect(w, cx)
@@ -617,9 +652,12 @@ impl Desktop {
             }
             Page::Appearance if self.fonts.face.is_some() => {}
             Page::Appearance => {
-                content = content.child(category("Theme", c));
+                content = content.child(category(tr("Тема"), c));
                 let mut choices = row().w_full().gap(px(11.)).py(px(9.)).flex_shrink_0();
-                for (i, name) in ["Light", "Dark", "System"].into_iter().enumerate() {
+                for (i, name) in [tr("Светлая"), tr("Тёмная"), tr("System")]
+                    .into_iter()
+                    .enumerate()
+                {
                     let active = if i == 2 {
                         p.system_theme
                     } else {
@@ -707,9 +745,9 @@ impl Desktop {
                     )
                 }
                 content = content.child(choices);
-                let mut colors = record("Accent color", "Color of your messages.", c);
+                let mut colors = record(tr("Accent color"), tr("Color of your messages."), c);
                 let mut dots = row().gap(px(if compact { 4. } else { 9. }));
-                for (i, color) in [0x2c6732, 0x374a73, 0x225f65, 0x614387, 0x914827, 0x383838]
+                for (i, color) in [0x3b82f6, 0x374a73, 0x225f65, 0x614387, 0x914827, 0x383838]
                     .into_iter()
                     .enumerate()
                 {
@@ -726,45 +764,68 @@ impl Desktop {
                     )
                 }
                 colors = colors.child(dots);
-                content = content.child(colors).child(category("Text", c));
+                content = content.child(colors).child(category(tr("Text"), c));
                 content = content.child(
-                    record("UI font size", "Adjust chat and interface text.", c)
-                        .child(button("smaller", "minus", "Smaller", c, cx, |t, w, cx| {
-                            t.zoom(-0.05, w, cx)
-                        }))
+                    record(tr("UI font size"), tr("Adjust chat and interface text."), c)
+                        .child(button(
+                            "smaller",
+                            "minus",
+                            tr("Smaller"),
+                            c,
+                            cx,
+                            |t, w, cx| t.zoom(-0.05, w, cx),
+                        ))
                         .child(
                             tile("reset-font", cx, |t, w, cx| t.zoom(0., w, cx))
                                 .child(label(format!("{:.0}%", p.zoom * 100.)).text_size(px(13.))),
                         )
-                        .child(button("larger", "plus", "Larger", c, cx, |t, w, cx| {
+                        .child(button("larger", "plus", tr("Larger"), c, cx, |t, w, cx| {
                             t.zoom(0.05, w, cx)
                         })),
                 );
                 content = content.child(self.font_settings(compact, c, cx));
                 content = content.child(
-                    record("Font smoothing", "Use grayscale anti-aliasing for text.", c).child(
-                        toggle("font-smoothing", p.grayscale, c, cx, |t, w, cx| {
+                    record(
+                        tr("Font smoothing"),
+                        tr("Use grayscale anti-aliasing for text."),
+                        c,
+                    )
+                    .child(toggle(
+                        "font-smoothing",
+                        p.grayscale,
+                        c,
+                        cx,
+                        |t, w, cx| {
                             t.session.prefs.grayscale = !t.prefs().grayscale;
                             t.apply_theme(w, cx);
                             t.session.save()
-                        }),
-                    ),
+                        },
+                    )),
                 );
-                content =
-                    content.child(
-                        record("Wrap long lines", "Wrap source files in the editor.", c)
-                            .child(toggle("code-wrap", p.word_wrap, c, cx, Self::set_wrap)),
-                    );
+                content = content.child(
+                    record(
+                        tr("Wrap long lines"),
+                        tr("Wrap source files in the editor."),
+                        c,
+                    )
+                    .child(toggle(
+                        "code-wrap",
+                        p.word_wrap,
+                        c,
+                        cx,
+                        Self::set_wrap,
+                    )),
+                );
                 setting!(
                     "show-tools",
-                    "Show tool activity",
-                    "Include commands, file changes, and progress.",
+                    tr("Show tool activity"),
+                    tr("Include commands, file changes, and progress."),
                     show_work
                 );
                 setting!(
                     "fold-tools",
-                    "Collapse tool details",
-                    "Expand an activity to see its output.",
+                    tr("Collapse tool details"),
+                    tr("Expand an activity to see its output."),
                     compact_tools
                 );
             }
@@ -772,42 +833,44 @@ impl Desktop {
                 content = content.child(self.notifications_view(area - pad * 2., c, cx))
             }
             Page::Accessibility => {
-                content = content.child(category("Motion", c));
+                content = content.child(category(tr("Motion"), c));
                 setting!(
                     "reduce-motion",
-                    "Reduce motion",
-                    "Skip panel transitions, animated icons, and streaming text effects. Windows motion preferences also apply.",
+                    tr("Reduce motion"),
+                    tr(
+                        "Skip panel transitions, animated icons, and streaming text effects. Windows motion preferences also apply."
+                    ),
                     reduce_motion
                 );
-                content = content.child(category("Reading", c));
+                content = content.child(category(tr("Reading"), c));
                 setting!(
                     "activity-visible",
-                    "Show tool activity",
-                    "Keep commands and file changes in the conversation.",
+                    tr("Show tool activity"),
+                    tr("Keep commands and file changes in the conversation."),
                     show_work
                 );
                 action!(
                     "accessibility-size",
-                    "Text size",
+                    tr("Text size"),
                     format!("{:.0}% of the default size", p.zoom * 100.),
-                    "Adjust",
+                    tr("Adjust"),
                     |t, _, cx| t.select_page(Page::Appearance, cx)
                 );
                 action!(
                     "keyboard-list",
-                    "Keyboard controls",
-                    "See shortcuts for the composer, panels, and browser.",
-                    "Shortcuts",
+                    tr("Keyboard controls"),
+                    tr("See shortcuts for the composer, panels, and browser."),
+                    tr("Shortcuts"),
                     |t, _, cx| t.select_page(Page::Keys, cx)
                 );
             }
             Page::Keys => content = content.child(self.shortcut_list(c, cx)),
             Page::Usage => {
-                content = content.child(category("Rate limits", c));
+                content = content.child(category(tr("Rate limits"), c));
                 let usage = &self.session.usage;
                 if usage.windows.iter().all(Option::is_none) {
                     for message in usage.summaries() {
-                        content = content.child(record("Usage", message, c))
+                        content = content.child(record(tr("Usage"), message, c))
                     }
                 }
                 for limit in usage.windows.iter().flatten() {
@@ -815,8 +878,8 @@ impl Desktop {
                 }
                 if usage.server_allowed == Some(false) {
                     content = content.child(record(
-                        "Included usage",
-                        "The server reports that included usage is currently unavailable.",
+                        tr("Included usage"),
+                        tr("The server reports that included usage is currently unavailable."),
                         c,
                     ))
                 }
@@ -827,149 +890,153 @@ impl Desktop {
                 }
                 action!(
                     "usage-refresh",
-                    "Account usage",
-                    "Values are reported by your account.",
-                    "Refresh",
+                    tr("Account usage"),
+                    tr("Values are reported by your account."),
+                    tr("Refresh"),
                     |t, _, _| t.session.load_activity()
                 );
                 if let Some(activity) = &usage.activity {
                     content = content
-                        .child(category("Token usage history", c))
+                        .child(category(tr("Token usage history"), c))
                         .child(usage::chart(activity, area - 2. * pad, c))
                 } else if usage.loading_activity {
-                    content = content.child(record("Token usage history", "Loading…", c))
+                    content = content.child(record(tr("Token usage history"), tr("Loading…"), c))
                 }
-                content = content.child(category("Current chat", c));
+                content = content.child(category(tr("Current chat"), c));
                 let (used, max) = self.chat().usage;
                 let context = if max > 0 {
                     format!("{used} of {max} tokens used")
                 } else {
-                    "Available after a turn in this chat.".into()
+                    tr("Available after a turn in this chat.").into()
                 };
-                content = content.child(record("Context window", context, c));
+                content = content.child(record(tr("Context window"), context, c));
             }
             Page::Agent => {
-                content = content.child(category("Model", c));
+                content = content.child(category(tr("Model"), c));
                 action!(
                     "agent-model",
-                    "Model",
+                    tr("Model"),
                     display_model(&self.chat().info.model),
-                    "Change",
+                    tr("Change"),
                     |t, _, _| t.popup(Menu::Models)
                 );
                 action!(
                     "agent-effort",
-                    "Reasoning effort",
+                    tr("Reasoning effort"),
                     effort_label(&self.chat().info.effort),
-                    "Change",
+                    tr("Change"),
                     |t, _, _| t.popup(Menu::Effort)
                 );
                 if self.session.model().is_some_and(|m| m.tiers.len() > 1) {
                     action!(
                         "agent-speed",
-                        "Speed",
-                        "Faster replies can use more of your allowance.",
+                        tr("Speed"),
+                        tr("Faster replies can use more of your allowance."),
                         &self.session.speed_label(),
                         |t, _, _| t.popup(Menu::Speed)
                     );
                 }
-                content = content.child(category("Permissions", c));
+                content = content.child(category(tr("Permissions"), c));
                 action!(
                     "agent-access",
-                    "Current chat",
+                    tr("Current chat"),
                     self.chat().access.title(),
-                    "Change",
+                    tr("Change"),
                     |t, _, _| t.popup(Menu::Access)
                 );
                 setting!(
                     "read-only-default",
-                    "Start chats in read-only mode",
-                    "New chats can read your project. Editing requires a change of permissions.",
+                    tr("Start chats in read-only mode"),
+                    tr(
+                        "New chats can read your project. Editing requires a change of permissions."
+                    ),
                     default_read_only
                 );
-                content = content.child(category("Activity", c));
+                content = content.child(category(tr("Activity"), c));
                 setting!(
                     "agent-plan",
-                    "Plan mode for new chats",
-                    "Toggle with Shift+Tab in the composer.",
+                    tr("Plan mode for new chats"),
+                    tr("Toggle with Shift+Tab in the composer."),
                     default_plan
                 );
                 setting!(
                     "agent-compact",
-                    "Collapse tool details",
-                    "Click any command to view its output.",
+                    tr("Collapse tool details"),
+                    tr("Click any command to view its output."),
                     compact_tools
                 );
             }
             Page::Git => {
-                content = content.child(category("Current project", c));
+                content = content.child(category(tr("Current project"), c));
                 action!(
                     "git-review",
-                    "Review changes",
+                    tr("Review changes"),
                     self.cwd(),
-                    "Review",
+                    tr("Review"),
                     |t, w, cx| t.open_panel(Panel::Review, w, cx)
                 );
                 action!(
                     "git-commit",
-                    "Commit or push",
-                    "Review staged files before creating a commit.",
-                    "Open",
+                    tr("Commit or push"),
+                    tr("Review staged files before creating a commit."),
+                    tr("Open"),
                     Self::git_dialog
                 );
                 action!(
                     "git-files",
-                    "Project files",
-                    "Browse files or edit an open tab.",
-                    "Open",
+                    tr("Project files"),
+                    tr("Browse files or edit an open tab."),
+                    tr("Open"),
                     |t, w, cx| t.open_panel(Panel::Files, w, cx)
                 );
                 action!(
                     "git-terminal",
                     "PowerShell",
-                    "Open a local terminal for this workspace.",
-                    "Open",
+                    tr("Open a local terminal for this workspace."),
+                    tr("Open"),
                     |t, w, cx| t.open_panel(Panel::Terminal, w, cx)
                 );
                 setting!(
                     "diff-wrap",
-                    "Word wrap",
-                    "Wrap long lines in code review.",
+                    tr("Word wrap"),
+                    tr("Wrap long lines in code review."),
                     diff_wrap
                 );
                 setting!(
                     "diff-markers",
-                    "Show diff symbols",
-                    "Show plus and minus signs beside changed lines.",
+                    tr("Show diff symbols"),
+                    tr("Show plus and minus signs beside changed lines."),
                     diff_symbols
                 );
             }
             Page::Browser => {
-                content = content.child(category("Web pages", c));
+                content = content.child(category(tr("Web pages"), c));
                 action!(
                     "browser-open",
-                    "In-app browser",
-                    "Open a page beside this conversation.",
-                    "Open",
+                    tr("In-app browser"),
+                    tr("Open a page beside this conversation."),
+                    tr("Open"),
                     |t, w, cx| t.open_panel(Panel::Browser, w, cx)
                 );
                 action!(
                     "download-manager",
-                    "Downloads",
-                    "Ask before saving browser files to D. Clearing the list leaves your files on disk.",
-                    "Manage",
+                    tr("Downloads"),
+                    tr(
+                        "Ask before saving browser files to D. Clearing the list leaves your files on disk."
+                    ),
+                    tr("Manage"),
                     |t, w, cx| t.show_modal(Modal::Downloads, w, cx)
                 );
                 setting!(
                     "open-links",
-                    "Open links in Codex",
-                    "Open web links from chat in the browser panel.",
+                    tr("Open links in Codex"),
+                    tr("Open web links from chat in the browser panel."),
                     internal_links
                 );
-                content=content.child(record("Remember tabs after restart","Save tab URLs and names with each chat on this PC. Pages load when opened. Turning this off removes the saved tab list for this account.",c)
+                content=content.child(record(tr("Remember tabs after restart"),tr("Save tab URLs and names with each chat on this PC. Pages load when opened. Turning this off removes the saved tab list for this account."),c)
                     .child(toggle("remember-tabs",p.remember_tabs,c,cx,|t,_,_|{
                         let enabled=!t.prefs().remember_tabs;
-                        let Some(identity)=t.session.recovery_scope()else{t.tabs_error=Some("Sign in to save tabs by chat.".into());return};
+                        let Some(identity)=t.session.recovery_scope()else{t.tabs_error=Some(tr("Sign in to save tabs by chat.").into());return};
                         if let Err(e)=t.browser.connect_tabs(identity,&t.session.active).and_then(|_|if enabled{t.browser.sync_tabs(&t.session.chats)}else{t.browser.forget_saved_tabs()}){
                             t.tabs_error=Some(e.to_string());return
                         }
@@ -986,23 +1053,23 @@ impl Desktop {
                 }
                 action!(
                     "browser-history",
-                    "History",
-                    "Recent pages in this window.",
-                    "View",
+                    tr("History"),
+                    tr("Recent pages in this window."),
+                    tr("View"),
                     |t, w, cx| t.show_modal(Modal::History, w, cx)
                 );
                 action!(
                     "bookmark-manager",
-                    "Bookmarks",
-                    "Saved in this app’s local browser profile.",
-                    "Manage",
+                    tr("Bookmarks"),
+                    tr("Saved in this app’s local browser profile."),
+                    tr("Manage"),
                     |t, w, cx| t.show_modal(Modal::Bookmarks, w, cx)
                 );
                 action!(
                     "bookmark-bar",
-                    "Bookmarks bar",
+                    tr("Bookmarks bar"),
                     p.bookmarks_bar.title(),
-                    "Change",
+                    tr("Change"),
                     |t, _, _| {
                         t.session.prefs.bookmarks_bar = t.prefs().bookmarks_bar.next();
                         t.session.save()
@@ -1010,13 +1077,13 @@ impl Desktop {
                 );
                 action!(
                     "storage-web",
-                    "Website data",
+                    tr("Website data"),
                     format!(r"{DATA}\browser"),
-                    "Open folder",
+                    tr("Open folder"),
                     |_, _, cx| cx.open_with_system(&Path::new(DATA).join("browser"))
                 );
                 if !self.browser.tabs.is_empty() {
-                    content = content.child(category("Open tabs", c));
+                    content = content.child(category(tr("Open tabs"), c));
                     for (i, tab) in self.browser.tabs.iter().enumerate() {
                         let title = tab.label();
                         content = content.child(
@@ -1033,7 +1100,7 @@ impl Desktop {
                             .hover(move |s| s.bg(rgb(c.raised)))
                             .child(icon("globe", 14., c.muted))
                             .child(label(if title.is_empty() {
-                                "New tab".into()
+                                tr("New tab").into()
                             } else {
                                 title
                             })),
@@ -1045,60 +1112,67 @@ impl Desktop {
                 content = content.child(self.integrations_view(c, cx))
             }
             Page::Storage => {
-                content = content.child(category("On this PC", c));
+                content = content.child(category(tr("On this PC"), c));
                 setting!(
                     "recover-drafts",
-                    "Save drafts on this PC",
-                    "Protect unsent drafts with Windows for your signed-in account. Existing saved drafts remain available when this is off.",
+                    tr("Save drafts on this PC"),
+                    tr(
+                        "Protect unsent drafts with Windows for your signed-in account. Existing saved drafts remain available when this is off."
+                    ),
                     remember_drafts
                 );
                 action!(
                     "drafts",
-                    "Drafts",
+                    tr("Drafts"),
                     if self.shelf.connected() {
-                        "Reopen unsent messages. Attachments stay in their original locations."
+                        tr("Reopen unsent messages. Attachments stay in their original locations.")
                     } else {
-                        "Only in memory until you sign in with a ChatGPT account."
+                        tr("Only in memory until you sign in with a ChatGPT account.")
                     },
-                    "Manage",
+                    tr("Manage"),
                     |t, w, cx| t.show_modal(Modal::Drafts, w, cx)
                 );
-                action!("prefs-folder", "App data", DATA, "Open", |_, _, cx| cx
-                    .open_with_system(Path::new(DATA)));
+                action!(
+                    "prefs-folder",
+                    tr("App data"),
+                    DATA,
+                    tr("Open"),
+                    |_, _, cx| cx.open_with_system(Path::new(DATA))
+                );
                 action!(
                     "project-folder",
-                    "New chats without a project",
+                    tr("New chats without a project"),
                     p.chat_root(),
-                    "Open",
+                    tr("Open"),
                     |t, _, cx| cx.open_with_system(Path::new(t.prefs().chat_root()))
                 );
                 action!(
                     "archive-browser",
-                    "Archived chats",
-                    "Find or restore an archived conversation.",
-                    "Manage",
+                    tr("Archived chats"),
+                    tr("Find or restore an archived conversation."),
+                    tr("Manage"),
                     |t, _, cx| t.select_page(Page::Archived, cx)
                 );
                 content = content.child(record(
-                    "Chat history",
-                    "Your installed Codex CLI manages your account and conversation history.",
+                    tr("Chat history"),
+                    tr("Your installed Codex CLI manages your account and conversation history."),
                     c,
                 ));
             }
             Page::Archived => {
                 action!(
                     "archived-browse",
-                    "Archived chats",
-                    "Restore a chat to continue it in your sidebar.",
-                    "Search",
+                    tr("Archived chats"),
+                    tr("Restore a chat to continue it in your sidebar."),
+                    tr("Search"),
                     |t, w, cx| t.show_modal(Modal::Archived, w, cx)
                 );
                 if self.session.archived.is_empty() {
                     content = content.child(category(
                         if self.session.listing {
-                            "Loading…"
+                            tr("Loading…")
                         } else {
-                            "No archived chats"
+                            tr("No archived chats")
                         },
                         c,
                     ))
@@ -1114,13 +1188,13 @@ impl Desktop {
                             .py(px(5.))
                             .px(px(12.))
                             .bg(rgb(c.badge))
-                            .child("Restore"),
+                            .child(tr("Restore")),
                         ),
                     )
                 }
                 if self.session.arch_more.is_some() {
                     content = content.child(
-                        pill("older-archive", "Load more", false, c, cx, |t, _, _| {
+                        pill("older-archive", tr("Load more"), false, c, cx, |t, _, _| {
                             t.session.index(true, true)
                         })
                         .mt(px(12.)),
@@ -1139,14 +1213,14 @@ impl Desktop {
                     .flex_shrink_0()
                     .gap(px(7.))
                     .child(
-                        label(page_title(page))
+                        label(tr(page_title(page)))
                             .flex_1()
                             .text_size(px(if compact { 22. } else { 28. }))
                             .line_height(px(35.))
                             .font_weight(FontWeight::NORMAL),
                     )
                     .child(
-                        button("settings-x", "x", "Close  Esc", c, cx, |t, w, cx| {
+                        button("settings-x", "x", tr("Close  Esc"), c, cx, |t, w, cx| {
                             t.dismiss(w, cx)
                         })
                         .rounded_full(),

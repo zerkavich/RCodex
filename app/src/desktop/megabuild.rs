@@ -1,0 +1,696 @@
+use super::*;
+use crate::{
+    hud::{HudReader, Totals},
+    transport::{self, Profile},
+};
+use std::{cell::Cell, rc::Rc};
+
+const HOME: &str = r"D:\.codex";
+
+pub(super) struct Hud {
+    reader: HudReader,
+    anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pinned: bool,
+    hover: [bool; 2],
+    close: Option<Task<()>>,
+    model_hover: Option<String>,
+    solver: Option<&'static str>,
+    task: Entity<InputState>,
+    verify: Entity<InputState>,
+    proxy_busy: bool,
+}
+
+impl Hud {
+    pub(super) fn new(w: &mut Win, cx: &mut Cx) -> Self {
+        Self {
+            reader: HudReader::spawn(transport::codex_home(), || {
+                let proxy = transport::proxy_json("/stats", Duration::from_millis(200))
+                    .ok()
+                    .and_then(|value| serde_json::from_value(value).ok());
+                (proxy, proxy_pid().is_file())
+            }),
+            anchor: Default::default(),
+            pinned: false,
+            hover: [false; 2],
+            close: None,
+            model_hover: None,
+            solver: None,
+            task: cx.new(|cx| InputState::new(w, cx).placeholder(tr("Задача"))),
+            verify: cx.new(|cx| InputState::new(w, cx).placeholder(tr("Команда проверки"))),
+            proxy_busy: false,
+        }
+    }
+    pub(super) fn open(&self) -> bool {
+        self.pinned || self.hover.iter().any(|v| *v) || self.close.is_some()
+    }
+    pub(super) fn modal_open(&self) -> bool {
+        self.solver.is_some()
+    }
+    #[cfg(debug_assertions)]
+    pub(super) fn test_state(&self) -> (Option<Bounds<Pixels>>, bool, bool) {
+        (self.anchor.get(), self.open(), self.pinned)
+    }
+}
+
+impl Desktop {
+    fn hud_hover(&mut self, source: usize, inside: bool, cx: &mut Cx) {
+        self.hud.hover[source] = inside;
+        if source == 1 && !inside {
+            self.hud.model_hover = None;
+        }
+        self.hud.close = None;
+        if !inside && !self.hud.open() {
+            self.hud.close = Some(cx.spawn(async move |weak, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(180))
+                    .await;
+                let _ = weak.update(cx, |this, cx| {
+                    this.hud.close = None;
+                    cx.notify();
+                });
+            }));
+        }
+        cx.notify();
+    }
+    pub(super) fn hud_pin(&mut self, cx: &mut Cx) {
+        self.hud.close = None;
+        self.hud.pinned = !self.hud.pinned;
+        cx.notify();
+    }
+    pub(super) fn dismiss_hud_solver(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.hud.solver = None;
+        self.focus_editor(w, cx);
+        cx.notify();
+    }
+    pub(super) fn hud_context(&self) -> (u64, u64, u32) {
+        let used = if self.chat().usage.1 == 0 {
+            self.hud.reader.context_tokens()
+        } else {
+            self.chat().usage.0
+        };
+        let limit = if self.session.profile() == Profile::Broke {
+            133_000
+        } else {
+            271_000
+        };
+        let color = if used >= 250_000 {
+            0xef4444
+        } else if used >= 180_000 {
+            0xf59e0b
+        } else {
+            0xc4c4cc
+        };
+        (used, limit, color)
+    }
+    pub(super) fn hud_indicator(&self, cx: &mut Cx) -> Tile {
+        self.hud.reader.set_thread(Some(&self.session.active));
+        let (_, _, accent) = self.hud_context();
+        let anchor = self.hud.anchor.clone();
+        let animated = self.motion.context_percent;
+        tile("megabuild-hud", cx, |t, _, cx| t.hud_pin(cx))
+            .size(px(22.))
+            .aria_label(tr("Контекст · Ctrl+I"))
+            .aria_expanded(self.hud.open())
+            .relative()
+            .flex_shrink_0()
+            .on_hover(cx.listener(|t, inside: &bool, _, cx| t.hud_hover(0, *inside, cx)))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, w, _| {
+                        anchor.set(Some(b));
+                        let center = b.center();
+                        let stroke = (4.95, 2.1);
+                        super::usage::arc(w, center, stroke, 0., 360., 0x3c3c44, 255);
+                        super::usage::arc(w, center, stroke, 0., animated * 360., accent, 255);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+
+    pub(super) fn render_hud(&self, w: &Win, cx: &mut Cx) -> Option<Deferred> {
+        if !self.hud.open() || self.hud.modal_open() || self.menu.is_some() || self.modal.is_some()
+        {
+            return None;
+        }
+        let anchor = self.hud.anchor.get()?;
+        let width = (f32::from(w.viewport_size().width) - 16.).clamp(230., 284.);
+        let max_height = (f32::from(anchor.top()) - 42.).max(120.);
+        let snap = self.hud.reader.snapshot();
+        let (used, limit, color) = self.hud_context();
+        let ticks = if self.session.profile() == Profile::Broke {
+            [110. / 133., 1.]
+        } else {
+            [210. / 271., 247. / 271.]
+        };
+        let (day, session) = (&snap.today, &snap.session);
+        let online = self.session.proxy_connected();
+        let runway = if day.cost > 0. && day.unpriced == 0 {
+            format!("{:.0} {}", 20. / day.cost, tr("дн. на $20"))
+        } else {
+            format!("— {}", tr("дн. на $20"))
+        };
+        let segments = model_segments(day);
+        let focused = segments
+            .iter()
+            .find(|segment| self.hud.model_hover.as_deref() == Some(segment.name));
+        let c = Colors::new(false);
+        let muted = rgb(c.muted);
+        let meta = format!(
+            "{runway} · {} {} · >272K: {}",
+            day.requests,
+            tr("запр."),
+            day.long_hits
+        );
+        let info = focused.map_or_else(
+            || {
+                if segments.is_empty() {
+                    tr("Сегодня запросов ещё нет").to_owned()
+                } else {
+                    format!(
+                        "{} · {}",
+                        tr("Наведите на сегмент"),
+                        crate::i18n::model_count(segments.len())
+                    )
+                }
+            },
+            |segment| {
+                format!(
+                    "{} · {} {} · ${:.4} ({:.0}%)",
+                    segment.name,
+                    segment.requests,
+                    tr("запр."),
+                    segment.cost,
+                    segment.share * 100.
+                )
+            },
+        );
+        let chart = row()
+            .w_full()
+            .h(px(10.))
+            .gap(px(1.))
+            .flex_shrink_0()
+            .when(segments.is_empty(), |s| s.rounded(px(4.)).bg(rgb(0x27272a)))
+            .children(segments.iter().map(|segment| {
+                let name = segment.name.to_owned();
+                let color = model_color(segment.name);
+                div()
+                    .id(SharedString::from(format!("hud-model/{name}")))
+                    .h_full()
+                    .min_w(px(3.))
+                    .flex_basis(px(0.))
+                    .flex_grow(segment.share as f32)
+                    .rounded(px(4.))
+                    .bg(rgb(color))
+                    .hover(move |s| s.bg(rgb(color + 0x202020)))
+                    .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                        if *inside {
+                            t.hud.model_hover = Some(name.clone());
+                        } else if t.hud.model_hover.as_deref() == Some(name.as_str()) {
+                            t.hud.model_hover = None;
+                        }
+                        cx.notify();
+                    }))
+            }));
+        let panel = col()
+            .id("megabuild-hud-card")
+            .w(px(width))
+            .max_h(px(max_height))
+            .overflow_y_scroll()
+            .occlude()
+            .p(px(10.))
+            .gap(px(7.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(rgb(c.pop_border))
+            .bg(rgb(c.pop))
+            .text_color(rgb(c.fg))
+            .text_size(px(11.5))
+            .line_height(px(15.))
+            .shadow_lg()
+            .on_hover(cx.listener(|t, inside: &bool, _, cx| t.hud_hover(1, *inside, cx)))
+            .child(
+                col()
+                    .gap(px(4.))
+                    .child(
+                        row()
+                            .justify_between()
+                            .child(format!(
+                                "{} {}K / {}K",
+                                tr("Контекст"),
+                                used / 1000,
+                                limit / 1000
+                            ))
+                            .when(self.hud.pinned, |s| s.child(icon("pin", 11., 0x9696a1))),
+                    )
+                    .child(bar(used as f64 / limit as f64, color, &ticks))
+                    .child(
+                        row()
+                            .justify_between()
+                            .gap(px(3.))
+                            .text_size(px(10.))
+                            .text_color(muted)
+                            .child(format!(
+                                "{}: {} {} · {} {}",
+                                tr("Кэш"),
+                                tr("сессия"),
+                                cache(session),
+                                tr("сегодня"),
+                                cache(day)
+                            ))
+                            .child(
+                                div()
+                                    .px(px(4.))
+                                    .rounded(px(3.))
+                                    .bg(rgb(0x222228))
+                                    .text_color(if online { rgb(0x86cfa0) } else { muted })
+                                    .child(if online {
+                                        tr("Прокси ON")
+                                    } else {
+                                        tr("Прокси OFF")
+                                    }),
+                            ),
+                    ),
+            )
+            .child(rule())
+            .child(
+                col()
+                    .gap(px(3.))
+                    .child(
+                        row()
+                            .justify_between()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{} ${:.4}", tr("Сегодня"), day.cost))
+                            .child(format!("{} ${:.4}", tr("Сессия"), session.cost)),
+                    )
+                    .child(label(meta).text_color(muted).text_size(px(10.5)))
+                    .when(day.unpriced > 0, |s| {
+                        s.child(
+                            label(format!("{} · {}", tr("Без тарифа"), day.unpriced))
+                                .text_color(rgb(0xf59e0b)),
+                        )
+                    })
+                    .when(!snap.warning.is_empty(), |s| {
+                        s.child(
+                            label(crate::i18n::current().diagnostic(&snap.warning))
+                                .text_color(rgb(0xf59e0b)),
+                        )
+                    }),
+            )
+            .child(rule())
+            .child(
+                col()
+                    .gap(px(4.))
+                    .child(chart)
+                    .child(label(info).text_size(px(10.5)).text_color(muted)),
+            );
+        let panel = if self.motion.reduced {
+            panel.into_any_element()
+        } else {
+            panel
+                .with_animation(
+                    "megabuild-hud-enter",
+                    Animation::new(Duration::from_millis(110)),
+                    |element, delta| element.opacity(0.50 + 0.5 * delta),
+                )
+                .into_any_element()
+        };
+        Some(deferred(
+            anchored()
+                .anchor(Anchor::BottomCenter)
+                .position(point(anchor.center().x, anchor.top() - px(4.)))
+                .snap_to_window_with_margin(px(8.))
+                .child(panel),
+        ))
+    }
+
+    pub(super) fn choose_megabuild_profile(&mut self, profile: Profile, w: &mut Win, cx: &mut Cx) {
+        if self.session.chats.values().any(Chat::busy) {
+            self.notify_success(tr("Дождитесь завершения активного запроса."), cx);
+        } else if let Some(feed) = self.session.set_profile(profile) {
+            self.alerts = Default::default();
+            self.listen(feed, w, cx);
+        }
+    }
+
+    pub(super) fn hud_proxy_state(&self) -> (bool, bool) {
+        let snap = self.hud.reader.snapshot();
+        let online = snap.proxy.is_some();
+        (
+            online,
+            !self.hud.proxy_busy && (!online || snap.proxy_owned),
+        )
+    }
+
+    pub(super) fn localize_solver(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.hud
+            .task
+            .update(cx, |input, cx| input.set_placeholder(tr("Задача"), w, cx));
+        self.hud.verify.update(cx, |input, cx| {
+            input.set_placeholder(tr("Команда проверки"), w, cx)
+        });
+    }
+
+    pub(super) fn toggle_hud_proxy(&mut self, online: bool, w: &mut Win, cx: &mut Cx) {
+        if self.hud.proxy_busy {
+            return;
+        }
+        self.hud.proxy_busy = true;
+        let work = cx.background_spawn(async move {
+            change_proxy(online)?;
+            let deadline = std::time::Instant::now() + Duration::from_secs(4);
+            loop {
+                if transport::proxy_json("/health", Duration::from_millis(180)).is_ok() != online {
+                    return Ok(());
+                }
+                anyhow::ensure!(
+                    std::time::Instant::now() < deadline,
+                    tr("Прокси не сменил состояние")
+                );
+                std::thread::sleep(Duration::from_millis(140));
+            }
+        });
+        cx.spawn_in(w, async move |weak, cx| {
+            let result: anyhow::Result<()> = work.await;
+            let _ = weak.update_in(cx, |t, w, cx| {
+                t.hud.proxy_busy = false;
+                if let Err(err) = result {
+                    t.notify_success(format!("{} · {err}", tr("Прокси")), cx);
+                } else if !t.chat().busy() {
+                    t.reconnect(w, cx);
+                } else {
+                    t.notify_success(
+                        tr("Прокси переключён. Переподключитесь после завершения запроса."),
+                        cx,
+                    );
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(super) fn open_hud_solver(&mut self, mode: &'static str, w: &mut Win, cx: &mut Cx) {
+        self.hud.hover = [false; 2];
+        self.hud.close = None;
+        self.hud.solver = Some(mode);
+        self.hud.task.update(cx, |i, cx| i.focus(w, cx));
+        cx.notify();
+    }
+    pub(super) fn render_hud_solver(&self, cx: &mut Cx) -> Option<impl IntoElement> {
+        let mode = self.hud.solver?;
+        Some(
+            row()
+                .absolute()
+                .inset_0()
+                .justify_center()
+                .occlude()
+                .bg(rgba(0x00000088))
+                .child(
+                    col()
+                        .w(px(392.))
+                        .max_w_full()
+                        .p(px(16.))
+                        .gap(px(10.))
+                        .rounded(px(12.))
+                        .border_1()
+                        .border_color(rgb(0x27272a))
+                        .bg(rgb(0x111114))
+                        .text_color(rgb(0xececf1))
+                        .child(
+                            div()
+                                .font_weight(FontWeight(650.))
+                                .child(if mode == "cascade" {
+                                    "Cascade"
+                                } else {
+                                    "Best-of-3"
+                                }),
+                        )
+                        .child(label(tr("Задача")))
+                        .child(Input::new(&self.hud.task))
+                        .child(label(tr("Команда проверки")))
+                        .child(Input::new(&self.hud.verify))
+                        .child(
+                            row()
+                                .justify_end()
+                                .gap(px(8.))
+                                .child(hud_button(
+                                    "solver-cancel",
+                                    tr("Отмена"),
+                                    false,
+                                    cx,
+                                    |t, w, cx| t.dismiss_hud_solver(w, cx),
+                                ))
+                                .child(hud_button(
+                                    "solver-run",
+                                    tr("Запустить"),
+                                    true,
+                                    cx,
+                                    move |t, w, cx| {
+                                        let task = t.hud.task.read(cx).value().to_string();
+                                        let verify = t.hud.verify.read(cx).value().to_string();
+                                        let cwd = t.chat().info.cwd.clone();
+                                        let work = cx.background_spawn(async move {
+                                            launch_solver(mode, &task, &verify, &cwd)
+                                        });
+                                        cx.spawn_in(w, async move |weak, cx| {
+                                            let result = work.await;
+                                            let _ = weak.update_in(cx, |t, w, cx| match result {
+                                                Ok(()) => t.dismiss_hud_solver(w, cx),
+                                                Err(e) => t.notify_success(e.to_string(), cx),
+                                            });
+                                        })
+                                        .detach();
+                                    },
+                                )),
+                        ),
+                ),
+        )
+    }
+}
+
+struct ModelSegment<'a> {
+    name: &'a str,
+    requests: u64,
+    cost: f64,
+    share: f64,
+}
+
+fn model_segments(day: &Totals) -> Vec<ModelSegment<'_>> {
+    let mut segments: Vec<_> = day
+        .models
+        .iter()
+        .filter(|(_, model)| model.requests > 0)
+        .map(|(name, model)| ModelSegment {
+            name,
+            requests: model.requests,
+            cost: model.cost,
+            share: if day.cost > 0. {
+                model.cost
+            } else {
+                model.requests as f64
+            },
+        })
+        .collect();
+    let total: f64 = segments.iter().map(|s| s.share).sum();
+    if total > 0. {
+        for segment in &mut segments {
+            segment.share /= total;
+        }
+    }
+    segments.sort_by(|a, b| b.share.total_cmp(&a.share).then_with(|| a.name.cmp(b.name)));
+    segments
+}
+
+fn model_color(name: &str) -> u32 {
+    match name {
+        "gpt-6.2-sol" => 0x7766aa,
+        "gpt-6.1-sol" => 0x9b78a5,
+        "gpt-6-luna" => 0x4d9085,
+        "gpt-6.1-terra" => 0x54789f,
+        "gpt-6.3-astra" => 0xb18a54,
+        "codex-auto-review" => 0x9b6566,
+        _ => 0x71717d,
+    }
+}
+
+fn cache(total: &Totals) -> String {
+    if total.input == 0 {
+        "—".into()
+    } else {
+        format!("{:.1}%", total.cache_rate() * 100.)
+    }
+}
+fn rule() -> Div {
+    div().h(px(1.)).w_full().flex_shrink_0().bg(rgb(0x27272a))
+}
+fn bar(ratio: f64, color: u32, ticks: &[f64]) -> Div {
+    div()
+        .relative()
+        .w_full()
+        .h(px(6.))
+        .flex_shrink_0()
+        .rounded_full()
+        .overflow_hidden()
+        .bg(rgb(0x27272a))
+        .child(
+            div()
+                .h_full()
+                .w(relative(ratio.clamp(0., 1.) as f32))
+                .rounded_full()
+                .bg(rgb(color)),
+        )
+        .children(ticks.iter().map(|p| {
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(px(1.))
+                .left(relative((*p as f32).min(0.996)))
+                .bg(rgb(0x5a5a64))
+        }))
+}
+fn hud_button(
+    id: impl Into<ElementId>,
+    name: &'static str,
+    selected: bool,
+    cx: &mut Cx,
+    click: impl Fn(&mut Desktop, &mut Win, &mut Cx) + 'static,
+) -> Tile {
+    tile(id, cx, click)
+        .px(px(8.))
+        .h(px(23.))
+        .rounded(px(5.))
+        .flex_shrink_0()
+        .text_size(px(11.))
+        .bg(rgb(if selected { 0x36363e } else { 0x202024 }))
+        .hover(|s| s.bg(rgb(0x44444c)))
+        .child(name)
+}
+
+fn proxy_pid() -> PathBuf {
+    Path::new(transport::DATA).join("hud-relay.pid")
+}
+
+fn change_proxy(stop: bool) -> anyhow::Result<()> {
+    use std::io::{Read as _, Write as _};
+    use std::net::{SocketAddr, TcpStream};
+    if stop {
+        let record: Value = serde_json::from_slice(&std::fs::read(proxy_pid())?)?;
+        let token = record["token"].as_str().filter(|t| {
+            t.len() >= 32
+                && t.bytes()
+                    .all(|x| x.is_ascii_alphanumeric() || x == b'_' || x == b'-')
+        });
+        let Some(token) = token
+            .filter(|_| record["port"].as_u64() == Some(8787) && record["pid"].as_u64().is_some())
+        else {
+            anyhow::bail!("Неверный PID-файл прокси");
+        };
+        let addr = SocketAddr::from(([127, 0, 0, 1], 8787));
+        let timeout = Duration::from_millis(200);
+        let mut socket = TcpStream::connect_timeout(&addr, timeout)?;
+        socket.set_read_timeout(Some(timeout))?;
+        socket.set_write_timeout(Some(timeout))?;
+        write!(
+            socket,
+            "POST /_shutdown HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nConnection: close\r\nX-Relay-Control: {token}\r\nContent-Length: 0\r\n\r\n"
+        )?;
+        let mut head = [0; 12];
+        socket.read_exact(&mut head)?;
+        anyhow::ensure!(&head[9..] == b"200", "Прокси отклонил остановку");
+    } else if transport::proxy_json("/health", Duration::from_millis(180)).is_err() {
+        let script = Path::new(HOME).join("tools/relay_proxy.py");
+        anyhow::ensure!(script.is_file(), "Не найден relay_proxy.py");
+        std::fs::create_dir_all(DATA)?;
+        let mut child = transport::hidden("python.exe")
+            .arg(script)
+            .args(["--port", "8787", "--pid-file"])
+            .arg(proxy_pid())
+            .arg("--log")
+            .arg(Path::new(DATA).join("hud-relay.log"))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    Ok(())
+}
+
+fn launch_solver(mode: &str, task: &str, verify: &str, cwd: &str) -> anyhow::Result<()> {
+    use base64::Engine;
+    use std::os::windows::process::CommandExt;
+    anyhow::ensure!(
+        !task.trim().is_empty() && !verify.trim().is_empty(),
+        "Заполните задачу и команду проверки"
+    );
+    anyhow::ensure!(Path::new(cwd).is_dir(), "Выберите рабочую папку");
+    let tool = Path::new(HOME).join("tools/codex-solver.py");
+    anyhow::ensure!(tool.is_file(), "Не найден codex-solver.py");
+    // Python receives its original argv from Rust. PowerShell displays the result in the same console.
+    let code = "Write-Host ('Код завершения: ' + $env:CODEX_SOLVER_EXIT); Read-Host 'Нажмите Enter, чтобы закрыть окно'";
+    let launcher = "import os, subprocess, sys\ncode = subprocess.call(sys.argv[1:-1])\nos.environ['CODEX_SOLVER_EXIT'] = str(code)\nsubprocess.call(['powershell.exe','-NoProfile','-EncodedCommand',sys.argv[-1]])";
+    let encoded = base64::engine::general_purpose::STANDARD.encode(
+        code.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    std::process::Command::new("python.exe")
+        .current_dir(cwd)
+        .args(["-c", launcher, "python.exe"])
+        .arg(tool)
+        .arg(mode)
+        .arg(format!("--repo={cwd}"))
+        .arg(format!("--task={task}"))
+        .arg(format!("--verify={verify}"))
+        .arg(encoded)
+        .creation_flags(0x0000_0010)
+        .spawn()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Totals, model_segments};
+
+    #[test]
+    fn segment_weights_follow_cost_or_request_count() {
+        use crate::hud::ModelTotals;
+        let mut totals = Totals {
+            cost: 0.8,
+            models: [
+                (
+                    "paid".into(),
+                    ModelTotals {
+                        requests: 1,
+                        cost: 0.8,
+                    },
+                ),
+                (
+                    "free".into(),
+                    ModelTotals {
+                        requests: 3,
+                        cost: 0.,
+                    },
+                ),
+                ("empty".into(), ModelTotals::default()),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let segments = model_segments(&totals);
+        assert_eq!(segments.len(), 2);
+        assert_eq!((segments[0].name, segments[0].share), ("paid", 1.));
+        assert_eq!(segments[1].share, 0.);
+        totals.cost = 0.;
+        totals.models.get_mut("paid").unwrap().cost = 0.;
+        let segments = model_segments(&totals);
+        assert_eq!((segments[0].name, segments[0].share), ("free", 0.75));
+        assert_eq!(segments[1].share, 0.25);
+        assert!(model_segments(&Totals::default()).is_empty());
+    }
+}

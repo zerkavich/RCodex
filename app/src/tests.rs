@@ -2265,11 +2265,11 @@ fn session_decisions_require_current_request_and_are_never_sent_for_managed_chec
     );
     assert_eq!(
         s.chat().requests.front().unwrap().approval(s.chat()).kind,
-        "Terminal input"
+        "Ввод в терминал"
     );
     assert_eq!(
         s.chat().requests.front().unwrap().negative_label(),
-        "Cancel turn"
+        "Отменить ход"
     );
     assert!(!s.grant_session(&s.request_key().unwrap()));
     s.answer(false, String::new());
@@ -2293,11 +2293,11 @@ fn permission_card_names_each_grant_and_uses_only_the_requested_scope() {
         let info = s.chat().requests.front().unwrap().approval(s.chat());
         assert!(
             info.details
-                .contains(&("Read".into(), DEFAULT_PROJECT.into()))
+                .contains(&("Чтение".into(), DEFAULT_PROJECT.into()))
         );
         assert!(
             info.details
-                .contains(&("Internet access".into(), "Requested".into()))
+                .contains(&("Доступ к сети".into(), "Запрошен".into()))
         );
         if session {
             assert!(s.grant_session(&s.request_key().unwrap()))
@@ -2318,7 +2318,7 @@ fn permission_card_names_each_grant_and_uses_only_the_requested_scope() {
         json!({"threadId":"t","grantRoot":DEFAULT_PROJECT}),
     );
     let q = s.chat().requests.front().unwrap();
-    assert_eq!(q.one_time_label(), "Allow requested access");
+    assert_eq!(q.one_time_label(), "Выдать запрошенный доступ");
     assert!(q.session_scope().is_none());
 }
 #[test]
@@ -2647,8 +2647,113 @@ fn subagent_activities_parse_all_states_and_do_not_claim_a_role_for_a_user() {
         event("interrupted").workers[0].status.label(),
         "Interrupted"
     );
-    assert_eq!(event("completed").text, "Finished /root/layout");
+    assert_eq!(event("completed").text, "Finished Layout");
+    assert_eq!(event("completed").worker_action, Some("{} finished"));
+    let interaction = event("interacted");
+    assert!(crate::model::is_worker_message(&interaction));
+    assert!(interaction.workers[0].status_unconfirmed);
+    let sent = Message::parse(&json!({
+        "type": "collabAgentToolCall", "id": "two", "tool": "send_input",
+        "status": "completed", "receiverThreadIds": ["thread"],
+        "agentsStates": {"thread": {"status": "completed"}}
+    }))
+    .unwrap();
+    assert!(crate::model::is_worker_message(&sent));
+    assert!(sent.workers[0].status_unconfirmed);
     assert_eq!(event("started").role, Role::Tool);
+}
+
+#[test]
+fn completed_close_does_not_reuse_the_pre_close_status_and_partial_wait_preserves_peers() {
+    use crate::model::agents::Status;
+    let (mut session, rx) = test_session();
+    open(&mut session, &rx, "parent");
+    session.load_agents();
+    let list = rx.recv_timeout(TEST_WAIT).unwrap();
+    response(&mut session, &list, json!({"data":[]}));
+    let deliver = |session: &mut Session, item| {
+        notify(
+            session,
+            "item/completed",
+            json!({"threadId":"parent","turnId":"parent-turn","item":item}),
+        )
+    };
+    deliver(
+        &mut session,
+        json!({"type":"collabAgentToolCall","tool":"spawnAgent",
+        "id":"spawn","status":"completed","receiverThreadIds":["a","b"]}),
+    );
+    deliver(
+        &mut session,
+        json!({"type":"collabAgentToolCall","tool":"wait",
+        "id":"wait","status":"completed","receiverThreadIds":["a","b"],
+        "agentsStates":{"a":{"status":"completed"}}}),
+    );
+    assert_eq!(session.workers.agents[0].status, Status::Done);
+    assert_eq!(session.workers.agents[1].status, Status::Working);
+    deliver(
+        &mut session,
+        json!({"type":"collabAgentToolCall","tool":"closeAgent",
+        "id":"close","status":"completed","receiverThreadIds":["b"],
+        "agentsStates":{"b":{"status":"running"}}}),
+    );
+    notify(
+        &mut session,
+        "thread/status/changed",
+        json!({"threadId":"b","status":{"type":"idle"}}),
+    );
+    assert_eq!(session.workers.agents[1].status, Status::Closed);
+}
+
+#[test]
+fn a_late_child_completion_does_not_finish_its_newer_turn() {
+    use crate::model::agents::Status;
+    let (mut session, rx) = test_session();
+    open(&mut session, &rx, "parent");
+    session.load_agents();
+    let request = rx.recv_timeout(TEST_WAIT).unwrap();
+    response(
+        &mut session,
+        &request,
+        json!({"data":[{"id":"child","status":{"type":"idle"}}]}),
+    );
+    notify(
+        &mut session,
+        "turn/started",
+        json!({"threadId":"child","turn":{"id":"new","status":"inProgress"}}),
+    );
+    notify(
+        &mut session,
+        "turn/completed",
+        json!({"threadId":"child","turn":{"id":"old","status":"completed"}}),
+    );
+    assert_eq!(session.workers.agents[0].status, Status::Working);
+    notify(
+        &mut session,
+        "turn/completed",
+        json!({"threadId":"child","turn":{"id":"new","status":"completed"}}),
+    );
+    assert_eq!(session.workers.agents[0].status, Status::Done);
+}
+
+#[test]
+fn timeline_keeps_mixed_work_and_image_groups_between_assistant_messages() {
+    let parse = |value| Message::parse(&value).unwrap();
+    let images = |id: &str| parse(json!({"id":id,"type":"imageView","path":"D:/local/screen.png"}));
+    let messages = [
+        parse(json!({"id":"t/1","type":"commandExecution","command":"echo test"})),
+        Message::new("t/2", Role::Reasoning, "Find the change"),
+        parse(json!({"id":"t/3","type":"fileChange","changes":[]})),
+        Message::new("t/4", Role::Agent, "Check the result."),
+        images("t/5"),
+        images("t/6"),
+        Message::new("t/7", Role::Agent, "Completed."),
+    ];
+    assert_eq!(
+        timeline_runs(&messages, 0, true),
+        vec![0..3, 3..4, 4..6, 6..7]
+    );
+    assert_eq!(timeline_runs(&messages, 0, false), vec![3..4, 4..6, 6..7]);
 }
 
 #[test]

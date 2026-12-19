@@ -66,6 +66,22 @@ pub fn open(root: &Path, path: &Path) -> Result<Loaded> {
         return Ok(Loaded::Image);
     }
     let file = fs::File::open(&actual)?;
+    let force_readonly = path.symlink_metadata()?.is_symlink() || extension(path) == "ps1";
+    read_text(root, path, actual, file, force_readonly).map(Loaded::Text)
+}
+
+pub fn open_chat_text(root: &Path, path: &Path) -> Result<Document> {
+    let file = super::links::open_local_preview(path)?;
+    read_text(root, path, path.to_owned(), file, true)
+}
+
+fn read_text(
+    root: &Path,
+    path: &Path,
+    actual: PathBuf,
+    file: fs::File,
+    force_readonly: bool,
+) -> Result<Document> {
     let mut raw = bytes(&file)?;
     let truncated = raw.len() > SIZE;
     if truncated {
@@ -82,13 +98,13 @@ pub fn open(root: &Path, path: &Path) -> Result<Loaded> {
         || mixed
         || matches!(string, std::borrow::Cow::Owned(_))
         || file.metadata()?.permissions().readonly()
-        || path.symlink_metadata()?.is_symlink();
+        || force_readonly;
     let complete = !truncated && !matches!(string, std::borrow::Cow::Owned(_));
     let mut text = string.replace("\r\n", "\n");
     if truncated {
         text.push_str("\n… Preview limited to 1 MB")
     }
-    Ok(Loaded::Text(Document {
+    Ok(Document {
         path: path.to_owned(),
         root: root.to_owned(),
         text: text.into(),
@@ -97,7 +113,7 @@ pub fn open(root: &Path, path: &Path) -> Result<Loaded> {
         raw: raw.into(),
         complete,
         identity: actual,
-    }))
+    })
 }
 fn extension(path: &Path) -> String {
     path.extension()

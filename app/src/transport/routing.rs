@@ -22,6 +22,7 @@ struct Routes {
     pending: HashMap<String, (Window, String, Value)>,
     drafts: HashMap<String, Window>,
     offline: bool,
+    proxy_connected: bool,
 }
 #[derive(Clone, Default)]
 pub(super) struct Hub(Arc<Mutex<Routes>>);
@@ -37,6 +38,9 @@ impl Hub {
         let id = r.next_window;
         if r.offline {
             let _=send.try_send(json!({"method":"local/disconnected","params":{"message":"The connection has closed."}}));
+        } else if r.proxy_connected {
+            let _ =
+                send.try_send(json!({"method":"local/proxyConnected","params":{"connected":true}}));
         }
         r.windows.insert(id, send);
         (id, rx)
@@ -204,6 +208,7 @@ impl Hub {
             }
             "local/disconnected" => {
                 r.offline = true;
+                r.proxy_connected = false;
                 r.review_calls.clear();
                 r.reviews.clear();
                 r.turns.clear();
@@ -211,6 +216,7 @@ impl Hub {
                 r.busy.clear();
                 r.replies.clear()
             }
+            "local/proxyConnected" => r.proxy_connected = params["connected"] == true,
             _ => {}
         }
         r.windows.values().cloned().collect()

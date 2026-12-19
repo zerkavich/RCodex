@@ -1,6 +1,7 @@
 //! Read-only quota information. A missing field never stands in for zero
 //! usage, and a reset timestamp is not authorization to submit a request.
 use super::*;
+use crate::i18n::{UiLanguage, current, message, tr};
 use chrono::{DateTime, Local, NaiveDate};
 use std::collections::BTreeMap;
 #[derive(Clone, Debug, PartialEq)]
@@ -20,19 +21,31 @@ impl WindowLimit {
     }
     pub fn label(&self) -> String {
         match self.minutes {
-            10080 => "Weekly".into(),
-            1440 => "Daily".into(),
-            n if n > 0 && n % 60 == 0 => format!("{}-hour", n / 60),
-            n if n > 0 => format!("{n}-minute"),
-            _ => "Usage".into(),
+            10080 => tr("Weekly").into(),
+            1440 => if current() == UiLanguage::Ru {
+                tr("Daily quota")
+            } else {
+                "Daily"
+            }
+            .into(),
+            n if n > 0 && n % 60 == 0 => message("{}-hour", n / 60),
+            n if n > 0 => message("{}-minute", n),
+            _ => tr("Usage").into(),
         }
     }
     pub fn summary(&self) -> String {
-        format!("{} · {}% left", self.label(), self.left)
+        format!("{} · {}", self.label(), message("{}% left", self.left))
     }
     pub fn reset_label(&self) -> Option<String> {
         let date = DateTime::from_timestamp(self.reset?, 0)?.with_timezone(&Local);
-        Some(format!("Resets {}", date.format("%b %-d, %-I:%M %p")))
+        Some(message(
+            "Resets {}",
+            date.format(if current() == UiLanguage::Ru {
+                "%d.%m, %H:%M"
+            } else {
+                "%b %-d, %-I:%M %p"
+            }),
+        ))
     }
 }
 #[derive(Default, Debug)]
@@ -97,14 +110,14 @@ impl Usage {
             .map(WindowLimit::summary)
             .collect::<Vec<_>>();
         if self.issue {
-            items.push("Usage unavailable".into())
+            items.push(tr("Usage unavailable").into())
         } else if items.is_empty() {
             items.push(
-                if self.checking {
+                tr(if self.checking {
                     "Checking usage…"
                 } else {
                     "No usage limits reported"
-                }
+                })
                 .into(),
             )
         }
@@ -239,16 +252,31 @@ mod tests {
     fn absent_quota_windows_do_not_erase_known_windows_on_sparse_updates() {
         let mut u = Usage::default();
         u.parse(&json!({"ordinaryUsageAllowed":false,"rateLimits":{"primary":{"usedPercent":12,"windowDurationMins":300,"resetsAt":1780123456},"secondary":{"usedPercent":164,"windowDurationMins":10080}}}),false);
-        assert_eq!(u.summaries(), ["5-hour · 88% left", "Weekly · 0% left"]);
+        assert_eq!(
+            u.windows
+                .iter()
+                .flatten()
+                .map(|limit| limit.left)
+                .collect::<Vec<_>>(),
+            [88, 0],
+        );
         assert!(u.windows[0].as_ref().unwrap().reset_label().is_some());
         u.parse(
             &json!({"rateLimits":{"secondary":{"usedPercent":20,"windowDurationMins":10080}}}),
             true,
         );
-        assert_eq!(u.summaries(), ["5-hour · 88% left", "Weekly · 80% left"]);
+        assert_eq!(
+            u.windows
+                .iter()
+                .flatten()
+                .map(|limit| limit.left)
+                .collect::<Vec<_>>(),
+            [88, 80],
+        );
         assert_eq!(u.server_allowed, Some(false));
         u.parse(&json!({"rateLimitsByLimitId":{"codex":{"primary":{"usedPercent":13,"windowDurationMins":1440}},"review":{"limitName":"Code review","secondary":{"usedPercent":10,"windowDurationMins":10080}}}}),false);
-        assert_eq!(u.summaries(), ["Daily · 87% left"]);
+        assert_eq!(u.windows[0].as_ref().unwrap().left, 87);
+        assert!(u.windows[1].is_none());
         assert_eq!(u.other[0].0, "Code review");
         assert_eq!(u.server_allowed, None);
         u.parse(

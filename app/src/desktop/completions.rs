@@ -124,7 +124,7 @@ impl Desktop {
             "/plan" => self.toggle_planning(w, cx),
             "/goal" => self.show_modal(Modal::Goal, w, cx),
             "/model" => self.popup(Menu::Models),
-            "/permissions" => self.popup(Menu::Access),
+            "/permissions" => self.popup(Menu::ComposerAccess),
             "/review" => self.popup(Menu::ReviewTarget),
             "/agents" => self.open_panel(Panel::Agents, w, cx),
             "/mcp" => {

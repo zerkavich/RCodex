@@ -16,11 +16,11 @@ pub enum Mode {
 }
 impl Mode {
     pub fn label(self) -> &'static str {
-        match self {
+        crate::i18n::tr(match self {
             Self::Source => "View source",
             Self::Preview => "Preview",
             Self::Split => "Side by side",
-        }
+        })
     }
 }
 pub fn ready(path: &Path) -> bool {

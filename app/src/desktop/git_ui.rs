@@ -278,12 +278,7 @@ impl Desktop {
             };
             body = body.child(label(folder).text_color(rgb(c.muted)));
             if action.committing() {
-                let title = format!(
-                    "{} · {} file{}",
-                    target,
-                    selected,
-                    if selected == 1 { "" } else { "s" }
-                );
+                let title = format!("{target} · {}", crate::i18n::file_count(selected));
                 body = body
                     .child(
                         row()

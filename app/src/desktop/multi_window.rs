@@ -37,6 +37,7 @@ impl Desktop {
         if !self.session.settings_changed() {
             return;
         }
+        self.refresh_language(w, cx);
         for editor in [&self.editor, &self.side.input] {
             let submit = self.prefs().enter_submits(&editor.read(cx).value());
             editor.update(cx, |s, c| s.set_submit_on_enter(submit, c));

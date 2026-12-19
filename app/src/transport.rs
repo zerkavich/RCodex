@@ -5,15 +5,18 @@ use serde_json::{Value, json};
 use std::{
     env, fs,
     io::{BufRead, BufReader, Write},
-    os::windows::{io::AsRawHandle, process::CommandExt},
+    os::windows::{
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
 };
 use windows::Win32::{
-    Foundation::{CloseHandle, HANDLE},
+    Foundation::HANDLE,
     System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
@@ -21,7 +24,13 @@ use windows::Win32::{
     },
 };
 
+mod discovery;
+mod profiles;
+mod proxy;
 mod routing;
+pub use discovery::find_codex;
+pub use profiles::{Profile, codex_home};
+pub use proxy::proxy_json;
 use routing::Hub;
 
 const HIDDEN: u32 = 0x08000000;
@@ -39,33 +48,6 @@ pub fn setup_dirs() -> Result<()> {
     }
     Ok(())
 }
-fn bundled(path: &Path) -> Option<PathBuf> {
-    [r"node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe",
-     r"node_modules\@openai\codex\vendor\x86_64-pc-windows-msvc\bin\codex.exe",
-     r"node_modules\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\codex\codex.exe",
-     "codex.exe"].iter().map(|file|path.join(file)).find(|p|p.is_file())
-}
-pub fn find_codex() -> Result<PathBuf> {
-    if let Some(path) = env::var_os("CODEX_RUST_CLI").map(PathBuf::from) {
-        if path.is_absolute() && path.is_file() {
-            return Ok(path);
-        }
-        bail!("CODEX_RUST_CLI must point to a valid codex.exe")
-    }
-    if let Some(p) = env::var_os("APPDATA").and_then(|dir| bundled(&Path::new(&dir).join("npm"))) {
-        return Ok(p);
-    }
-    if let Some(path) = env::var_os("PATH")
-        && let Some(p) = env::split_paths(&path)
-            .filter(|p| p.is_absolute())
-            .find_map(|p| bundled(&p))
-    {
-        return Ok(p);
-    }
-    bail!(
-        "Cannot locate codex.exe. Install the Codex CLI or set CODEX_RUST_CLI to its absolute path and reconnect."
-    )
-}
 pub fn hidden(cmd: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut c = Command::new(cmd);
     c.creation_flags(HIDDEN)
@@ -76,38 +58,36 @@ pub fn hidden(cmd: impl AsRef<std::ffi::OsStr>) -> Command {
 }
 // The owner thread drops its job handle on exit, including during forced app termination.
 // Windows kills any helper processes that would have outlived the app-server.
-struct Job(HANDLE);
-impl Job {
-    fn new(child: &Child) -> Option<Self> {
-        unsafe {
-            let j = Self(CreateJobObjectW(None, None).ok()?);
-            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            SetInformationJobObject(
-                j.0,
-                JobObjectExtendedLimitInformation,
-                (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                size_of_val(&info) as u32,
-            )
-            .ok()?;
-            AssignProcessToJobObject(j.0, HANDLE(child.as_raw_handle())).ok()?;
-            Some(j)
-        }
+fn contain(child: &Child) -> Result<OwnedHandle> {
+    unsafe {
+        let job = CreateJobObjectW(None, None)?;
+        let owned = OwnedHandle::from_raw_handle(job.0);
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            size_of_val(&info) as u32,
+        )?;
+        AssignProcessToJobObject(job, HANDLE(child.as_raw_handle()))?;
+        Ok(owned)
     }
 }
-impl Drop for Job {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
+
+#[derive(Default)]
+struct ServerJob {
+    stopped: bool,
+    handle: Option<OwnedHandle>,
+    worker: Option<thread::JoinHandle<()>>,
 }
 pub struct Client {
     out: Option<mpsc::Sender<Value>>,
-    worker: Option<thread::JoinHandle<()>>,
     hub: Hub,
     window: u64,
     fixture: bool,
+    profile: Profile,
+    job: Arc<Mutex<ServerJob>>,
 }
 impl Drop for Client {
     fn drop(&mut self) {
@@ -116,12 +96,6 @@ impl Drop for Client {
             for error in pending {
                 let _ = out.send(error);
             }
-        }
-        if let Some(worker) = self.worker.take() {
-            // Never wait on a GUI thread for an unresponsive server.
-            thread::spawn(move || {
-                let _ = worker.join();
-            });
         }
     }
 }
@@ -135,32 +109,66 @@ impl Client {
         (
             Self {
                 out: Some(tx),
-                worker: None,
                 window,
                 hub,
                 fixture: true,
+                profile: Profile::Work,
+                job: Default::default(),
             },
             rx,
         )
     }
+    #[cfg(test)]
     pub fn launch() -> (Self, Receiver<Value>) {
+        Self::start(Profile::Work, None, false)
+    }
+    pub fn launch_profile(profile: Profile) -> (Self, Receiver<Value>) {
+        Self::start(profile, None, true)
+    }
+    pub fn replace(&mut self, profile: Profile) -> (Self, Receiver<Value>) {
+        let mut job = self.job.lock().unwrap_or_else(|err| err.into_inner());
+        job.stopped = true;
+        job.handle.take();
+        let previous = job.worker.take();
+        drop(job);
+        self.out.take();
+        Self::start(profile, previous, true)
+    }
+    fn start(
+        profile: Profile,
+        previous: Option<thread::JoinHandle<()>>,
+        use_proxy: bool,
+    ) -> (Self, Receiver<Value>) {
         let (tx, rx) = mpsc::channel();
         let hub = Hub::default();
         let (window, feed) = hub.join();
         let inbound = hub.clone();
+        let job = Arc::new(Mutex::new(ServerJob::default()));
+        let guard = job.clone();
+        let launch_profile = profile.clone();
         let worker = thread::spawn(move || {
-            let reason = match run(rx, &inbound) {
+            if let Some(previous) = previous {
+                let _ = previous.join();
+            }
+            let reason = match run(rx, &inbound, &guard, launch_profile, use_proxy) {
                 Ok(()) => "Disconnected from Codex.".to_string(),
                 Err(e) => format!("{e:#}"),
             };
+            guard
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .handle
+                .take();
             inbound.deliver(json!({"method":"local/disconnected","params":{"message":reason}}));
         });
+        job.lock().unwrap_or_else(|err| err.into_inner()).worker = Some(worker);
         let mut client = Self {
             out: Some(tx),
-            worker: Some(worker),
             window,
             hub,
             fixture: false,
+            profile,
+            job,
         };
         client.request("initialize",json!({
             "capabilities":{"experimentalApi":true,"requiredHumanApproval":true},
@@ -175,11 +183,15 @@ impl Client {
                 window,
                 hub: self.hub.clone(),
                 out: self.out.clone(),
-                worker: None,
                 fixture: self.fixture,
+                profile: self.profile.clone(),
+                job: self.job.clone(),
             },
             rx,
         )
+    }
+    pub fn profile(&self) -> Profile {
+        self.profile.clone()
     }
     pub fn settings_revision(&self, changed: bool) -> u64 {
         self.hub.version(changed)
@@ -202,7 +214,8 @@ impl Client {
     pub fn release_idle(&self, keep: impl Fn(&str) -> bool) {
         self.hub.idle(self.window, keep)
     }
-    pub fn request(&mut self, method: &str, params: Value) -> u64 {
+    pub fn request(&mut self, method: &str, mut params: Value) -> u64 {
+        enforce_profile(&self.profile, method, &mut params);
         let id = self.hub.request(self.window, method, &params);
         self.send(json!({"id":id,"method":method,"params":params}));
         id
@@ -220,9 +233,49 @@ impl Client {
         }
     }
 }
-fn run(rx: mpsc::Receiver<Value>, inbound: &Hub) -> Result<()> {
+fn enforce_profile(profile: &Profile, method: &str, params: &mut Value) {
+    let Some((model, effort)) = profile.locked_model() else {
+        return;
+    };
+    match method {
+        "thread/start" | "thread/resume" | "thread/fork" => params["model"] = json!(model),
+        "turn/start" => {
+            params["model"] = json!(model);
+            params["effort"] = json!(effort);
+            if let Some(settings) = params.pointer_mut("/collaborationMode/settings") {
+                settings["model"] = json!(model);
+                settings["reasoning_effort"] = json!(effort);
+            }
+        }
+        _ => {}
+    }
+}
+fn run(
+    rx: mpsc::Receiver<Value>,
+    inbound: &Hub,
+    job: &Mutex<ServerJob>,
+    profile: Profile,
+    use_proxy: bool,
+) -> Result<()> {
     let exe = find_codex()?;
-    let mut child = hidden(&exe)
+    let config = profiles::LaunchConfig::load(profile)?;
+    let proxy = config
+        .provider_path
+        .as_deref()
+        .filter(|_| use_proxy)
+        .and_then(proxy::live_base_url);
+    let mut command = hidden(&exe);
+    config.configure(&mut command);
+    if let Some(base_url) = &proxy {
+        command.args([
+            "-c",
+            &format!("model_providers.agentrouter.base_url={base_url:?}"),
+        ]);
+    }
+    if job.lock().unwrap_or_else(|err| err.into_inner()).stopped {
+        return Ok(());
+    }
+    let mut child = command
         .args(["app-server", "--listen", "stdio://"])
         .current_dir(DEFAULT_PROJECT)
         .stdin(Stdio::piped())
@@ -230,7 +283,25 @@ fn run(rx: mpsc::Receiver<Value>, inbound: &Hub) -> Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .context("Starting the local Codex app server")?;
-    let _job = Job::new(&child);
+    let handle = match contain(&child) {
+        Ok(handle) => handle,
+        Err(err) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(err.context("Protecting the Codex app-server process tree"));
+        }
+    };
+    let mut state = job.lock().unwrap_or_else(|err| err.into_inner());
+    if state.stopped {
+        drop(state);
+        drop(handle);
+        let _ = child.wait();
+        return Ok(());
+    }
+    state.handle = Some(handle);
+    drop(state);
+    inbound
+        .deliver(json!({"method":"local/proxyConnected","params":{"connected":proxy.is_some()}}));
     let mut writer = child.stdin.take().context("No stdio writer")?;
     let source = child.stdout.take().context("No stdio reader")?;
     let tx = inbound.clone();
@@ -268,13 +339,41 @@ fn run(rx: mpsc::Receiver<Value>, inbound: &Hub) -> Result<()> {
         }
     }
     drop(writer);
+    // Ordinary window closure gives Codex time to flush its local state.
     for _ in 0..10 {
-        if child.try_wait()?.is_some() {
-            return Ok(());
+        if child.try_wait()?.is_some() || job.lock().unwrap_or_else(|err| err.into_inner()).stopped
+        {
+            break;
         }
         thread::sleep(Duration::from_millis(50));
     }
-    let _ = child.kill();
+    job.lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .handle
+        .take();
     let _ = child.wait();
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn broke_profile_enforces_model_at_the_jsonl_boundary() {
+    let mut params = json!({
+        "model":"saved","effort":"high",
+        "collaborationMode":{"mode":"plan","settings":{"model":"saved","reasoning_effort":"high"}}
+    });
+    let original = params.clone();
+    enforce_profile(&Profile::Work, "turn/start", &mut params);
+    assert_eq!(params, original);
+    enforce_profile(&Profile::Broke, "turn/start", &mut params);
+    assert_eq!(params["model"], "gpt-6.1-terra");
+    assert_eq!(params["effort"], "medium");
+    assert_eq!(
+        params["collaborationMode"]["settings"]["model"],
+        "gpt-6.1-terra"
+    );
+    assert_eq!(
+        params["collaborationMode"]["settings"]["reasoning_effort"],
+        "medium"
+    );
 }

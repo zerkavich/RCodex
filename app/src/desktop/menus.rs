@@ -7,6 +7,24 @@ pub(super) struct MenuKeys {
     scroll: ScrollHandle,
     callbacks: RefCell<Vec<(usize, MenuAction)>>,
 }
+pub(super) fn menu_width(menu: Menu) -> f32 {
+    match menu {
+        Menu::Location | Menu::Speed | Menu::Working | Menu::ConfirmFull => 340.,
+        Menu::Add => 540.,
+        Menu::MarkRead | Menu::Activity | Menu::Sort => 294.,
+        Menu::Limits | Menu::Account | Menu::Models | Menu::Access | Menu::ComposerAccess => 282.,
+        _ => 242.,
+    }
+}
+
+pub(super) fn access_icon(access: &Access) -> &'static str {
+    match access {
+        Access::ReadOnly => "eye",
+        Access::Workspace => "shield-check",
+        Access::Full => "shield-alert",
+    }
+}
+
 impl Desktop {
     pub(super) fn menu_key(&mut self, k: &Keystroke, w: &mut Win, cx: &mut Cx) -> bool {
         let key = k.key.as_str();
@@ -43,20 +61,45 @@ impl Desktop {
         self.menu_keys.scroll.scroll_to_item(actions[selected].0);
         true
     }
+    pub(super) fn anchored_composer_menu(
+        &self,
+        menu: Menu,
+        width: f32,
+        height: f32,
+        cx: &mut Cx,
+    ) -> Option<Deferred> {
+        let anchor = if menu == Menu::Add {
+            self.composer_bounds.get()
+        } else {
+            self.composer_access_bounds.get()
+        }.filter(|bounds| bounds.top() > px(16.))?;
+        let card = self.menu_view(menu, width, height, cx);
+        Some(deferred(
+            anchored()
+                .anchor(Anchor::BottomLeft)
+                .position(point(anchor.left(), anchor.top() - px(8.)))
+                .child(card),
+        ))
+    }
+
     pub(super) fn menu_view(&self, menu: Menu, width: f32, height: f32, cx: &mut Cx) -> Tile {
         let c = self.colors();
-        let wide: f32 = match menu {
-            Menu::Location | Menu::Speed | Menu::Working | Menu::ConfirmFull => 340.,
-            Menu::MarkRead | Menu::Activity | Menu::Sort => 294.,
-            Menu::Limits | Menu::Account | Menu::Models | Menu::Access => 282.,
-            _ => 242.,
-        };
-        let menu_w = wide.min(width - 14.);
+        let add = (menu == Menu::Add)
+            .then(|| self.composer_bounds.get())
+            .flatten();
+        let menu_w = add.map_or_else(
+            || menu_width(menu).min((width - 14.).max(0.)),
+            |bounds| f32::from(bounds.size.width),
+        );
         let mut children: Vec<AnyElement> = vec![];
         let mut total = 12.;
         self.menu_keys.callbacks.borrow_mut().clear();
         macro_rules! item {
-            ($icon:expr,$name:expr,$key:expr,$action:expr) => {{
+            ($icon:expr,$name:expr,$key:expr,$action:expr) => {
+                item!($icon, $name, $key, $action, "")
+            };
+            ($icon:expr,$name:expr,$key:expr,$action:expr,$description:expr) => {{
+                let description = $description;
                 let num = children.len();
                 let title = ($name).to_string();
                 let right = self.hint(&($key).to_string());
@@ -67,24 +110,45 @@ impl Desktop {
                     .callbacks
                     .borrow_mut()
                     .push((num, Rc::clone(&action)));
+                let row_height = if menu == Menu::Add { 34. } else { 33. };
                 let button = tile(("menu-option", num), cx, move |t, w, cx| action(t, w, cx))
                     .when(self.menu_keys.selected == Some(index), |s| {
-                        s.bg(rgb(c.badge))
+                        s.bg(rgb(c.pop_hover))
                     })
-                    .gap(px(9.))
+                    .gap(px(if menu == Menu::Add { 7. } else { 9. }))
                     .w_full()
-                    .h(px(33.))
-                    .px(px(9.))
+                    .h(px(row_height))
+                    .px(px(if menu == Menu::Add { 7. } else { 9. }))
                     .flex_shrink_0()
-                    .rounded(px(7.))
-                    .hover(move |s| s.bg(rgb(c.badge)))
+                    .rounded(px(if menu == Menu::Add { 8. } else { 7. }))
+                    .hover(move |s| s.bg(rgb(c.pop_hover)))
                     .child(icon(img, 15., c.subtle))
-                    .child(label(title).flex_1())
+                    .child(label(title).when(description.is_empty(), |s| s.flex_1()))
+                    .when(!description.is_empty(), |s| {
+                        s.child(
+                            label(description)
+                                .flex_1()
+                                .text_size(px(12.))
+                                .text_color(rgb(c.muted)),
+                        )
+                    })
                     .when(!right.is_empty(), |s| {
-                        s.child(label(right).text_size(px(11.8)).text_color(rgb(c.muted)))
+                        s.child(
+                            label(right)
+                                .flex_shrink_0()
+                                .text_size(px(11.8))
+                                .text_color(rgb(c.muted))
+                                .when(menu == Menu::Add, |badge| {
+                                    badge
+                                        .rounded(px(5.))
+                                        .px(px(5.))
+                                        .py(px(2.))
+                                        .bg(rgb(c.pop_border))
+                                }),
+                        )
                     });
                 children.push(button.into_any_element());
-                total += 33.;
+                total += row_height;
             }};
         }
         macro_rules! heading {
@@ -121,41 +185,57 @@ impl Desktop {
                     heading!(file.name);
                     if file.preview {
                         let href = self.target.clone();
-                        item!("file-text", "Open file", "", move |t, w, cx| t
-                            .output_action(&href, Action::Open, w, cx));
+                        item!(
+                            "file-text",
+                            tr("Открыть файл"),
+                            "",
+                            move |t, w, cx| t.output_action(&href, Action::Open, w, cx)
+                        );
                     }
                     let href = self.target.clone();
                     item!(
                         "folder-open",
-                        "Show in File Explorer",
+                        tr("Показать в проводнике"),
                         "",
                         move |t, w, cx| t.output_action(&href, Action::Reveal, w, cx)
                     );
                     let href = self.target.clone();
-                    item!("paperclip", "Attach to chat", "", move |t, w, cx| t
-                        .output_action(&href, Action::Attach, w, cx));
+                    item!(
+                        "paperclip",
+                        tr("Прикрепить к чату"),
+                        "",
+                        move |t, w, cx| t.output_action(&href, Action::Attach, w, cx)
+                    );
                     let path = file.path.to_string_lossy().into_owned();
-                    item!("copy", "Copy path", "", move |_, _, cx| clipboard(
-                        path.clone(),
-                        cx
-                    ));
+                    item!(
+                        "copy",
+                        tr("Копировать путь"),
+                        "",
+                        move |_, _, cx| clipboard(path.clone(), cx)
+                    );
                     bar!();
                     let href = self.target.clone();
-                    item!("download", "Download a copy", "", move |t, w, cx| t
-                        .output_action(&href, Action::Save, w, cx));
+                    item!(
+                        "download",
+                        tr("Скачать копию"),
+                        "",
+                        move |t, w, cx| t.output_action(&href, Action::Save, w, cx)
+                    );
                 } else {
-                    heading!("The file link has changed.")
+                    heading!(tr("Ссылка на файл изменилась."))
                 }
             }
             Menu::Attachment => {
                 heading!(file_name(&self.target));
-                item!("copy", "Copy path", "", |t, _, cx| clipboard(
-                    t.target.clone(),
-                    cx
-                ));
-                item!("folder-open", "Show in Explorer", "", |t, _, cx| cx
+                item!(
+                    "copy",
+                    tr("Копировать путь"),
+                    "",
+                    |t, _, cx| { clipboard(t.target.clone(), cx) }
+                );
+                item!("folder-open", tr("Show in Explorer"), "", |t, _, cx| cx
                     .reveal_path(Path::new(&t.target)));
-                item!("x", "Remove attachment", "", |t, _, _| {
+                item!("x", tr("Remove attachment"), "", |t, _, _| {
                     let target = t.target.clone();
                     t.session
                         .chat_mut()
@@ -170,33 +250,38 @@ impl Desktop {
                     .as_ref()
                     .is_some_and(|term| term.grid.has_selection())
                 {
-                    item!("copy", "Copy", "Ctrl+C", Self::copy_terminal);
+                    item!("copy", tr("Копировать"), "Ctrl+C", Self::copy_terminal);
                 } else {
-                    item!("copy", "Copy screen", "Ctrl+Shift+C", Self::copy_terminal);
+                    item!(
+                        "copy",
+                        tr("Copy screen"),
+                        "Ctrl+Shift+C",
+                        Self::copy_terminal
+                    );
                 }
                 item!(
                     "clipboard",
-                    "Paste as one line",
+                    tr("Paste as one line"),
                     "Ctrl+V",
                     Self::paste_terminal
                 );
                 item!(
                     "search",
-                    "Find in terminal",
+                    tr("Find in terminal"),
                     "Ctrl+F",
                     Self::open_terminal_search
                 );
                 bar!();
                 item!(
                     "square-terminal",
-                    "New terminal",
+                    tr("New terminal"),
                     "Ctrl+Shift+`",
                     Self::start_terminal
                 );
             }
             Menu::FileMode => {
                 use workspace::preview::Mode;
-                heading!("Choose file view");
+                heading!(tr("Choose file view"));
                 for mode in [Mode::Source, Mode::Preview, Mode::Split] {
                     item!(
                         option!(self.files.mode() == Some(mode)),
@@ -208,11 +293,11 @@ impl Desktop {
             }
             Menu::DiffDisplay => {
                 use workspace::diff_layout::Mode;
-                heading!("Diff display");
+                heading!(tr("Diff display"));
                 for (mode, name) in [
-                    (Mode::Auto, "Auto"),
-                    (Mode::Unified, "Unified diff"),
-                    (Mode::Split, "Split diff"),
+                    (Mode::Auto, tr("Auto")),
+                    (Mode::Unified, tr("Unified diff")),
+                    (Mode::Split, tr("Split diff")),
                 ] {
                     item!(
                         option!(prefs.diff_mode == mode),
@@ -225,13 +310,13 @@ impl Desktop {
                     );
                 }
                 bar!();
-                item!(option!(prefs.diff_wrap), "Word wrap", "", |t, _, _| {
+                item!(option!(prefs.diff_wrap), tr("Word wrap"), "", |t, _, _| {
                     t.session.prefs.diff_wrap = !t.prefs().diff_wrap;
                     t.session.save()
                 });
                 item!(
                     option!(prefs.diff_symbols),
-                    "Show diff symbols",
+                    tr("Show diff symbols"),
                     "",
                     |t, _, _| {
                         t.session.prefs.diff_symbols = !t.prefs().diff_symbols;
@@ -240,7 +325,7 @@ impl Desktop {
                 );
                 item!(
                     option!(self.review.skip_generated),
-                    "Filter generated files",
+                    tr("Filter generated files"),
                     "",
                     |t, _, _| t.review.filter_generated()
                 );
@@ -265,106 +350,133 @@ impl Desktop {
                     let p = path.clone();
                     item!(
                         if folder { "folder-open" } else { "file-text" },
-                        "Open",
+                        tr("Open"),
                         "",
                         move |t, w, cx| t.open_files(Some(p.clone()), w, cx)
                     );
                     let p = path.clone();
-                    item!("paperclip", "Attach to chat", "", move |t, w, cx| {
-                        t.attach(std::slice::from_ref(&p));
-                        t.return_from_web(w, cx)
-                    });
+                    item!(
+                        "paperclip",
+                        tr("Прикрепить к чату"),
+                        "",
+                        move |t, w, cx| {
+                            t.attach(std::slice::from_ref(&p));
+                            t.return_from_web(w, cx)
+                        }
+                    );
                     bar!();
                 }
                 if !context || folder {
                     let folder = dir.clone();
-                    item!("file-plus", "New file…", "", move |t, w, cx| t
+                    item!("file-plus", tr("New file…"), "", move |t, w, cx| t
                         .prepare_file(Modal::NewFile, Some(folder.clone()), w, cx));
                     let folder = dir.clone();
-                    item!("folder-plus", "New folder…", "", move |t, w, cx| t
+                    item!("folder-plus", tr("New folder…"), "", move |t, w, cx| t
                         .prepare_file(Modal::NewFolder, Some(folder.clone()), w, cx));
                 }
                 if !context && self.files.allow_copy() {
-                    item!("copy-plus", "Save a copy…", "", |t, w, cx| t
+                    item!("copy-plus", tr("Save a copy…"), "", |t, w, cx| t
                         .prepare_file(Modal::CopyFile, None, w, cx));
                 }
                 bar!();
                 let p = path.to_string_lossy().into_owned();
-                item!("copy", "Copy path", "", move |_, _, cx| clipboard(
-                    p.clone(),
-                    cx
-                ));
+                item!(
+                    "copy",
+                    tr("Копировать путь"),
+                    "",
+                    move |_, _, cx| clipboard(p.clone(), cx)
+                );
                 let rel = self.files.file_relative(&path);
                 if !rel.is_empty() {
-                    item!("copy", "Copy relative path", "", move |_, _, cx| clipboard(
-                        rel.clone(),
-                        cx
-                    ));
+                    item!("copy", tr("Copy relative path"), "", move |_, _, cx| {
+                        clipboard(rel.clone(), cx)
+                    });
                 }
-                item!("folder-open", "Show in Explorer", "", move |_, _, cx| cx
-                    .open_with_system(&dir));
-                item!("file-search", "Search files", "Ctrl+P", |t, w, cx| t
+                item!(
+                    "folder-open",
+                    tr("Show in Explorer"),
+                    "",
+                    move |_, _, cx| cx.open_with_system(&dir)
+                );
+                item!("file-search", tr("Search files"), "Ctrl+P", |t, w, cx| t
                     .open_search(palette::Scope::Files, w, cx));
             }
             Menu::File => {
-                item!("app-window", "New Window", "", |t, w, cx| t
+                item!("app-window", tr("Новое окно"), "", |t, w, cx| t
                     .launch_window(None, w, cx));
-                item!("square-pen", "New chat", "Ctrl+N", |t, w, cx| t.new_chat(
-                    String::new(),
-                    w,
-                    cx
-                ));
+                item!(
+                    "square-pen",
+                    tr("Новый чат"),
+                    "Ctrl+N",
+                    |t, w, cx| t.new_chat(String::new(), w, cx)
+                );
                 item!(
                     "message-circle-dashed",
-                    "New Temporary Chat",
+                    tr("Новый временный чат"),
                     "Ctrl+Shift+N",
                     Self::temporary_chat
                 );
                 if self.session.projects.available {
-                    item!("folder-plus", "New Project…", "", Self::create_project);
+                    item!("folder-plus", tr("Новый проект…"), "", Self::create_project);
                 }
-                item!("folder-open", "Open project…", "Ctrl+O", |t, w, cx| t
-                    .picker(true, w, cx));
+                item!(
+                    "folder-open",
+                    tr("Открыть проект…"),
+                    "Ctrl+O",
+                    |t, w, cx| t.picker(true, w, cx)
+                );
                 if self.session.catalog.available {
-                    item!("layers", "New section…", "", |t, w, cx| {
-                        t.target.clear();
-                        t.show_modal(Modal::SectionNew, w, cx)
-                    });
+                    item!(
+                        "layers",
+                        tr("Новый раздел…"),
+                        "",
+                        |t, w, cx| {
+                            t.target.clear();
+                            t.show_modal(Modal::SectionNew, w, cx)
+                        }
+                    );
                 }
-                item!("search", "Open command menu", "Ctrl+K", |t, w, cx| t
-                    .show_modal(Modal::Search, w, cx));
-                item!("file-search", "Search files…", "Ctrl+P", |t, w, cx| t
-                    .open_search(palette::Scope::Files, w, cx));
+                item!(
+                    "search",
+                    tr("Открыть меню команд"),
+                    "Ctrl+K",
+                    |t, w, cx| t.show_modal(Modal::Search, w, cx)
+                );
+                item!(
+                    "file-search",
+                    tr("Поиск файлов…"),
+                    "Ctrl+P",
+                    |t, w, cx| t.open_search(palette::Scope::Files, w, cx)
+                );
                 bar!();
-                item!("pencil", "Drafts", "", |t, w, cx| t.show_modal(
-                    Modal::Drafts,
-                    w,
-                    cx
-                ));
-                item!("paperclip", "Attach files…", "Ctrl+U", |t, w, cx| t
-                    .picker(false, w, cx));
-                item!("archive", "Archived chats", "", |t, w, cx| t.show_modal(
-                    Modal::Archived,
-                    w,
-                    cx
-                ));
+                item!("pencil", tr("Черновики"), "", |t, w, cx| t
+                    .show_modal(Modal::Drafts, w, cx));
+                item!(
+                    "paperclip",
+                    tr("Прикрепить файлы…"),
+                    "Ctrl+U",
+                    |t, w, cx| t.picker(false, w, cx)
+                );
+                item!("archive", tr("Архив чатов"), "", |t, w, cx| t
+                    .show_modal(Modal::Archived, w, cx));
                 bar!();
-                item!("settings", "Settings", "Ctrl+,", |t, w, cx| t.show_modal(
-                    Modal::Settings,
-                    w,
-                    cx
-                ));
-                item!("x", "Close window", "Alt+F4", |t, w, cx| t
+                item!(
+                    "settings",
+                    tr("Настройки"),
+                    "Ctrl+,",
+                    |t, w, cx| t.show_modal(Modal::Settings, w, cx)
+                );
+                item!("x", tr("Закрыть окно"), "Alt+F4", |t, w, cx| t
                     .request_close(w, cx));
             }
             Menu::Edit => {
                 for (icon, title, key) in [
-                    ("undo-2", "Undo", "z"),
-                    ("redo-2", "Redo", "y"),
-                    ("scissors", "Cut", "x"),
-                    ("copy", "Copy", "c"),
-                    ("clipboard", "Paste", "v"),
-                    ("text-select", "Select all", "a"),
+                    ("undo-2", tr("Отменить"), "z"),
+                    ("redo-2", tr("Повторить"), "y"),
+                    ("scissors", tr("Вырезать"), "x"),
+                    ("copy", tr("Копировать"), "c"),
+                    ("clipboard", tr("Вставить"), "v"),
+                    ("text-select", tr("Выделить всё"), "a"),
                 ] {
                     item!(
                         icon,
@@ -387,78 +499,90 @@ impl Desktop {
                     );
                 }
                 bar!();
-                item!("search", "Find in chat", "Ctrl+F", |t, w, cx| t
-                    .open_finder(false, w, cx));
+                item!(
+                    "search",
+                    tr("Найти в чате"),
+                    "Ctrl+F",
+                    |t, w, cx| t.open_finder(false, w, cx)
+                );
             }
             Menu::View | Menu::Panels => {
                 item!(
                     "panel-left",
                     if prefs.sidebar_hidden {
-                        "Show sidebar"
+                        tr("Показать боковую панель")
                     } else {
-                        "Hide sidebar"
+                        tr("Скрыть боковую панель")
                     },
                     "Ctrl+B",
                     |t, _, _| t.toggle_sidebar()
                 );
                 bar!();
                 if self.session.can_side_chat() {
-                    item!("messages-square", "Side chat", "Ctrl+Alt+S", |t, w, cx| t
-                        .show_side_chat(false, w, cx));
+                    item!(
+                        "messages-square",
+                        tr("Дополнительный чат"),
+                        "Ctrl+Alt+S",
+                        |t, w, cx| t.show_side_chat(false, w, cx)
+                    );
                 }
-                item!("globe", "Browser", "", |t, w, cx| t.open_panel(
+                item!("globe", tr("Браузер"), "", |t, w, cx| t.open_panel(
                     Panel::Browser,
                     w,
                     cx
                 ));
-                item!("folder", "Files", "Ctrl+Shift+E", |t, w, cx| t.open_panel(
-                    Panel::Files,
-                    w,
-                    cx
-                ));
+                item!("folder", tr("Файлы"), "Ctrl+Shift+E", |t, w, cx| t
+                    .open_panel(Panel::Files, w, cx));
                 item!(
                     "git-commit-horizontal",
-                    "Commit or push",
+                    tr("Коммит или отправка"),
                     "",
                     Self::git_dialog
                 );
-                item!("git-branch", "Switch branch", "", Self::branch_picker);
-                item!("library", "Sources", "", |t, w, cx| t.show_modal(
-                    Modal::Sources,
-                    w,
-                    cx
-                ));
-                item!("users-round", "Subagents", "", |t, w, cx| t.open_panel(
-                    Panel::Agents,
-                    w,
-                    cx
-                ));
                 item!(
                     "git-branch",
-                    "Review changes",
+                    tr("Переключить ветку"),
+                    "",
+                    Self::branch_picker
+                );
+                item!("library", tr("Источники"), "", |t, w, cx| t
+                    .show_modal(Modal::Sources, w, cx));
+                item!("users-round", tr("Субагенты"), "", |t, w, cx| t
+                    .open_panel(Panel::Agents, w, cx));
+                item!(
+                    "git-branch",
+                    tr("Просмотреть изменения"),
                     "Ctrl+Shift+G",
                     |t, w, cx| t.open_panel(Panel::Review, w, cx)
                 );
-                item!("square-terminal", "Terminal", "Ctrl+J", |t, w, cx| t
-                    .open_panel(Panel::Terminal, w, cx));
+                item!(
+                    "square-terminal",
+                    tr("Терминал"),
+                    "Ctrl+J",
+                    |t, w, cx| t.open_panel(Panel::Terminal, w, cx)
+                );
                 if self.panel.is_some() {
-                    item!("panel-right", "Close panel", "Ctrl+W", |t, w, cx| t
-                        .close_panel(w, cx));
+                    item!(
+                        "panel-right",
+                        tr("Закрыть панель"),
+                        "Ctrl+W",
+                        |t, w, cx| t.close_panel(w, cx)
+                    );
                 }
                 if menu == Menu::View {
                     item!(
                         "maximize-2",
                         if self.web_zoom {
-                            "Exit full view"
+                            tr("Выйти из полноэкранного режима")
                         } else {
-                            "Enter full view"
+                            tr("Полноэкранный режим")
                         },
                         "Ctrl+Shift+F",
                         Self::full_view
                     );
                     item!(
                         "panels-top-left",
-                        "Cycle workspace layout",
+                        tr("Переключить компоновку"),
                         "Ctrl+Shift+B",
                         Self::step_layout
                     );
@@ -468,42 +592,55 @@ impl Desktop {
                         } else {
                             "activity"
                         },
-                        "Activity view",
+                        tr("Активность"),
                         "Ctrl+Alt+U",
                         |t, _, _| t.toggle_priority_view()
                     );
                     bar!();
-                    item!("zoom-in", "Zoom in", "Ctrl++", |t, w, cx| t
+                    item!("zoom-in", tr("Увеличить"), "Ctrl++", |t, w, cx| t
                         .zoom(0.05, w, cx));
-                    item!("zoom-out", "Zoom out", "Ctrl+-", |t, w, cx| t
-                        .zoom(-0.05, w, cx));
-                    item!("scan", "Actual size", "Ctrl+0", |t, w, cx| t
-                        .zoom(0., w, cx));
+                    item!(
+                        "zoom-out",
+                        tr("Уменьшить"),
+                        "Ctrl+-",
+                        |t, w, cx| t.zoom(-0.05, w, cx)
+                    );
+                    item!(
+                        "scan",
+                        tr("Фактический размер"),
+                        "Ctrl+0",
+                        |t, w, cx| t.zoom(0., w, cx)
+                    );
                     bar!();
-                    item!("refresh-cw", "Refresh chats", "Ctrl+R", |t, _, _| t
+                    item!("refresh-cw", tr("Refresh chats"), "Ctrl+R", |t, _, _| t
                         .session
                         .refresh(true));
                 }
             }
             Menu::Help => {
-                item!("keyboard", "Keyboard shortcuts", "Ctrl+/", |t, w, cx| t
-                    .open_keys(w, cx));
-                item!("book-open", "Codex documentation", "", |t, w, cx| t
+                item!(
+                    "keyboard",
+                    tr("Горячие клавиши"),
+                    "Ctrl+/",
+                    |t, w, cx| t.open_keys(w, cx)
+                );
+                item!("book-open", tr("Codex documentation"), "", |t, w, cx| t
                     .open_url("https://developers.openai.com/codex/", w, cx));
-                item!("external-link", "App server reference", "", |t, w, cx| t
-                    .open_url(
-                        "https://developers.openai.com/codex/app-server/",
-                        w,
-                        cx
-                    ));
-                item!("info", "About Codex Rust", "", |t, w, cx| t.show_modal(
+                item!(
+                    "external-link",
+                    tr("App server reference"),
+                    "",
+                    |t, w, cx| t.open_url("https://developers.openai.com/codex/app-server/", w, cx)
+                );
+                item!("info", tr("О Codex Rust"), "", |t, w, cx| t.show_modal(
                     Modal::About,
                     w,
                     cx
                 ));
             }
             Menu::Product => {
-                item!("check", "Codex", "Local", |t, w, cx| t.focus_editor(w, cx));
+                item!("check", "Codex", tr("Local"), |t, w, cx| t
+                    .focus_editor(w, cx));
                 item!("message-square", "ChatGPT", "↗", |t, w, cx| t.open_url(
                     "https://chatgpt.com/",
                     w,
@@ -511,77 +648,91 @@ impl Desktop {
                 ));
                 item!(
                     "message-circle-dashed",
-                    "New Temporary Chat",
+                    tr("Новый временный чат"),
                     "Ctrl+Shift+N",
                     Self::temporary_chat
                 );
-                item!("folder-open", "Open project…", "Ctrl+O", |t, w, cx| t
-                    .picker(true, w, cx));
+                item!(
+                    "folder-open",
+                    tr("Открыть проект…"),
+                    "Ctrl+O",
+                    |t, w, cx| t.picker(true, w, cx)
+                );
                 bar!();
-                item!("blocks", "Skills", "", |t, w, cx| t.show_modal(
+                item!("blocks", tr("Skills"), "", |t, w, cx| t.show_modal(
                     Modal::Skills,
                     w,
                     cx
                 ));
-                item!("puzzle", "Apps and plugins", "", |t, w, cx| t.show_modal(
-                    Modal::Plugins,
-                    w,
-                    cx
-                ));
-                item!("archive", "Archived chats", "", |t, w, cx| t.show_modal(
-                    Modal::Archived,
-                    w,
-                    cx
-                ));
-                item!("settings", "Settings", "Ctrl+,", |t, w, cx| t.show_modal(
-                    Modal::Settings,
-                    w,
-                    cx
-                ));
+                item!(
+                    "puzzle",
+                    tr("Приложения и плагины"),
+                    "",
+                    |t, w, cx| t.show_modal(Modal::Plugins, w, cx)
+                );
+                item!("archive", tr("Архив чатов"), "", |t, w, cx| t
+                    .show_modal(Modal::Archived, w, cx));
+                item!(
+                    "settings",
+                    tr("Настройки"),
+                    "Ctrl+,",
+                    |t, w, cx| t.show_modal(Modal::Settings, w, cx)
+                );
             }
             Menu::Account => {
                 heading!(if self.session.signed_in {
                     self.session.name()
                 } else {
-                    "Account".into()
+                    tr("Аккаунт").into()
                 });
+                let (online, can_toggle) = self.hud_proxy_state();
+                if can_toggle {
+                    let (status, action) = if online {
+                        (tr("Вкл"), tr("Выключить"))
+                    } else {
+                        (tr("Выкл"), tr("Включить"))
+                    };
+                    item!(
+                        if online { "check" } else { "globe" },
+                        format!("{} · {status}", tr("Прокси v2.2")),
+                        action,
+                        move |t, w, cx| t.toggle_hud_proxy(online, w, cx)
+                    );
+                } else {
+                    heading!(if online {
+                        tr("Прокси v2.2 · Вкл")
+                    } else {
+                        tr("Прокси v2.2 · подключение…")
+                    });
+                }
                 if self.session.signed_in {
-                    if !self.session.account.is_empty() {
-                        heading!(self.session.account.clone());
-                    }
-                    heading!(format!("{} plan", self.session.plan));
-                    for limit in self.session.usage.summaries() {
-                        heading!(limit);
-                    }
-                    item!("user-round", "Profile", "", |t, w, cx| t.show_modal(
+                    item!("user-round", tr("Profile"), "", |t, w, cx| t.show_modal(
                         Modal::Profile,
                         w,
                         cx
                     ));
                 } else {
-                    item!("log-in", "Sign in with ChatGPT", "", |t, _, _| {
+                    item!("log-in", tr("Sign in with ChatGPT"), "", |t, _, _| {
                         t.login_waiting = true;
                         t.session.login()
                     });
                 }
                 bar!();
-                item!("settings", "Settings", "Ctrl+,", |t, w, cx| t.show_modal(
-                    Modal::Settings,
-                    w,
-                    cx
-                ));
-                item!("archive", "Archived chats", "", |t, w, cx| t.show_modal(
-                    Modal::Archived,
-                    w,
-                    cx
-                ));
+                item!(
+                    "settings",
+                    tr("Настройки"),
+                    "Ctrl+,",
+                    |t, w, cx| t.show_modal(Modal::Settings, w, cx)
+                );
+                item!("archive", tr("Архив чатов"), "", |t, w, cx| t
+                    .show_modal(Modal::Archived, w, cx));
                 item!(
                     "refresh-cw",
-                    "Reconnect server",
+                    tr("Reconnect server"),
                     "Ctrl+Shift+R",
                     |t, w, cx| t.reconnect(w, cx)
                 );
-                item!("info", "About Codex Rust", "", |t, w, cx| t.show_modal(
+                item!("info", tr("О Codex Rust"), "", |t, w, cx| t.show_modal(
                     Modal::About,
                     w,
                     cx
@@ -590,59 +741,83 @@ impl Desktop {
             Menu::MarkRead => {
                 let n = self.attention.confirmation.len();
                 heading!(if n == 1 {
-                    "Mark 1 chat as read?".to_string()
+                    tr("Mark 1 chat as read?").to_string()
                 } else {
-                    format!("Mark {n} chats as read?")
+                    crate::i18n::message("Mark {} chats as read?", n)
                 });
-                heading!("Only loaded chats are included.");
+                heading!(tr("Only loaded chats are included."));
                 bar!();
-                item!("check-check", "Mark as read", "", |t, _, _| t
-                    .confirm_clear_unreads());
-                item!("x", "Cancel", "Esc", |t, _, _| t.attention.confirmation =
+                item!(
+                    "check-check",
+                    tr("Отметить прочитанным"),
+                    "",
+                    |t, _, _| t.confirm_clear_unreads()
+                );
+                item!("x", tr("Отмена"), "Esc", |t, _, _| t
+                    .attention
+                    .confirmation =
                     Default::default());
             }
             Menu::Activity => {
-                heading!("Show");
+                heading!(tr("Show"));
                 item!(
                     option!(prefs.activity_priority),
-                    "Priority section",
+                    tr("Priority section"),
                     "",
                     |t, _, _| {
                         t.session.prefs.activity_priority = !t.prefs().activity_priority;
                         t.session.save()
                     }
                 );
-                item!(option!(prefs.activity_pins), "Pinned", "", |t, _, _| {
-                    t.session.prefs.activity_pins = !t.prefs().activity_pins;
-                    t.session.save()
-                });
-                item!("rotate-ccw", "Restore defaults", "", |t, _, _| {
+                item!(
+                    option!(prefs.activity_pins),
+                    tr("Закреплённые"),
+                    "",
+                    |t, _, _| {
+                        t.session.prefs.activity_pins = !t.prefs().activity_pins;
+                        t.session.save()
+                    }
+                );
+                item!("rotate-ccw", tr("Restore defaults"), "", |t, _, _| {
                     t.session.prefs.activity_priority = true;
                     t.session.prefs.activity_pins = true;
                     t.session.save()
                 });
                 bar!();
-                item!("check-check", "Mark all as read", "Shift+Esc", |t, _, _| t
-                    .request_clear_unreads());
-                item!("refresh-cw", "Clear read chats", "", |t, _, _| {
+                item!(
+                    "check-check",
+                    tr("Mark all as read"),
+                    "Shift+Esc",
+                    |t, _, _| t.request_clear_unreads()
+                );
+                item!("refresh-cw", tr("Clear read chats"), "", |t, _, _| {
                     t.attention.held.clear();
                     t.attention.capture(&t.session)
                 });
                 item!(
                     "panel-left",
-                    "Turn off activity view",
+                    tr("Turn off activity view"),
                     "Ctrl+Alt+U",
                     |t, _, _| t.toggle_priority_view()
                 );
             }
             Menu::Sort => {
-                item!("folder-plus", "Open project…", "Ctrl+O", |t, w, cx| t
-                    .picker(true, w, cx));
+                item!(
+                    "folder-plus",
+                    tr("Открыть проект…"),
+                    "Ctrl+O",
+                    |t, w, cx| t.picker(true, w, cx)
+                );
                 if self.session.catalog.available {
-                    item!("layers", "New section…", "", |t, w, cx| {
-                        t.target.clear();
-                        t.show_modal(Modal::SectionNew, w, cx)
-                    });
+                    item!(
+                        "layers",
+                        tr("Новый раздел…"),
+                        "",
+                        |t, w, cx| {
+                            t.target.clear();
+                            t.show_modal(Modal::SectionNew, w, cx)
+                        }
+                    );
                     bar!();
                 }
                 item!(
@@ -651,33 +826,43 @@ impl Desktop {
                     } else {
                         "activity"
                     },
-                    "Activity view",
+                    tr("Активность"),
                     "Ctrl+Alt+U",
                     |t, _, _| t.toggle_priority_view()
                 );
                 if self.attention.active {
                     item!(
                         "sliders-horizontal",
-                        "Activity view options",
+                        tr("Activity view options"),
                         "",
                         |t, _, _| t.popup(Menu::Activity)
                     );
                 }
                 bar!();
-                heading!("Group by");
-                item!(option!(prefs.show_projects), "Projects", "", |t, _, _| {
-                    t.session.prefs.show_projects = true;
-                    t.session.save()
-                });
-                item!(option!(!prefs.show_projects), "Recents", "", |t, _, _| {
-                    t.session.prefs.show_projects = false;
-                    t.session.save()
-                });
+                heading!(tr("Group by"));
+                item!(
+                    option!(prefs.show_projects),
+                    tr("Проекты"),
+                    "",
+                    |t, _, _| {
+                        t.session.prefs.show_projects = true;
+                        t.session.save()
+                    }
+                );
+                item!(
+                    option!(!prefs.show_projects),
+                    tr("Недавние"),
+                    "",
+                    |t, _, _| {
+                        t.session.prefs.show_projects = false;
+                        t.session.save()
+                    }
+                );
                 bar!();
-                heading!("Sort by");
+                heading!(tr("Sort by"));
                 item!(
                     option!(!prefs.order.manual && prefs.newest_first),
-                    "Last updated",
+                    tr("Last updated"),
                     "",
                     |t, _, _| {
                         t.session.prefs.order.manual = false;
@@ -687,7 +872,7 @@ impl Desktop {
                 );
                 item!(
                     option!(!prefs.order.manual && !prefs.newest_first),
-                    "Oldest first",
+                    tr("Сначала старые"),
                     "",
                     |t, _, _| {
                         t.session.prefs.order.manual = false;
@@ -697,7 +882,7 @@ impl Desktop {
                 );
                 item!(
                     option!(prefs.order.manual),
-                    "Manual order",
+                    tr("Manual order"),
                     "",
                     |t, _, _| {
                         t.session.prefs.order.manual = true;
@@ -705,7 +890,7 @@ impl Desktop {
                     }
                 );
                 if !prefs.order.chats.is_empty() || !prefs.order.folders.is_empty() {
-                    item!("rotate-ccw", "Reset manual order", "", |t, _, _| {
+                    item!("rotate-ccw", tr("Reset manual order"), "", |t, _, _| {
                         t.session.prefs.order = Default::default();
                         t.session.save()
                     });
@@ -713,7 +898,7 @@ impl Desktop {
                 bar!();
                 item!(
                     option!(prefs.show_times),
-                    "Show timestamps",
+                    tr("Show timestamps"),
                     "",
                     |t, _, _| {
                         t.session.prefs.show_times = !t.prefs().show_times;
@@ -725,34 +910,33 @@ impl Desktop {
                 let project = self.target.clone();
                 heading!(self.session.projects.label(&project));
                 if !project.starts_with("section/") {
-                    item!("square-pen", "New chat here", "", |t, w, cx| t.new_chat(
-                        t.target.clone(),
-                        w,
-                        cx
-                    ));
-                    item!("folder-open", "Open in Explorer", "", |t, _, cx| {
+                    item!("square-pen", tr("New chat here"), "", |t, w, cx| t
+                        .new_chat(t.target.clone(), w, cx));
+                    item!("folder-open", tr("Open in Explorer"), "", |t, _, cx| {
                         let path = Path::new(&t.target);
                         if path.is_dir() {
                             cx.open_with_system(path)
                         }
                     });
-                    item!("copy", "Copy path", "", |t, _, cx| clipboard(
-                        t.target.clone(),
-                        cx
-                    ));
+                    item!(
+                        "copy",
+                        tr("Копировать путь"),
+                        "",
+                        |t, _, cx| { clipboard(t.target.clone(), cx) }
+                    );
                     if self.session.projects.available {
                         if self.session.projects.by_path(&self.target).is_some() {
-                            item!("pencil", "Edit project…", "", Self::edit_project);
+                            item!("pencil", tr("Edit project…"), "", Self::edit_project);
                         } else {
                             item!(
                                 "folder-plus",
-                                "Add project to Codex…",
+                                tr("Add project to Codex…"),
                                 "",
                                 Self::edit_project
                             );
                         }
                     }
-                    item!("eye-off", "Hide from sidebar", "", |t, _, _| {
+                    item!("eye-off", tr("Hide from sidebar"), "", |t, _, _| {
                         t.session.prefs.hidden.insert(t.target.clone());
                         t.session.save()
                     });
@@ -764,16 +948,16 @@ impl Desktop {
                         .iter()
                         .any(|s| Some(s.id.as_str()) == project.strip_prefix("section/"))
                     {
-                        item!("pencil", "Rename section", "", |t, w, cx| {
+                        item!("pencil", tr("Rename section"), "", |t, w, cx| {
                             t.target = t.target.trim_start_matches("section/").into();
                             t.show_modal(Modal::SectionRename, w, cx)
                         });
-                        item!("trash", "Remove section…", "", |t, w, cx| {
+                        item!("trash", tr("Remove section…"), "", |t, w, cx| {
                             t.target = t.target.trim_start_matches("section/").into();
                             t.show_modal(Modal::SectionDelete, w, cx)
                         });
                     }
-                    item!("chevrons-up-down", "Toggle section", "", |t, _, _| {
+                    item!("chevrons-up-down", tr("Toggle section"), "", |t, _, _| {
                         if !t.session.prefs.collapsed.remove(&t.target) {
                             t.session.prefs.collapsed.insert(t.target.clone());
                         }
@@ -782,7 +966,7 @@ impl Desktop {
                 }
             }
             Menu::MoveToProject => {
-                heading!("Assign to project");
+                heading!(tr("Assign to project"));
                 let current = self
                     .session
                     .threads
@@ -801,15 +985,15 @@ impl Desktop {
                 }
                 if !current.is_empty() {
                     bar!();
-                    item!("minus", "Clear assignment", "", |t, _, _| t
+                    item!("minus", tr("Clear assignment"), "", |t, _, _| t
                         .session
                         .set_project(&t.target, ""));
                 }
                 bar!();
-                heading!("Working folder stays the same");
+                heading!(tr("Working folder stays the same"));
             }
             Menu::MoveToSection => {
-                heading!("Move to section");
+                heading!(tr("Move to section"));
                 let current = self
                     .session
                     .threads
@@ -827,22 +1011,19 @@ impl Desktop {
                     );
                 }
                 if self.session.catalog.more.is_some() {
-                    item!("plus", "Load more", "", |t, _, _| {
+                    item!("plus", tr("Load more"), "", |t, _, _| {
                         t.session.sections(true);
                         t.popup(Menu::MoveToSection)
                     });
                 }
                 if !current.is_empty() {
-                    item!("minus", "Remove from section", "", |t, _, _| t
+                    item!("minus", tr("Remove from section"), "", |t, _, _| t
                         .session
                         .move_thread(t.target.clone(), None));
                 }
                 bar!();
-                item!("plus", "New section…", "", |t, w, cx| t.show_modal(
-                    Modal::SectionNew,
-                    w,
-                    cx
-                ));
+                item!("plus", tr("Новый раздел…"), "", |t, w, cx| t
+                    .show_modal(Modal::SectionNew, w, cx));
             }
             Menu::Thread | Menu::Title => {
                 let key = self.target.clone();
@@ -852,14 +1033,18 @@ impl Desktop {
                     .get(&key)
                     .is_some_and(|c| c.temporary.is_some())
                 {
-                    item!("x", "Close chat", "Ctrl+W", |t, w, cx| t
+                    item!("x", tr("Close chat"), "Ctrl+W", |t, w, cx| t
                         .request_temp_close(&t.chat().draft_id.clone(), w, cx));
                     bar!()
                 } else if !key.starts_with('@') {
                     let pinned = prefs.pinned.contains(&key);
                     item!(
                         "pin",
-                        if pinned { "Unpin" } else { "Pin chat" },
+                        if pinned {
+                            tr("Открепить")
+                        } else {
+                            tr("Pin chat")
+                        },
                         "",
                         move |t, _, _| {
                             if pinned {
@@ -876,85 +1061,88 @@ impl Desktop {
                         item!(
                             if unread { "check" } else { "circle" },
                             if unread {
-                                "Mark as read"
+                                tr("Отметить прочитанным")
                             } else {
-                                "Mark as unread"
+                                tr("Отметить непрочитанным")
                             },
                             "",
                             move |t, _, _| t.session.mark_unread(&t.target, &rev, !unread)
                         );
                     }
-                    item!("app-window", "Open in new window", "", |t, w, cx| t
+                    item!("app-window", tr("Open in new window"), "", |t, w, cx| t
                         .launch_window(Some(t.target.clone()), w, cx));
-                    item!("pencil", "Rename", "", |t, w, cx| t.show_modal(
-                        Modal::Rename,
-                        w,
-                        cx
-                    ));
+                    item!(
+                        "pencil",
+                        tr("Переименовать"),
+                        "",
+                        |t, w, cx| t.show_modal(Modal::Rename, w, cx)
+                    );
                     if !self.session.projects.items.is_empty() {
-                        item!("folder", "Assign to project", "›", |t, _, _| t
+                        item!("folder", tr("Assign to project"), "›", |t, _, _| t
                             .popup(Menu::MoveToProject));
                     }
                     if self.session.catalog.available {
-                        item!("layers", "Move to section", "›", |t, _, _| t
+                        item!("layers", tr("Move to section"), "›", |t, _, _| t
                             .popup(Menu::MoveToSection));
                     }
-                    item!("git-fork", "Fork conversation", "", |t, w, cx| {
+                    item!("git-fork", tr("Fork conversation"), "", |t, w, cx| {
                         if t.session.active != t.target {
                             t.switch(t.target.clone(), w, cx)
                         }
                         t.session.fork()
                     });
-                    item!("copy", "Copy thread ID", "", |t, _, cx| clipboard(
+                    item!("copy", tr("Copy thread ID"), "", |t, _, cx| clipboard(
                         t.target.clone(),
                         cx
                     ));
-                    item!("archive", "Archive", "", |t, w, cx| t.show_modal(
-                        Modal::ConfirmArchive,
-                        w,
-                        cx
-                    ));
+                    item!("archive", tr("Архивировать"), "", |t, w, cx| t
+                        .show_modal(Modal::ConfirmArchive, w, cx));
                     bar!();
                 }
                 if menu == Menu::Title {
                     if self.session.can_side_chat() {
                         item!(
                             "messages-square",
-                            "Open side chat",
+                            tr("Open side chat"),
                             "Ctrl+Alt+S",
                             |t, w, cx| t.show_side_chat(false, w, cx)
                         );
                     }
                     if self.session.stored() {
-                        item!("target", "Chat goal", "", |t, w, cx| t.show_modal(
+                        item!("target", tr("Chat goal"), "", |t, w, cx| t.show_modal(
                             Modal::Goal,
                             w,
                             cx
                         ));
                     }
-                    item!("search", "Find in chat", "Ctrl+F", |t, w, cx| t
-                        .open_finder(false, w, cx));
-                    item!("folder-open", "Open folder", "", |t, _, cx| {
+                    item!(
+                        "search",
+                        tr("Найти в чате"),
+                        "Ctrl+F",
+                        |t, w, cx| t.open_finder(false, w, cx)
+                    );
+                    item!("folder-open", tr("Open folder"), "", |t, _, cx| {
                         let path = t.cwd();
                         if Path::new(&path).is_dir() {
                             cx.open_with_system(Path::new(&path))
                         }
                     });
                     if self.chat().resumed {
-                        item!("minimize-2", "Compact context", "", |t, _, _| t
+                        item!("minimize-2", tr("Compact context"), "", |t, _, _| t
                             .session
                             .compact());
                     }
                 }
-                item!("square-pen", "New chat", "Ctrl+N", |t, w, cx| t.new_chat(
-                    String::new(),
-                    w,
-                    cx
-                ));
+                item!(
+                    "square-pen",
+                    tr("Новый чат"),
+                    "Ctrl+N",
+                    |t, w, cx| t.new_chat(String::new(), w, cx)
+                );
             }
             Menu::Share => {
                 if self.session.stored() {
-                    item!("link", "Copy chat link", "Ctrl+Alt+L", |t, _, cx| t
+                    item!("link", tr("Copy chat link"), "Ctrl+Alt+L", |t, _, cx| t
                         .copy_link(cx));
                 }
                 if self.session.stored()
@@ -964,7 +1152,7 @@ impl Desktop {
                     let identity = self.session.active.clone();
                     item!(
                         "external-link",
-                        "Open in installed app",
+                        tr("Open in installed app"),
                         "↗",
                         move |t, _, cx| {
                             if t.session.active == identity
@@ -977,92 +1165,117 @@ impl Desktop {
                     );
                 }
                 if self.session.reading_transcript() {
-                    item!("x", "Cancel export", "", |t, _, _| t
+                    item!("x", tr("Cancel export"), "", |t, _, _| t
                         .session
                         .stop_transcript());
                 } else if self.session.stored() {
-                    item!("copy", "Copy as Markdown", "", |t, _, _| t
+                    item!("copy", tr("Copy as Markdown"), "", |t, _, _| t
                         .session
                         .request_transcript(false));
-                    item!("download", "Save as Markdown…", "", |t, _, _| t
+                    item!("download", tr("Save as Markdown…"), "", |t, _, _| t
                         .session
                         .request_transcript(true));
                 }
                 if self.session.stored() {
-                    item!("link", "Copy thread ID", "", |t, _, cx| clipboard(
+                    item!("link", tr("Copy thread ID"), "", |t, _, cx| clipboard(
                         t.session.active.clone(),
                         cx
                     ));
                 }
-                item!("folder", "Copy folder path", "", |t, _, cx| clipboard(
+                item!("folder", tr("Copy folder path"), "", |t, _, cx| clipboard(
                     t.cwd(),
                     cx
                 ));
             }
             Menu::Add => {
+                heading!(tr("Add"));
+                item!(
+                    "paperclip",
+                    tr("Add files…"),
+                    "Ctrl+U",
+                    |t, w, cx| t.picker(false, w, cx),
+                    tr("Attach files to this message")
+                );
+                item!(
+                    "git-branch",
+                    "Cascade",
+                    "",
+                    |t, w, cx| t.open_hud_solver("cascade", w, cx),
+                    tr("Escalate automatically based on tests")
+                );
+                item!(
+                    "list-checks",
+                    "Best-of-3",
+                    "",
+                    |t, w, cx| t.open_hud_solver("best-of-3", w, cx),
+                    tr("Choose the best of 3 attempts")
+                );
+                if self.session.stored() {
+                    item!(
+                        "target",
+                        tr("Goal"),
+                        "",
+                        |t, w, cx| t.show_modal(Modal::Goal, w, cx),
+                        tr("Set a goal to work toward")
+                    );
+                }
                 item!(
                     if self.chat().planning == Some(true) {
                         "check"
                     } else {
                         "list-checks"
                     },
-                    "Plan mode",
+                    tr("Plan mode"),
                     "Shift+Tab",
-                    |t, w, cx| t.toggle_planning(w, cx)
+                    |t, w, cx| t.toggle_planning(w, cx),
+                    tr("Plan changes before making them")
                 );
                 if self.session.can_side_chat() {
                     item!(
                         "messages-square",
-                        "Open side chat",
+                        tr("Open side chat"),
                         "Ctrl+Alt+S",
-                        |t, w, cx| t.show_side_chat(false, w, cx)
+                        |t, w, cx| t.show_side_chat(false, w, cx),
+                        tr("Ask a follow-up in the side panel")
                     );
                 }
-                if self.session.stored() {
-                    item!("target", "Chat goal", "", |t, w, cx| t.show_modal(
-                        Modal::Goal,
-                        w,
-                        cx
-                    ));
-                }
-                bar!();
-                item!("paperclip", "Add files…", "", |t, w, cx| t
-                    .picker(false, w, cx));
-                item!("folder-open", "Browse project files", "", |t, w, cx| t
+                item!("folder-open", tr("Browse project files"), "", |t, w, cx| t
                     .open_panel(Panel::Files, w, cx));
-                item!("blocks", "Skills", "", |t, w, cx| t.show_modal(
+                if self.browser.current().is_some_and(|t| !t.url.is_empty()) {
+                    item!("globe", tr("Add current URL"), "", |t, w, cx| t
+                        .attach_url(w, cx));
+                }
+                heading!(tr("Plugins"));
+                item!(
+                    "puzzle",
+                    tr("Приложения и плагины"),
+                    "",
+                    |t, w, cx| t.show_modal(Modal::Plugins, w, cx)
+                );
+                item!("blocks", tr("Skills"), "", |t, w, cx| t.show_modal(
                     Modal::Skills,
                     w,
                     cx
                 ));
-                item!("puzzle", "Apps and plugins", "", |t, w, cx| t.show_modal(
-                    Modal::Plugins,
-                    w,
-                    cx
-                ));
-                if self.browser.current().is_some_and(|t| !t.url.is_empty()) {
-                    item!("globe", "Add current URL", "", |t, w, cx| t
-                        .attach_url(w, cx));
-                }
             }
             Menu::Location => {
-                heading!("Where should this chat run?");
+                heading!(tr("Where should this chat run?"));
                 let choices: [(&str, &str, &'static str, &'static str, MenuAction); 2] = [
                     (
-                        "On your computer",
-                        "Use the local Codex CLI in this folder",
+                        tr("On your computer"),
+                        tr("Use the local Codex CLI in this folder"),
                         "monitor",
                         "check",
                         Rc::new(|t, w, cx| t.focus_editor(w, cx)),
                     ),
                     (
-                        "In the cloud",
-                        "Open ChatGPT and choose Work in → Cloud",
+                        tr("In the cloud"),
+                        tr("Open ChatGPT and choose Work in → Cloud"),
                         "cloud",
                         "arrow-up-right",
                         Rc::new(|t, w, cx| {
                             t.open_url("https://chatgpt.com/", w, cx);
-                            t.notify_success("Your draft and files stayed in this chat", cx)
+                            t.notify_success(tr("Your draft and files stayed in this chat"), cx)
                         }),
                     ),
                 ];
@@ -1085,7 +1298,7 @@ impl Desktop {
                     .when(self.menu_keys.selected == Some(index), |s| {
                         s.bg(rgb(c.badge))
                     })
-                    .hover(move |v| v.bg(rgb(c.badge)))
+                    .hover(move |v| v.bg(rgb(c.pop_hover)))
                     .child(icon(asset, 17., c.subtle))
                     .child(
                         col()
@@ -1109,28 +1322,22 @@ impl Desktop {
                     total += 57.;
                 }
                 bar!();
-                item!("folder", "Choose project", "", |t, w, cx| t.show_modal(
-                    Modal::Project,
-                    w,
-                    cx
-                ));
-                item!("copy", "Copy folder path", "", |t, _, cx| clipboard(
+                item!(
+                    "folder",
+                    tr("Выбрать проект"),
+                    "",
+                    |t, w, cx| t.show_modal(Modal::Project, w, cx)
+                );
+                item!("copy", tr("Copy folder path"), "", |t, _, cx| clipboard(
                     t.cwd(),
                     cx
                 ));
             }
-            Menu::Access => {
-                heading!("Permissions");
-                for (i, a) in [Access::ReadOnly, Access::Workspace, Access::Full]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let ico = if a == self.chat().access {
-                        "check"
-                    } else {
-                        ["eye", "shield", "shield-alert"][i]
-                    };
-                    item!(ico, a.title(), "", move |t, _, _| if a == Access::Full {
+            Menu::Access | Menu::ComposerAccess => {
+                heading!(tr("Разрешения"));
+                for a in [Access::ReadOnly, Access::Workspace, Access::Full] {
+                    let selected = if a == self.chat().access { "✓" } else { "" };
+                    item!(access_icon(&a), a.title(), selected, move |t, _, _| if a == Access::Full {
                         t.popup(Menu::ConfirmFull)
                     } else {
                         t.session.chat_mut().access = a.clone()
@@ -1138,18 +1345,19 @@ impl Desktop {
                 }
             }
             Menu::ConfirmFull => {
-                heading!("Allow full access for this chat?");
-                children.push(div().px(px(9.)).py(px(7.)).text_color(rgb(c.subtle)).text_size(px(13.)).child("Codex can edit files outside the project and run commands without asking you. This applies to future turns in this chat.").into_any_element());
+                heading!(tr("Allow full access for this chat?"));
+                children.push(div().px(px(9.)).py(px(7.)).text_color(rgb(c.subtle)).text_size(px(13.)).child(tr("Codex can edit files outside the project and run commands without asking you. This applies to future turns in this chat.")).into_any_element());
                 total += 96.;
-                item!("shield-alert", "Allow full access", "", |t, _, _| t
+                item!("shield-alert", tr("Allow full access"), "", |t, _, _| t
                     .session
                     .chat_mut()
                     .access =
                     Access::Full);
-                item!("x", "Cancel", "", |_, _, _| {});
+                item!("x", tr("Отмена"), "", |_, _, _| {});
             }
+            Menu::Reasoning | Menu::ReasoningModels => {}
             Menu::Models => {
-                heading!("Model");
+                heading!(tr("Модель"));
                 for m in &self.session.models {
                     let id = m.id.clone();
                     item!(
@@ -1159,32 +1367,37 @@ impl Desktop {
                             "circle"
                         },
                         m.label,
-                        if m.is_default { "Default" } else { "" },
+                        if m.is_default { tr("Default") } else { "" },
                         move |t, _, _| t.session.choose_model(id.clone())
                     );
                 }
                 if self.session.models.is_empty() {
-                    item!("refresh-cw", "Reconnect", "", |t, w, cx| t.reconnect(w, cx));
+                    item!("refresh-cw", tr("Reconnect"), "", |t, w, cx| t
+                        .reconnect(w, cx));
                 }
                 bar!();
                 item!(
                     "brain",
-                    "Reasoning effort",
+                    tr("Усилие"),
                     effort_label(&self.chat().info.effort),
                     |t, _, _| t.popup(Menu::Effort)
                 );
                 if self.session.model().is_some_and(|m| m.tiers.len() > 1) {
-                    item!("zap", "Speed", self.session.speed_label(), |t, _, _| t
+                    item!("zap", tr("Speed"), self.session.speed_label(), |t, _, _| t
                         .popup(Menu::Speed));
                 }
             }
             Menu::Speed => {
-                heading!("Speed");
+                heading!(tr("Speed"));
                 let selected = self.session.tier().map(|tier| tier.id.as_str());
                 if let Some(m) = self.session.model() {
                     for tier in &m.tiers {
                         let id = tier.id.clone();
-                        let key = if id == "default" { "" } else { "More usage" };
+                        let key = if id == "default" {
+                            ""
+                        } else {
+                            tr("More usage")
+                        };
                         item!(
                             if selected == Some(&id) {
                                 "check"
@@ -1219,15 +1432,15 @@ impl Desktop {
                 }
                 bar!();
                 if self.chat().speed.selected.is_some() {
-                    item!("rotate-ccw", "Use chat default", "", |t, _, _| {
+                    item!("rotate-ccw", tr("Use chat default"), "", |t, _, _| {
                         t.session.set_speed(None);
                     });
                 }
-                children.push(div().flex_shrink_0().w_full().px(px(10.)).py(px(6.)).text_color(rgb(c.muted)).text_size(px(12.5)).line_height(px(18.)).child("Applies when you start a new turn in this chat and window. Queued messages use the server’s settings.").into_any_element());
+                children.push(div().flex_shrink_0().w_full().px(px(10.)).py(px(6.)).text_color(rgb(c.muted)).text_size(px(12.5)).line_height(px(18.)).child(tr("Applies when you start a new turn in this chat and window. Queued messages use the server’s settings.")).into_any_element());
                 total += 75.;
             }
             Menu::Effort => {
-                heading!("Reasoning effort");
+                heading!(tr("Усилие"));
                 if let Some(model) = self.session.model() {
                     for id in &model.efforts {
                         let effort = id.clone();
@@ -1235,7 +1448,7 @@ impl Desktop {
                             option!(id == &self.chat().info.effort),
                             effort_label(id),
                             if id == &model.default_effort {
-                                "Default"
+                                tr("Default")
                             } else {
                                 ""
                             },
@@ -1244,19 +1457,16 @@ impl Desktop {
                     }
                 }
                 if self.session.models.is_empty() {
-                    heading!("Waiting for models…");
+                    heading!(tr("Waiting for models…"));
                 }
             }
             Menu::ReviewTarget => {
-                heading!("Request code review");
+                heading!(tr("Request code review"));
                 if self.chat().info.cwd.is_empty() {
-                    item!("folder", "Choose project…", "", |t, w, cx| t.show_modal(
-                        Modal::Project,
-                        w,
-                        cx
-                    ));
+                    item!("folder", tr("Choose project…"), "", |t, w, cx| t
+                        .show_modal(Modal::Project, w, cx));
                 } else if self.chat().busy() || self.chat().queue.pending {
-                    heading!("Wait for the current turn to finish");
+                    heading!(tr("Wait for the current turn to finish"));
                 } else {
                     for kind in ReviewKind::ALL {
                         item!(
@@ -1277,28 +1487,29 @@ impl Desktop {
                 }
             }
             Menu::Tab => {
-                item!("plus", "New tab to the right", "", |t, w, cx| t
+                item!("plus", tr("New tab to the right"), "", |t, w, cx| t
                     .tab_to_right(false, w, cx));
                 if let Some(i) = self.tab_target() {
-                    item!("pencil", "Rename", "", |t, w, cx| t.show_modal(
-                        Modal::RenameTab,
-                        w,
-                        cx
-                    ));
+                    item!(
+                        "pencil",
+                        tr("Переименовать"),
+                        "",
+                        |t, w, cx| t.show_modal(Modal::RenameTab, w, cx)
+                    );
                     if !self.browser.tabs[i].url.is_empty() {
                         item!(
                             "copy",
-                            "Copy URL",
+                            tr("Copy URL"),
                             "",
                             |t, _, cx| if let Some(i) = t.tab_target() {
                                 clipboard(t.browser.tabs[i].url.clone(), cx)
                             }
                         );
-                        item!("copy-plus", "Duplicate", "", |t, w, cx| t
+                        item!("copy-plus", tr("Duplicate"), "", |t, w, cx| t
                             .tab_to_right(true, w, cx));
                         item!(
                             "external-link",
-                            "Open in external browser",
+                            tr("Open in external browser"),
                             "",
                             |t, _, cx| if let Some(i) = t.tab_target()
                                 && browser::allowed(&t.browser.tabs[i].url)
@@ -1309,27 +1520,27 @@ impl Desktop {
                         let muted = self.browser.tabs[i].muted;
                         item!(
                             if muted { "volume-2" } else { "volume-x" },
-                            if muted { "Unmute tab" } else { "Mute tab" },
+                            if muted {
+                                tr("Unmute tab")
+                            } else {
+                                tr("Mute tab")
+                            },
                             "",
                             |t, _, _| if let Some(i) = t.tab_target() {
                                 t.toggle_tab_mute(t.browser.tabs[i].id)
                             }
                         );
-                        item!(
-                            "refresh-cw",
-                            "Reload",
-                            "",
-                            |t, _, _| if let Some(i) = t.tab_target()
-                                && let Some(page) = &t.browser.tabs[i].view
-                            {
-                                page.reload()
-                            }
-                        );
+                        item!("refresh-cw", tr("Reload"), "", |t, _, _| if let Some(i) =
+                            t.tab_target()
+                            && let Some(page) = &t.browser.tabs[i].view
+                        {
+                            page.reload()
+                        });
                     }
                     if i + 1 < self.browser.tabs.len() {
                         item!(
                             "arrow-right-to-line",
-                            "Close tabs to the right",
+                            tr("Close tabs to the right"),
                             "",
                             |t, w, cx| if let Some(i) = t.tab_target() {
                                 t.browser.close_after(i);
@@ -1341,7 +1552,7 @@ impl Desktop {
                     if self.browser.tabs.len() > 1 {
                         item!(
                             "copy-x",
-                            "Close other tabs",
+                            tr("Close other tabs"),
                             "Ctrl+Alt+W",
                             |t, w, cx| if let Some(i) = t.tab_target() {
                                 t.browser.close_others(i);
@@ -1353,7 +1564,7 @@ impl Desktop {
                     bar!();
                     item!(
                         "x",
-                        "Close tab",
+                        tr("Close tab"),
                         "",
                         |t, w, cx| if let Some(i) = t.tab_target() {
                             t.close_tab(i, w, cx)
@@ -1361,17 +1572,21 @@ impl Desktop {
                     );
                 }
                 if !self.browser.closed.is_empty() {
-                    item!("undo-2", "Reopen closed tab", "Ctrl+Shift+T", |t, w, cx| t
-                        .reopen_tab(w, cx));
+                    item!(
+                        "undo-2",
+                        tr("Reopen closed tab"),
+                        "Ctrl+Shift+T",
+                        |t, w, cx| t.reopen_tab(w, cx)
+                    );
                 }
             }
             Menu::Web => {
                 item!(
                     "download",
                     if self.downloads.pending() {
-                        "Downloads · Waiting"
+                        tr("Downloads · Waiting")
                     } else {
-                        "Downloads"
+                        tr("Downloads")
                     },
                     "",
                     |t, w, cx| t.show_modal(Modal::Downloads, w, cx)
@@ -1388,40 +1603,47 @@ impl Desktop {
                     item!(
                         "bookmark",
                         if marked {
-                            "Edit bookmark…"
+                            tr("Edit bookmark…")
                         } else {
-                            "Bookmark this tab…"
+                            tr("Bookmark this tab…")
                         },
                         "Ctrl+D",
                         Self::bookmark_current
                     );
                 }
-                item!("history", "History", "Ctrl+H", |t, w, cx| t.show_modal(
+                item!("history", tr("History"), "Ctrl+H", |t, w, cx| t.show_modal(
                     Modal::History,
                     w,
                     cx
                 ));
-                item!("book-marked", "Bookmark manager", "", |t, w, cx| t
+                item!("book-marked", tr("Bookmark manager"), "", |t, w, cx| t
                     .show_modal(Modal::Bookmarks, w, cx));
                 bar!();
                 if !self.browser.closed.is_empty() {
-                    item!("undo-2", "Reopen closed tab", "Ctrl+Shift+T", |t, w, cx| t
-                        .reopen_tab(w, cx));
+                    item!(
+                        "undo-2",
+                        tr("Reopen closed tab"),
+                        "Ctrl+Shift+T",
+                        |t, w, cx| t.reopen_tab(w, cx)
+                    );
                 }
-                item!("plus", "New tab", "Ctrl+T", |t, w, cx| t.add_tab(w, cx));
+                item!("plus", tr("New tab"), "Ctrl+T", |t, w, cx| t.add_tab(w, cx));
                 if self
                     .browser
                     .current()
                     .is_some_and(|tab| !tab.url.is_empty())
                 {
-                    item!("copy", "Copy address", "", |t, _, cx| if let Some(tab) =
-                        t.browser.current()
-                    {
-                        clipboard(tab.url.clone(), cx)
-                    });
+                    item!(
+                        "copy",
+                        tr("Copy address"),
+                        "",
+                        |t, _, cx| if let Some(tab) = t.browser.current() {
+                            clipboard(tab.url.clone(), cx)
+                        }
+                    );
                     item!(
                         "external-link",
-                        "Open in browser",
+                        tr("Open in browser"),
                         "",
                         |t, _, cx| if let Some(tab) = t.browser.current()
                             && browser::allowed(&tab.url)
@@ -1429,30 +1651,34 @@ impl Desktop {
                             cx.open_url(&tab.url)
                         }
                     );
-                    item!("search", "Find in page", "Ctrl+F", Self::open_page_find);
+                    item!("search", tr("Find in page"), "Ctrl+F", Self::open_page_find);
                     item!(
                         "message-square",
-                        "Annotate this page",
+                        tr("Annotate this page"),
                         "Ctrl+Shift+.",
                         Self::toggle_annotation
                     );
-                    item!("camera", "Attach page screenshot", "", |t, w, cx| t
+                    item!("camera", tr("Attach page screenshot"), "", |t, w, cx| t
                         .begin_web_tool(browser::Intent::Screenshot, w, cx));
-                    item!("paperclip", "Add URL to chat", "", |t, w, cx| t
+                    item!("paperclip", tr("Add URL to chat"), "", |t, w, cx| t
                         .attach_url(w, cx));
                     bar!();
-                    item!("zoom-in", "Zoom in", "", |t, _, _| t.browser.scale(0.1));
-                    item!("zoom-out", "Zoom out", "", |t, _, _| t.browser.scale(-0.1));
-                    item!("scan", "Reset zoom", "", |t, _, _| t.browser.scale(0.));
+                    item!("zoom-in", tr("Увеличить"), "", |t, _, _| t
+                        .browser
+                        .scale(0.1));
+                    item!("zoom-out", tr("Уменьшить"), "", |t, _, _| t
+                        .browser
+                        .scale(-0.1));
+                    item!("scan", tr("Reset zoom"), "", |t, _, _| t.browser.scale(0.));
                 }
-                item!("x", "Close tab", "Ctrl+W", |t, w, cx| t.close_tab(
+                item!("x", tr("Close tab"), "Ctrl+W", |t, w, cx| t.close_tab(
                     t.browser.active,
                     w,
                     cx
                 ));
             }
             Menu::Limits => {
-                heading!("Usage");
+                heading!(tr("Использование"));
                 for limit in self.session.usage.windows.iter().flatten() {
                     let detail = usage::meter_row(limit, c, true);
                     children.push(detail.into_any_element());
@@ -1464,31 +1690,37 @@ impl Desktop {
                     }
                 }
                 bar!();
-                item!("chart-no-axes-column", "Manage usage", "", |t, w, cx| {
-                    t.show_modal(Modal::Settings, w, cx);
-                    t.select_page(settings::Page::Usage, cx)
-                });
-                item!("settings", "Settings", "Ctrl+,", |t, w, cx| t.show_modal(
-                    Modal::Settings,
-                    w,
-                    cx
-                ));
+                item!(
+                    "chart-no-axes-column",
+                    tr("Manage usage"),
+                    "",
+                    |t, w, cx| {
+                        t.show_modal(Modal::Settings, w, cx);
+                        t.select_page(settings::Page::Usage, cx)
+                    }
+                );
+                item!(
+                    "settings",
+                    tr("Настройки"),
+                    "Ctrl+,",
+                    |t, w, cx| t.show_modal(Modal::Settings, w, cx)
+                );
             }
             Menu::Usage => {
                 let (used, max) = self.chat().usage;
-                heading!("Context window");
+                heading!(tr("Context window"));
                 if !self.chat().info.branch.is_empty() {
-                    heading!(format!("Branch · {}", self.chat().info.branch));
+                    heading!(format!("{} · {}", tr("Branch"), self.chat().info.branch));
                 }
                 heading!(
                     if let Some(percent) = used.saturating_mul(100).checked_div(max) {
-                        format!("{percent}% used · {used} / {max}")
+                        format!("{} {percent}% · {used} / {max}", tr("Used"))
                     } else {
-                        "Available after the next turn".into()
+                        tr("Available after the next turn").into()
                     }
                 );
                 if self.chat().resumed {
-                    item!("minimize-2", "Compact context", "", |t, _, _| t
+                    item!("minimize-2", tr("Compact context"), "", |t, _, _| t
                         .session
                         .compact());
                 }
@@ -1508,43 +1740,49 @@ impl Desktop {
                     item!(
                         "pencil",
                         if row.editable() {
-                            "Edit message"
+                            tr("Edit message")
                         } else {
-                            "Preview message"
+                            tr("Preview message")
                         },
                         "",
                         move |t, w, cx| t.edit_queued_dialog(edit.clone(), w, cx)
                     );
                     if i > 0 {
-                        item!("arrow-up", "Move up", "", move |t, _, _| t
+                        item!("arrow-up", tr("Move up"), "", move |t, _, _| t
                             .session
                             .reorder_queued(&up, -1));
                     }
                     if i + 1 < self.chat().queue.rows.len() {
-                        item!("arrow-down", "Move down", "", move |t, _, _| t
+                        item!("arrow-down", tr("Move down"), "", move |t, _, _| t
                             .session
                             .reorder_queued(&down, 1));
                     }
                     bar!();
-                    item!("trash", "Remove from queue", "", move |t, _, _| t
+                    item!("trash", tr("Remove from queue"), "", move |t, _, _| t
                         .session
                         .remove_queued(&row));
                 }
             }
             Menu::Working => {
-                heading!("Current turn");
+                heading!(tr("Current turn"));
                 for (text, done) in &self.chat().plan {
                     heading!(format!("{}  {text}", if *done { "✓" } else { "○" }));
                 }
                 if self.chat().plan.is_empty() {
-                    heading!("Waiting for Codex");
+                    heading!(tr("Waiting for Codex"));
                 }
-                item!("square", "Stop", "Esc", |t, _, _| t
+                item!("square", tr("Stop"), "Esc", |t, _, _| t
                     .session
                     .stop(t.session.active.clone()));
             }
         }
-        let max_h = f32::min(total, height - 26.);
+        let max_h = if let Some(anchor) = add.or_else(|| {
+            (menu == Menu::ComposerAccess).then(|| self.composer_access_bounds.get()).flatten()
+        }) {
+            total.min(320.).min((f32::from(anchor.top()) - 16.).max(0.))
+        } else {
+            total.min(height - 26.)
+        };
         let (x, y) = self.menu_xy;
         let x = (x - 12.).clamp(6., (width - menu_w - 6.).max(6.));
         let y = if y + max_h + 16. < height {
@@ -1557,16 +1795,16 @@ impl Desktop {
         col()
             .id("popup-menu")
             .track_scroll(&self.menu_keys.scroll)
-            .absolute()
             .opacity(enter)
-            .left(px(x))
-            .top(px(y + dy * (1. - enter)))
+            .when(!matches!(menu, Menu::Add | Menu::ComposerAccess), |popup| {
+                popup.absolute().left(px(x)).top(px(y + dy * (1. - enter)))
+            })
             .w(px(menu_w))
             .max_h(px(max_h))
             .overflow_y_scroll()
             .rounded(px(14.))
             .border_1()
-            .border_color(rgb(c.badge))
+            .border_color(rgb(c.pop_border))
             .bg(rgb(c.pop))
             .p(px(5.))
             .shadow_lg()
@@ -1574,7 +1812,15 @@ impl Desktop {
             .text_color(rgb(c.fg))
             .occlude()
             .children(children)
-            .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+            .on_mouse_down_out(cx.listener(move |t, event: &MouseDownEvent, _, cx| {
+                let trigger = match menu {
+                    Menu::Add => t.composer_add_bounds.get(),
+                    Menu::ComposerAccess => t.composer_access_bounds.get(),
+                    _ => None,
+                };
+                if trigger.is_some_and(|bounds| bounds.contains(&event.position)) {
+                    return;
+                }
                 t.menu = None;
                 cx.notify()
             }))

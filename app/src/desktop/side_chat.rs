@@ -310,7 +310,7 @@ impl Desktop {
         self.focus_editor(w, cx);
         cx.notify()
     }
-    pub(super) fn side_view(&self, width: f32, c: Colors, cx: &mut Cx) -> Div {
+    pub(super) fn side_view(&self, width: f32, c: Colors, w: &Win, cx: &mut Cx) -> Div {
         let Some((key, chat)) = self.side_thread() else {
             return col().flex_1();
         };
@@ -340,7 +340,7 @@ impl Desktop {
                         .items_center()
                         .child(icon("messages-square", 25., c.muted))
                         .child(
-                            label("Side chat")
+                            label(tr("Side chat"))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_size(px(19.)),
                         )
@@ -359,7 +359,7 @@ impl Desktop {
             let slot = slot.clone();
             stream = stream.child(pill(
                 "side-earlier",
-                "Load earlier messages",
+                tr("Load earlier messages"),
                 false,
                 c,
                 cx,
@@ -402,6 +402,7 @@ impl Desktop {
                             )
                             .selectable(true)
                             .scrollable(false)
+                            .when(!self.prefs().light, chat_code_style)
                             .when(!self.motion.reduced, |v| {
                                 v.motion(
                                     gpui_component::text::TextViewMotion::default()
@@ -435,7 +436,7 @@ impl Desktop {
                                     .justify_center()
                                     .hover(move |s| s.bg(rgb(c.raised)))
                                     .child(icon("copy", 13., c.muted))
-                                    .tooltip(|w, cx| Tooltip::new("Copy message").build(w, cx)),
+                                    .tooltip(|w, cx| Tooltip::new(tr("Copy message")).build(w, cx)),
                                 )
                                 .child(
                                     tile(("side-to-chat", i), cx, move |t, w, cx| {
@@ -448,7 +449,7 @@ impl Desktop {
                                     .text_color(rgb(c.muted))
                                     .hover(move |s| s.bg(rgb(c.raised)))
                                     .child(icon("corner-up-left", 13., c.muted))
-                                    .child(label("Add to chat").text_size(px(12.5))),
+                                    .child(label(tr("Add to chat")).text_size(px(12.5))),
                                 ),
                         )
                 }
@@ -568,7 +569,11 @@ impl Desktop {
                 .rounded(px(22.))
                 .bg(rgb(c.compose))
                 .border_1()
-                .border_color(rgb(c.badge))
+                .border_color(rgb(if self.prefs().light {
+                    c.badge
+                } else {
+                    composer_border(false, self.side.input.focus_handle(cx).is_focused(w))
+                }))
                 .px(px(10.))
                 .pt(px(9.))
                 .pb(px(8.))
@@ -578,7 +583,7 @@ impl Desktop {
                             .xsmall()
                             .appearance(false)
                             .bordered(false)
-                            .aria_label("Side chat")
+                            .aria_label(tr("Side chat"))
                             .text_size(px(14.5 * z))
                             .line_height(px(22. * z)),
                     ),
@@ -613,14 +618,20 @@ impl Desktop {
                             .flex_shrink_0()
                             .rounded_full()
                             .justify_center()
-                            .bg(rgb(if enabled { c.fg } else { c.muted }))
+                            .bg(rgb(if enabled {
+                                c.fg
+                            } else if self.prefs().light {
+                                c.muted
+                            } else {
+                                0x6e6e74
+                            }))
                             .hover(|s| s.opacity(0.85))
                             .when(stop, |s| {
                                 s.child(div().size(px(9.)).rounded(px(1.5)).bg(rgb(c.raised)))
                             })
                             .when(!stop, |s| s.child(icon("arrow-up", 17., c.bg)))
                             .tooltip(move |w, cx| {
-                                Tooltip::new(if stop { "Stop" } else { "Send" }).build(w, cx)
+                                Tooltip::new(if stop { tr("Stop") } else { tr("Send") }).build(w, cx)
                             }),
                         ),
                 ),

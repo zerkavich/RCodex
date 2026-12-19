@@ -88,11 +88,15 @@ impl Scroll {
         } else {
             p.x = px(-value)
         }
+        let upward = p.y > self.handle.offset().y;
         self.handle.set_offset(p);
         if let Some(weak) = &self.chat {
-            let _ = weak.update(cx, |t0, _| {
+            let _ = weak.update(cx, |t0, cx| {
                 t0.width_anchor = None;
-                t0.session.chat_mut().auto_scroll = value + 1. >= t.maximum
+                t0.session.chat_mut().auto_scroll = !upward && value + 1. >= t.maximum;
+                if upward {
+                    t0.queue_earlier(cx);
+                }
             });
         }
         cx.notify(self.view)

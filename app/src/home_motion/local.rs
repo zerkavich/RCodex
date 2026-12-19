@@ -19,6 +19,14 @@ const PAYLOAD: [(&str, &str); 2] = [
     ),
 ];
 pub(super) fn resources() -> Vec<PathBuf> {
+    codex_resources()
+        .into_iter()
+        .map(|path| path.join("webview.asar"))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+pub(crate) fn codex_resources() -> Vec<PathBuf> {
     let name = "OpenAI.Codex_2p2nqsd0c76g0"
         .encode_utf16()
         .chain([0])
@@ -69,11 +77,7 @@ pub(super) fn resources() -> Vec<PathBuf> {
             let Some(end) = path.iter().position(|&x| x == 0) else {
                 continue;
             };
-            let archive = PathBuf::from(OsString::from_wide(&path[..end]))
-                .join(r"app\resources\webview.asar");
-            if archive.is_file() {
-                files.push(archive)
-            }
+            files.push(PathBuf::from(OsString::from_wide(&path[..end])).join(r"app\resources"));
         }
         files
     }

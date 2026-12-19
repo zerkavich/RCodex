@@ -15,18 +15,18 @@ impl Scope {
     const ALL: [Self; 4] = [Self::All, Self::Chats, Self::Actions, Self::Files];
     fn label(self) -> &'static str {
         match self {
-            Self::All => "All",
-            Self::Chats => "Chats",
-            Self::Actions => "Actions",
-            Self::Files => "Files",
+            Self::All => tr("All"),
+            Self::Chats => tr("Chats"),
+            Self::Actions => tr("Actions"),
+            Self::Files => tr("Files"),
         }
     }
     fn placeholder(self) -> &'static str {
         match self {
-            Self::All => "Search",
-            Self::Chats => "Search chats",
-            Self::Actions => "Search actions",
-            Self::Files => "Search files",
+            Self::All => tr("Search"),
+            Self::Chats => tr("Search chats"),
+            Self::Actions => tr("Search actions"),
+            Self::Files => tr("Search files"),
         }
     }
 }
@@ -373,9 +373,9 @@ impl Desktop {
                 let label = if command == Command::Pin
                     && self.prefs().pinned.contains(&self.session.active)
                 {
-                    "Unpin chat"
+                    tr("Unpin chat")
                 } else {
-                    label
+                    tr(label)
                 };
                 let Some(rank) = score(label, &q) else {
                     continue;
@@ -389,9 +389,9 @@ impl Desktop {
                         hotkey,
                         icon,
                         group: if all && q.is_empty() {
-                            "Quick actions"
+                            tr("Quick actions")
                         } else {
-                            "Actions"
+                            tr("Actions")
                         },
                     },
                 ))
@@ -404,9 +404,9 @@ impl Desktop {
         }
         if all || self.scope == Scope::Chats {
             let group = if q.is_empty() {
-                "Recent chats"
+                tr("Recent chats")
             } else {
-                "Chats"
+                tr("Chats")
             };
             let limit = if all {
                 if q.is_empty() { 5 } else { 10 }
@@ -465,7 +465,7 @@ impl Desktop {
             if all && seen.len() == limit {
                 hits.push(Hit {
                     action: ResultAction::Do(Command::SearchChats),
-                    label: "Show all chats".into(),
+                    label: tr("Show all chats").into(),
                     info: String::new(),
                     hotkey: "",
                     icon: "chevron-right",
@@ -482,7 +482,7 @@ impl Desktop {
             {
                 hits.push(Hit {
                     action: ResultAction::More,
-                    label: "Load more chats".into(),
+                    label: tr("Load more chats").into(),
                     info: String::new(),
                     hotkey: "",
                     icon: "chevron-down",
@@ -499,7 +499,7 @@ impl Desktop {
                         label,
                         info: browser::host(&tab.url),
                         hotkey: "",
-                        group: "Browser tabs",
+                        group: tr("Browser tabs"),
                         icon: "globe",
                     })
                 }
@@ -512,20 +512,20 @@ impl Desktop {
                 if !all {
                     hits.push(Hit {
                         action: ResultAction::Do(Command::Picker),
-                        label: "Choose a folder to search files".into(),
+                        label: tr("Choose a folder to search files").into(),
                         info: String::new(),
                         hotkey: "",
-                        group: "Files",
+                        group: tr("Files"),
                         icon: "folder-open",
                     })
                 }
             } else if q.is_empty() {
                 hits.push(Hit {
                     action: ResultAction::Do(Command::Files),
-                    label: "Browse project files".into(),
+                    label: tr("Browse project files").into(),
                     info: self.session.projects.label(dir),
                     hotkey: "Ctrl+Shift+E",
-                    group: "Files",
+                    group: tr("Files"),
                     icon: "folder",
                 })
             } else if lookup.root == *dir && lookup.query.to_lowercase() == q {
@@ -534,7 +534,7 @@ impl Desktop {
                         action: ResultAction::File(path.clone()),
                         label: file_name(rel),
                         info: rel.clone(),
-                        group: "Files",
+                        group: tr("Files"),
                         icon: "file-text",
                         hotkey: "",
                     })
@@ -542,9 +542,9 @@ impl Desktop {
                 if all && lookup.files.len() > 6 {
                     hits.push(Hit {
                         action: ResultAction::Do(Command::SearchFiles),
-                        label: "Show all files".into(),
+                        label: tr("Show all files").into(),
                         info: String::new(),
-                        group: "Files",
+                        group: tr("Files"),
                         icon: "chevron-right",
                         hotkey: "Ctrl+P",
                     })
@@ -586,7 +586,7 @@ impl Desktop {
         {
             clipboard(code, cx)
         } else {
-            self.session.banner = Some("No complete code block in the loaded messages.".into())
+            self.session.banner = Some(tr("No complete code block in the loaded messages.").into())
         }
     }
     pub(super) fn copy_link(&self, cx: &mut Cx) {
@@ -764,11 +764,11 @@ impl Desktop {
         let mut prev = "";
         if hits.is_empty() {
             let msg = if loading {
-                "Searching…"
+                tr("Searching…")
             } else if self.scope == Scope::Files && self.session.matches.error.is_some() {
-                "Unable to search files. Try again"
+                tr("Unable to search files. Try again")
             } else {
-                "No results"
+                tr("No results")
             };
             results = results.child(
                 col()
@@ -845,7 +845,7 @@ impl Desktop {
                     Input::new(&self.query)
                         .appearance(false)
                         .bordered(false)
-                        .aria_label("Search chats, actions, and project files")
+                        .aria_label(tr("Search chats, actions, and project files"))
                         .text_size(px(17.)),
                 ),
             )
@@ -871,7 +871,7 @@ impl Desktop {
             .child("↑ ↓   Navigate")
             .child("↵   Select")
             .child(space())
-            .child("Tab   Switch search");
+            .child(tr("Tab   Switch search"));
         let card = col()
             .id("palette-card")
             .relative()

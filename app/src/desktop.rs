@@ -1,5 +1,6 @@
 use crate::{
     browser::{self, Browser, WebEvent},
+    i18n::{UiLanguage, tr},
     model::*,
     session::Session,
     transport::{DATA, DEFAULT_PROJECT},
@@ -49,6 +50,8 @@ mod goals;
 mod integrations;
 mod layout_controls;
 mod media;
+mod megabuild;
+mod profile_picker;
 mod menus;
 mod multi_window;
 mod new_tab;
@@ -59,6 +62,7 @@ mod panels;
 mod plan;
 mod prediction;
 mod project_editor;
+mod reasoning_picker;
 mod queue;
 mod resources;
 mod review;
@@ -116,8 +120,11 @@ enum Menu {
     Title,
     Add,
     Access,
+    ComposerAccess,
     ConfirmFull,
     Models,
+    Reasoning,
+    ReasoningModels,
     Speed,
     Effort,
     Panels,
@@ -163,7 +170,6 @@ enum Modal {
     Plugins,
     Rename,
     Profile,
-    DotName,
     About,
     Project,
     Close,
@@ -200,6 +206,12 @@ pub struct Desktop {
     toast: Option<(u64, String)>,
     toast_seq: u64,
     meter: usage::Meter,
+    hud: megabuild::Hud,
+    profile_picker: profile_picker::Picker,
+    reasoning_picker: reasoning_picker::Picker,
+    composer_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    composer_add_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    composer_access_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     motion: animation::Motion,
     home: welcome::Mark,
     scope: palette::Scope,
@@ -268,8 +280,11 @@ pub struct Desktop {
     prev_view: (f32, f32),
     width_anchor: Option<(usize, Pixels)>,
     earlier_anchor: Option<Pixels>,
+    earlier_debounce: Option<Task<()>>,
     web_zoom: bool,
     wide_projects: bool,
+    world_names: chrome::WorldNames,
+    repeated_titles: HashSet<String>,
     expanded: HashSet<String>,
     timestamp: u64,
     click_xy: (f32, f32),
@@ -281,15 +296,15 @@ pub struct Desktop {
     dictation: dictation::Dictation,
 }
 impl Desktop {
-    pub fn new(window: &mut Win, cx: &mut Cx) -> Self {
+    pub fn new(window: &mut Win, cx: &mut Cx, profile: crate::transport::Profile) -> Self {
         #[cfg(debug_assertions)]
         let (session, rx) = if std::env::args().any(|a| a == "--qa") {
             crate::qa::fixture()
         } else {
-            Session::new()
+            Session::new(profile)
         };
         #[cfg(not(debug_assertions))]
-        let (session, rx) = Session::new();
+        let (session, rx) = Session::new(profile);
         Self::from_session(window, cx, (session, rx), None)
     }
     fn from_session(
@@ -299,10 +314,11 @@ impl Desktop {
         opening: Option<Option<String>>,
     ) -> Self {
         let secondary = opening.is_some();
+        crate::i18n::set(session.prefs.ui_language);
         let send_enter = session.prefs.send_enter;
         let editor = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder("Work with Codex")
+                .placeholder(tr("Работайте с Codex"))
                 .auto_grow(1, 9)
                 .submit_on_enter(send_enter)
         });
@@ -313,12 +329,12 @@ impl Desktop {
                 .submit_on_enter(false)
         });
         let address = cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder("Search or enter URL");
+            let mut input = InputState::new(window, cx).placeholder(tr("Search or enter URL"));
             input.set_text_align(TextAlign::Center, cx);
             input
         });
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search chats"));
-        let answer = cx.new(|cx| InputState::new(window, cx).placeholder("Type an answer"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Поиск по чатам")));
+        let answer = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Введите ответ")));
         let (tx, web_rx) = async_channel::unbounded();
         let mut this = Self {
             #[cfg(debug_assertions)]
@@ -337,6 +353,12 @@ impl Desktop {
             toast: None,
             toast_seq: 0,
             meter: Default::default(),
+            hud: megabuild::Hud::new(window, cx),
+            profile_picker: profile_picker::Picker::new(window, cx),
+            reasoning_picker: Default::default(),
+            composer_bounds: Default::default(),
+            composer_add_bounds: Default::default(),
+            composer_access_bounds: Default::default(),
             motion: Default::default(),
             home: Default::default(),
             scope: Default::default(),
@@ -350,7 +372,7 @@ impl Desktop {
             query,
             address,
             answer,
-            file_filter: cx.new(|c| InputState::new(window, c).placeholder("Filter files…")),
+            file_filter: cx.new(|c| InputState::new(window, c).placeholder(tr("Filter files…"))),
             focus: cx.focus_handle(),
             term_focus: cx.focus_handle(),
             session_generation: 0,
@@ -402,8 +424,11 @@ impl Desktop {
             prev_view: (0., 0.),
             width_anchor: None,
             earlier_anchor: None,
+            earlier_debounce: None,
             web_zoom: false,
             wide_projects: false,
+            world_names: Default::default(),
+            repeated_titles: Default::default(),
             expanded: HashSet::new(),
             timestamp: 0,
             click_xy: (0., 0.),
@@ -445,6 +470,10 @@ impl Desktop {
         this.bind(web_rx, window, cx);
         this.bind_replies(window, cx);
         this.bind_revision(window, cx);
+        for handle in [this.editor.focus_handle(cx), this.side.input.focus_handle(cx)] {
+            cx.on_focus_in(&handle, window, |_, _, cx| cx.notify()).detach();
+            cx.on_focus_out(&handle, window, |_, _, _, cx| cx.notify()).detach();
+        }
         this.sync_editor(window, cx);
         this.focus_editor(window, cx);
         if !this.session.is_new() {
@@ -490,6 +519,9 @@ impl Desktop {
                         let had_account = this.session.account_loaded;
                         let count = this.session.chat().messages.len();
                         let at_end = this.at_end();
+                        if this.earlier_anchor.is_some() && this.chat().loading {
+                            this.earlier_anchor = Some(this.chat_scroll.max_offset().y + this.chat_scroll.offset().y);
+                        }
                         for v in batch {
                             this.session.event(v)
                         }
@@ -955,7 +987,7 @@ impl Desktop {
                             }
                             WebEvent::LocalLink(source, href) => {
                                 if this.session.active == source && this.modal.is_none() {
-                                    this.follow_local(&href, w, cx)
+                                    this.follow_chat_link(&href, w, cx)
                                 }
                             }
                             WebEvent::New(url) => {
@@ -1001,6 +1033,8 @@ impl Desktop {
                         this.peer_preferences(w, cx);
                         this.timestamp += 1;
                         if this.checkpoint()
+                            || (this.prefs().show_context || this.hud.open())
+                                && this.timestamp % 4 == 0
                             || this.dictation.recording.is_some()
                             || this.session.chats.values().any(Chat::busy)
                             || this.session.prefs.show_times && this.timestamp % 60 == 0
@@ -1205,6 +1239,8 @@ impl Desktop {
         }
         self.chat_scroll = ScrollHandle::new();
         self.earlier_anchor = None;
+        self.earlier_debounce = None;
+        self.profile_picker.close_menu();
         self.width_anchor = None;
         self.prev_view = (0., 0.);
         if self.chat().auto_scroll {
@@ -1269,6 +1305,29 @@ impl Desktop {
         } else {
             self.width_anchor = None
         }
+    }
+    fn queue_earlier(&mut self, cx: &mut Cx) {
+        if !self.session.ready || self.chat().loading || self.chat().history_error.is_some()
+            || (self.chat().older.is_none() && self.chat().messages.len() <= self.visible_messages)
+            || self.chat_scroll.offset().y < px(-100.)
+        {
+            return;
+        }
+        self.earlier_debounce = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(Duration::from_millis(120)).await;
+            let _ = weak.update(cx, |this, cx| {
+                this.earlier_debounce = None;
+                if this.chat_scroll.offset().y >= px(-100.)
+                    && !this.chat().loading && this.chat().history_error.is_none()
+                {
+                    let start = this.chat().messages.len().saturating_sub(this.visible_messages);
+                    if start > 0 || this.chat().older.is_some() {
+                        this.load_earlier(start);
+                        cx.notify();
+                    }
+                }
+            });
+        }));
     }
     fn load_earlier(&mut self, start: usize) {
         self.earlier_anchor = Some(self.chat_scroll.max_offset().y + self.chat_scroll.offset().y);
@@ -1367,7 +1426,7 @@ impl Desktop {
         if self.session.client.multiple() && self.session.ready {
             self.session.refresh(true);
             self.session.banner = Some(
-                "Windows share the connection. Close other windows to restart the server.".into(),
+                "Окна используют одно подключение. Закройте остальные окна, чтобы переподключиться.".into(),
             );
             cx.notify();
             return;

@@ -21,7 +21,7 @@ impl Editor {
         } else if self.draft.before.is_some() {
             "Edit project"
         } else {
-            "Create project"
+            tr("Create project")
         }
     }
     pub fn initial_name(&self) -> String {
@@ -262,7 +262,7 @@ impl Desktop {
             );
         if index == 0 {
             r=r.child(row().id("primary-source").h(px(23.)).rounded_full().bg(rgb(c.badge)).px(px(9.))
-                .text_color(rgb(c.subtle)).text_size(px(12.)).child("Primary")
+                .text_color(rgb(c.subtle)).text_size(px(12.)).child(tr("Primary"))
                 .tooltip(|w,cx|Tooltip::new("Codex looks in the primary folder for AGENTS.md, config.toml, and skill files").build(w,cx)))
         } else if !busy {
             r = r.child(
@@ -317,7 +317,7 @@ impl Desktop {
             body=body.child(div().child(format!("Remove “{name}” from your local Codex project list? Your folders will stay on disk.")));
             if !busy {
                 footer = footer
-                    .child(pill("back-project", "Cancel", false, c, cx, |t, w, cx| {
+                    .child(pill("back-project", tr("Cancel"), false, c, cx, |t, w, cx| {
                         t.project_editor.confirming = false;
                         t.project_editor.issue = None;
                         t.query.update(cx, |q, c| q.focus(w, c))
@@ -384,7 +384,7 @@ impl Desktop {
                 if editor.scratch {
                     let name = self.query.read(cx).value().trim().to_owned();
                     let preview = if name.is_empty() {
-                        "Project name"
+                        tr("Project name")
                     } else {
                         &name
                     };
@@ -477,7 +477,7 @@ impl Desktop {
                 footer = footer
                     .child(pill(
                         "project-cancel",
-                        "Cancel",
+                        tr("Cancel"),
                         false,
                         c,
                         cx,
@@ -486,7 +486,7 @@ impl Desktop {
                     .child(
                         pill(
                             "project-save",
-                            if editing { "Save" } else { "Create project" },
+                            if editing { tr("Save") } else { tr("Create project") },
                             true,
                             c,
                             cx,

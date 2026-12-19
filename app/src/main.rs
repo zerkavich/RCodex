@@ -3,6 +3,8 @@ mod assets;
 mod browser;
 mod desktop;
 mod home_motion;
+use codex_rust::hud;
+mod i18n;
 mod keymap;
 mod model;
 mod motion;
@@ -21,6 +23,7 @@ mod workspace;
 use gpui::{App, AppContext, Bounds, TaskExt, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, Theme, ThemeMode, TitleBar};
 use std::{env, fs, time::Instant};
+use transport::Profile;
 
 fn app_identity(preview: bool) -> (&'static str, &'static str) {
     if cfg!(debug_assertions) && preview {
@@ -31,6 +34,13 @@ fn app_identity(preview: bool) -> (&'static str, &'static str) {
 }
 
 fn main() {
+    let profile = match megabuild_profile(env::args().skip(1)) {
+        Ok(profile) => profile,
+        Err(err) => {
+            startup_error(&err.to_string());
+            return;
+        }
+    };
     if let Err(err) = transport::setup_dirs() {
         startup_error(&err.to_string());
         return;
@@ -47,11 +57,11 @@ fn main() {
         let _ = fs::write(format!(r"{}\last-error.txt", transport::DATA), &msg);
     }));
     if env::args().any(|a| a == "--diagnose") {
-        std::process::exit(if diagnose() { 0 } else { 1 });
+        std::process::exit(if diagnose(profile) { 0 } else { 1 });
     }
     gpui_platform::application()
         .with_assets(assets::Icons)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             let preview = cfg!(debug_assertions) && env::args().any(|v| v == "--qa");
             let (app_id, title) = app_identity(preview);
             cx.set_app_identity(app_id, title);
@@ -145,7 +155,7 @@ fn main() {
                     qa::place_behind(window);
                 }
                 window.set_window_title(title);
-                let view = cx.new(|cx| desktop::Desktop::new(window, cx));
+                let view = cx.new(|cx| desktop::Desktop::new(window, cx, profile.clone()));
                 cx.new(|cx| Root::new(view, window, cx))
             })
             .detach_and_log_err(cx);
@@ -153,6 +163,24 @@ fn main() {
                 cx.activate(true);
             }
         });
+}
+fn megabuild_profile(args: impl IntoIterator<Item = String>) -> anyhow::Result<Profile> {
+    let mut args = args.into_iter();
+    let mut selected = None;
+    while let Some(arg) = args.next() {
+        let value = if arg == "--megabuild-profile" {
+            args.next()
+                .ok_or_else(|| anyhow::anyhow!("Missing connection profile name."))?
+        } else if let Some(value) = arg.strip_prefix("--megabuild-profile=") {
+            value.into()
+        } else {
+            continue;
+        };
+        if selected.replace(Profile::parse(&value)?).is_some() {
+            anyhow::bail!("Specify only one connection profile.");
+        }
+    }
+    Ok(selected.unwrap_or_default())
 }
 fn startup_error(err: &str) {
     use windows::{
@@ -169,8 +197,8 @@ fn startup_error(err: &str) {
     }
 }
 // Exercise the same client as the GUI without sending a prompt or modifying any thread.
-fn diagnose() -> bool {
-    let (mut session, rx) = session::Session::new();
+fn diagnose(profile: Profile) -> bool {
+    let (mut session, rx) = session::Session::new(profile);
     let start = Instant::now();
     let mut requested = false;
     loop {
@@ -206,4 +234,19 @@ fn diagnose() -> bool {
         serde_json::to_string_pretty(&diag).unwrap(),
     );
     pass
+}
+
+#[cfg(test)]
+#[test]
+fn parses_megabuild_profile() {
+    let parse = |args: &[&str]| megabuild_profile(args.iter().map(|s| s.to_string()));
+    assert_eq!(parse(&["--diagnose"]).unwrap(), Profile::Daily);
+    assert_eq!(
+        parse(&["--megabuild-profile", "broke"]).unwrap(),
+        Profile::Broke
+    );
+    assert_eq!(parse(&["--megabuild-profile=work"]).unwrap(), Profile::Work);
+    assert!(parse(&["--megabuild-profile"]).is_err());
+    assert!(parse(&["--megabuild-profile", "other"]).is_err());
+    assert!(parse(&["--megabuild-profile=daily", "--megabuild-profile=work"]).is_err());
 }

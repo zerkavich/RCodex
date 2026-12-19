@@ -1,6 +1,6 @@
 use super::*;
-use crate::model::Role;
 use crate::model::agents::{Status, Worker};
+use crate::model::{Role, is_work_step, is_worker_step};
 
 fn preview(text: &str) -> String {
     static MARKS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -20,42 +20,65 @@ fn subtitle(worker: &Worker) -> String {
     }
     detail.join("  ·  ")
 }
-fn tint(status: Status, c: Colors) -> u32 {
-    match status {
-        Status::Working => c.purple,
-        Status::Waiting => 0xd79a42,
-        Status::Done => c.good,
-        Status::Failed => c.bad,
-        _ => c.muted,
-    }
+fn agent_icon(name: &str, c: Colors) -> Div {
+    let palette = [c.purple, 0x60a5fa, 0xd79a42, 0x2ab5a2, 0xd984b5, 0x929cff];
+    let shapes = ["●", "✿", "✦", "◆"];
+    let hash = name.bytes().fold(0usize, |hash, byte| {
+        hash.wrapping_mul(31).wrapping_add(usize::from(byte))
+    });
+    row()
+        .size(px(14.))
+        .justify_center()
+        .flex_shrink_0()
+        .text_size(px(14.))
+        .line_height(px(14.))
+        .text_color(rgb(palette[hash % palette.len()]))
+        .child(shapes[(hash / palette.len()) % shapes.len()])
 }
+
+pub(super) fn worker_icons(desktop: &Desktop, items: &[&Message], c: Colors) -> Div {
+    let mut seen = std::collections::HashSet::new();
+    row().flex_shrink_0().children(
+        items
+            .iter()
+            .flat_map(|item| &item.workers)
+            .filter(|worker| seen.insert(worker.id.as_str()))
+            .take(3)
+            .map(|worker| agent_icon(&desktop.worker_display_title(worker), c)),
+    )
+}
+
 impl Desktop {
-    fn indicator(&self, status: Status, idx: usize, c: Colors) -> Div {
-        let color = tint(status, c);
-        let name = match status {
-            Status::Working => "loader-circle",
-            Status::Waiting => "clock-3",
-            Status::Done => "check",
-            Status::Failed => "circle-alert",
-            Status::Interrupted => "pause",
-            Status::Closed => "circle-x",
-        };
-        let glyph = icon(name, 15., color);
-        let holder = row().w(px(19.)).h(px(19.)).justify_center().flex_shrink_0();
-        if status == Status::Working && !self.motion.reduced {
-            holder.child(
-                glyph.with_animation(
-                    ("worker-busy", idx),
-                    Animation::new(Duration::from_millis(1200))
-                        .repeat_synced()
-                        .with_max_fps(30.),
-                    |v, t| v.with_transformation(Transformation::rotate(percentage(t))),
-                ),
-            )
-        } else {
-            holder.child(glyph)
-        }
+    pub(super) fn activity_title(&self, item: &Message) -> String {
+        crate::i18n::activity_title_with(item, |worker| self.worker_display_title(worker))
     }
+
+    pub(super) fn worker_display_title(&self, worker: &Worker) -> String {
+        let label = self
+            .chat()
+            .messages
+            .iter()
+            .rev()
+            .flat_map(|item| &item.workers)
+            .filter(|event| event.id == worker.id && !event.name.trim().is_empty());
+        let mut path_label = None;
+        for event in label {
+            if !event.name_from_path {
+                return crate::i18n::worker_title(event);
+            }
+            if path_label.is_none() {
+                path_label = Some(event);
+            }
+        }
+        let current = self
+            .session
+            .workers
+            .agents
+            .iter()
+            .find(|agent| agent.id == worker.id);
+        crate::i18n::worker_title(path_label.or(current).unwrap_or(worker))
+    }
+
     pub(super) fn worker_message(&self, m: &Message, i: usize, width: f32, cx: &mut Cx) -> Div {
         let target = if m.workers.len() == 1 {
             Some(m.workers[0].id.clone())
@@ -64,12 +87,6 @@ impl Desktop {
         };
         let c = self.colors();
         let z = self.prefs().zoom;
-        let symbols = m
-            .workers
-            .iter()
-            .take(4)
-            .enumerate()
-            .map(|(j, v)| self.indicator(v.status, i * 8 + j + 1_000_000, c));
         col().w(px(width)).mb(px(12. * z)).flex_shrink_0().child(
             tile(("worker-item", i), cx, move |t, w, cx| {
                 t.open_panel(Panel::Agents, w, cx);
@@ -82,12 +99,28 @@ impl Desktop {
             .rounded(px(8.))
             .gap(px(8.))
             .text_color(rgb(c.muted))
-            .hover(move |s| s.bg(rgb(c.hover)).text_color(rgb(c.fg)))
-            .child(icon("users-round", 14., c.muted))
-            .child(label(m.text.clone()).flex_1().text_size(px(14. * z)))
-            .child(row().children(symbols))
-            .child(icon("chevron-right", 13., c.muted))
-            .tooltip(|w, cx| Tooltip::new("View subagents").build(w, cx)),
+            .hover(move |s| s.bg(rgb(c.hover)))
+            .child(if m.worker_action.as_deref() == Some("Waited for {}") {
+                row()
+                    .size(px(19.))
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(icon("clock", 14., c.muted))
+            } else if crate::model::is_worker_message(m) {
+                row()
+                    .size(px(19.))
+                    .justify_center()
+                    .flex_shrink_0()
+                    .child(icon("message-square", 14., c.muted))
+            } else {
+                worker_icons(self, &[m], c)
+            })
+            .child(
+                label(self.activity_title(m))
+                    .flex_1()
+                    .text_size(px(14. * z)),
+            )
+            .tooltip(|w, cx| Tooltip::new(tr("View subagents")).build(w, cx)),
         )
     }
     pub(super) fn workers_back(&mut self, w: &mut Win, cx: &mut Cx) {
@@ -162,13 +195,16 @@ impl Desktop {
                 .enumerate()
                 .filter(|(_, w)| w.status.active() == active)
                 .collect::<Vec<_>>();
-            if group.is_empty() && !active {
+            if group.is_empty() {
                 continue;
             }
-            let summary = format!(
-                "{}  ·  {}",
-                if active { "Active" } else { "Done" },
-                group.len()
+            let summary = crate::i18n::message(
+                if active {
+                    "Active · {}"
+                } else {
+                    "Completed · {}"
+                },
+                group.len(),
             );
             panel = panel.child(
                 row()
@@ -182,32 +218,24 @@ impl Desktop {
                     .child(label(summary))
                     .child(space())
                     .when(active && count_waiting > 0, |v| {
-                        v.child(label(format!("{count_waiting} waiting")).text_size(px(12.)))
+                        v.child(
+                            label(crate::i18n::message("Waiting · {}", count_waiting))
+                                .text_size(px(12.)),
+                        )
                     }),
             );
-            if group.is_empty() {
-                panel = panel.child(
-                    label(if board.loading {
-                        "Loading subagents…"
-                    } else {
-                        "No active subagents"
-                    })
-                    .px(px(8.))
-                    .py(px(4.))
-                    .text_size(px(13.))
-                    .text_color(rgb(c.muted))
-                    .flex_shrink_0(),
-                )
-            }
             for (index, worker) in group {
                 let id = worker.id.clone();
-                let detail = subtitle(worker);
                 let when = if worker.updated > 0 {
-                    short_time(worker.updated)
+                    let elapsed = short_time(worker.updated);
+                    if elapsed.starts_with(|ch: char| ch.is_ascii_digit()) {
+                        format!("-{elapsed}")
+                    } else {
+                        elapsed
+                    }
                 } else {
                     String::new()
                 };
-                let status = worker.status;
                 let latest = if worker.answer.is_empty() {
                     &worker.task
                 } else {
@@ -219,69 +247,66 @@ impl Desktop {
                     })
                     .w_full()
                     .flex_shrink_0()
-                    .p(px(15.))
-                    .rounded(px(22.))
-                    .border_1()
-                    .border_color(rgb(c.border))
-                    .bg(rgb(if self.prefs().light {
-                        0xfafafa
-                    } else {
-                        0x212223
-                    }))
-                    .shadow_sm()
-                    .hover(move |v| v.bg(rgb(c.raised)))
+                    .px(px(8.))
+                    .py(px(5.))
+                    .gap(px(7.))
+                    .items_start()
+                    .rounded(px(8.))
+                    .hover(move |v| v.bg(rgb(c.hover)))
+                    .child(agent_icon(&self.worker_display_title(&worker), c))
                     .child(
                         col()
-                            .w_full()
-                            .gap(px(6.))
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
                             .child(
                                 row()
-                                    .gap(px(7.))
-                                    .child(self.indicator(status, index, c))
+                                    .gap(px(6.))
                                     .child(
-                                        label(worker.title())
-                                            .text_size(px(14.))
+                                        label(self.worker_display_title(worker))
+                                            .text_size(px(13.))
                                             .font_weight(FontWeight::MEDIUM)
                                             .flex_1(),
                                     )
                                     .when(!when.is_empty(), |s| {
                                         s.child(
                                             label(when)
+                                                .flex_shrink_0()
                                                 .text_color(rgb(c.muted))
-                                                .text_size(px(11.8)),
+                                                .text_size(px(11.5)),
                                         )
-                                    })
-                                    .child(icon("chevron-right", 13., c.muted)),
+                                    }),
                             )
                             .when(!latest.is_empty(), |v| {
                                 v.child(
-                                    div()
-                                        .max_h(px(42.))
-                                        .overflow_hidden()
-                                        .text_size(px(13.5))
-                                        .text_color(rgb(c.subtle))
-                                        .line_height(px(20.))
-                                        .child(preview(latest)),
+                                    label(preview(latest))
+                                        .min_w_0()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(c.muted)),
                                 )
-                            })
-                            .child(
-                                row()
-                                    .gap(px(8.))
-                                    .text_size(px(12.))
-                                    .child(label(status.label()).text_color(rgb(tint(status, c))))
-                                    .child(space())
-                                    .child(label(detail).text_color(rgb(c.muted))),
-                            ),
+                            }),
                     ),
                 )
             }
+        }
+        if board.agents.is_empty() {
+            panel = panel.child(
+                label(tr(if board.loading {
+                    "Loading subagents…"
+                } else {
+                    "No subagents"
+                }))
+                .px(px(8.))
+                .text_size(px(13.))
+                .text_color(rgb(c.muted)),
+            );
         }
         if let Some(error) = &board.error {
             panel = panel.child(
                 div()
                     .text_size(px(13.))
                     .text_color(rgb(c.muted))
-                    .child(error.clone()),
+                    .child(tr(error).to_owned()),
             )
         }
         col().w_full().flex_1().child(panel)
@@ -297,23 +322,26 @@ impl Desktop {
             .overflow_y_scroll()
             .p(px(18.))
             .gap(px(16.));
-        let status = worker.status;
         let timeline = &board.timeline;
+        let status = worker.status;
         let details = subtitle(worker);
-        feed = feed.child(
-            row()
-                .w_full()
-                .gap(px(5.))
-                .text_size(px(12.8))
-                .flex_shrink_0()
-                .child(self.indicator(status, 0, c))
-                .child(label(status.label()).text_color(rgb(tint(status, c))))
-                .child(space())
-                .child(label(details).text_color(rgb(c.muted))),
-        );
+        let details = if details.is_empty() {
+            worker.role.clone()
+        } else {
+            details
+        };
+        let final_answer = (!worker.status.active())
+            .then(|| {
+                timeline.messages.iter().rposition(|item| {
+                    item.role == Role::Agent
+                        && !item.text.trim().is_empty()
+                        && (worker.answer.is_empty() || item.text.trim() == worker.answer.trim())
+                })
+            })
+            .flatten();
         if timeline.loading {
             feed = feed.child(
-                label("Loading messages…")
+                label(tr("Loading messages…"))
                     .text_size(px(13.))
                     .text_color(rgb(c.muted)),
             )
@@ -323,13 +351,13 @@ impl Desktop {
                 div()
                     .text_color(rgb(c.muted))
                     .text_size(px(13.))
-                    .child(error.clone()),
+                    .child(tr(error).to_owned()),
             )
         }
         if timeline.older.is_some() && !timeline.loading {
             feed = feed.child(row().justify_center().child(pill(
                 "worker-older",
-                "Load earlier messages",
+                tr("Load earlier messages"),
                 false,
                 c,
                 cx,
@@ -342,17 +370,20 @@ impl Desktop {
                     .w_full()
                     .gap(px(6.))
                     .flex_shrink_0()
-                    .child(label("Task").text_size(px(12.5)).text_color(rgb(c.muted)))
+                    .child(
+                        label(tr("Task"))
+                            .text_size(px(12.5))
+                            .text_color(rgb(c.muted)),
+                    )
                     .child(gpui_base::SelectableText::new(
                         "worker-task",
                         worker.task.clone(),
                     )),
             )
         }
-        for (i, item) in timeline.messages.iter().enumerate() {
-            if item.text.is_empty() {
-                continue;
-            }
+        for range in timeline_runs(&timeline.messages, 0, self.prefs().show_work) {
+            let i = range.start;
+            let item = &timeline.messages[i];
             let mut block = col()
                 .w(px(body_width))
                 .gap(px(4.))
@@ -365,7 +396,7 @@ impl Desktop {
                         worker,
                         &item.text,
                         Some(&item.id),
-                        i,
+                        (i, final_answer == Some(i)),
                         c,
                         cx,
                     ))
@@ -382,76 +413,72 @@ impl Desktop {
                             .child(typography::user_message(("worker-user", i), &item.text)),
                     )
                 }
-                _ => {
-                    let expanded = timeline.expanded.contains(&item.id);
-                    let id = item.id.clone();
-                    let body = if item.role == Role::Reasoning {
-                        &item.text
-                    } else {
-                        &item.detail
-                    };
-                    block = block.child(
-                        tile(("worker-activity", i), cx, move |t, _, _| {
-                            let open = &mut t.session.workers.timeline.expanded;
-                            if !open.remove(&id) {
-                                open.insert(id.clone());
-                            }
-                        })
-                        .gap(px(7.))
-                        .w_full()
-                        .text_size(px(13.))
-                        .text_color(rgb(if item.failed { c.bad } else { c.muted }))
-                        .child(icon(
-                            if item.role == Role::Reasoning {
-                                "brain"
-                            } else if item.edits.is_some() {
-                                "file-pen-line"
-                            } else {
-                                "square-terminal"
-                            },
-                            14.,
-                            c.muted,
-                        ))
-                        .child(
-                            label(if item.role == Role::Reasoning {
-                                "Thinking".to_string()
-                            } else {
-                                item.text.clone()
-                            })
-                            .flex_1(),
-                        )
-                        .when(!body.is_empty(), |v| {
-                            v.child(icon(
-                                if expanded {
-                                    "chevron-up"
-                                } else {
-                                    "chevron-down"
-                                },
-                                13.,
-                                c.muted,
-                            ))
-                        }),
-                    );
-                    if expanded && !body.is_empty() {
+                _ if is_work_step(item) => {
+                    for group in super::activity::work_groups(&timeline.messages, range) {
+                        let (i, first) = group[0];
+                        let workers = is_worker_step(first);
+                        if group.len() == 1 && first.command.is_some() && !workers {
+                            block = block.child(self.agent_activity_row(first, i, c, cx));
+                            continue;
+                        }
+                        let items: Vec<_> = group.iter().map(|&(_, item)| item).collect();
+                        if items.iter().all(|item| item.role == Role::Reasoning && item.text.trim().is_empty()) {
+                            continue;
+                        }
+                        let (title, symbol) = self.work_summary(&items);
+                        let title = if items.len() == 1 && first.worker_action.as_deref() == Some(crate::model::WORKER_MESSAGE) {
+                            tr("Update from 1 agent").into()
+                        } else {
+                            title
+                        };
+                        let key = format!("activity/{}", first.id);
+                        let open = timeline.expanded.contains(&key);
+                        let hover_text = if self.prefs().light { c.fg } else { 0xececee };
                         block = block.child(
-                            div()
-                                .id(("worker-output", i))
-                                .w_full()
-                                .max_h(px(250.))
-                                .overflow_y_scroll()
-                                .p(px(10.))
-                                .bg(rgb(c.raised))
-                                .rounded(px(10.))
-                                .font_family(self.prefs().fonts.mono())
-                                .text_size(px(12.5))
-                                .line_height(px(19.))
-                                .child(gpui_base::SelectableText::new(
-                                    ("worker-content", i),
-                                    body.clone(),
-                                )),
-                        )
+                            tile(("agent-work", i), cx, move |t, _, _| {
+                                t.toggle_agent_activity(&key)
+                            })
+                            .h(px(22.))
+                            .gap(px(6.))
+                            .text_size(px(13.))
+                            .text_color(rgb(c.muted))
+                            .rounded(px(5.))
+                            .hover(move |s| s.text_color(rgb(hover_text)))
+                            .child(if workers {
+                                worker_icons(self, &items, c)
+                            } else {
+                                row().child(icon(symbol, 14., c.muted))
+                            })
+                            .child(label(title).flex_initial())
+                            .child(icon(
+                                if open { "chevron-up" } else { "chevron-down" },
+                                12.,
+                                c.muted,
+                            )),
+                        );
+                        if open {
+                            let mut rows = self.work_group_rows(body_width, workers)
+                        .when(!workers && items.iter().any(|item| item.role == Role::Tool), |rows| {
+                            rows.border_l_1().border_color(rgb(0x2c2c32)).pl(px(10.))
+                        });
+                            if items.iter().all(|item| item.role == Role::Reasoning) {
+                                let text = items
+                                    .iter()
+                                    .map(|item| item.text.as_str())
+                                    .filter(|text| !text.trim().is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join("\n\n");
+                                rows = rows.child(self.agent_activity_output(i, text, c, false));
+                            } else {
+                                for (j, item) in group {
+                                    rows = rows.child(self.agent_activity_row(item, j, c, cx));
+                                }
+                            }
+                            block = block.child(rows);
+                        }
                     }
                 }
+                _ => block = block.child(self.agent_activity_row(item, i, c, cx)),
             }
             feed = feed.child(block)
         }
@@ -462,12 +489,16 @@ impl Desktop {
                 .any(|m| m.role == Role::Agent && m.text.trim() == worker.answer.trim())
         {
             feed = feed
-                .child(label("Result").text_size(px(12.5)).text_color(rgb(c.muted)))
+                .child(
+                    label(tr("Result"))
+                        .text_size(px(12.5))
+                        .text_color(rgb(c.muted)),
+                )
                 .child(self.worker_answer(
                     worker,
                     &worker.answer,
                     None,
-                    timeline.messages.len(),
+                    (timeline.messages.len(), !worker.status.active()),
                     c,
                     cx,
                 ))
@@ -484,19 +515,25 @@ impl Desktop {
                     .child(button(
                         "agent-back",
                         "arrow-left",
-                        "Back to subagents",
+                        tr("Back to subagents"),
                         c,
                         cx,
                         Self::workers_back,
                     ))
                     .child(
-                        label(worker.title())
+                        agent_icon(&self.worker_display_title(&worker), c)
+                            .id("worker-header-icon")
+                            .tooltip(move |w, cx| Tooltip::new(tr(status.label())).build(w, cx)),
+                    )
+                    .child(
+                        label(self.worker_display_title(worker))
                             .text_size(px(14.))
                             .font_weight(FontWeight::MEDIUM)
+                            .min_w_0()
                             .flex_1(),
                     )
                     .child(
-                        label(worker.role.clone())
+                        label(details)
                             .text_color(rgb(c.muted))
                             .max_w(px(width * 0.45))
                             .text_size(px(12.)),
@@ -504,12 +541,118 @@ impl Desktop {
             )
             .child(feed)
     }
+    fn toggle_agent_activity(&mut self, id: &str) {
+        let expanded = &mut self.session.workers.timeline.expanded;
+        if !expanded.remove(id) {
+            expanded.insert(id.to_owned());
+        }
+    }
+
+    fn agent_activity_row(&self, item: &Message, i: usize, c: Colors, cx: &mut Cx) -> Div {
+        let open = self.session.workers.timeline.expanded.contains(&item.id);
+        let id = item.id.clone();
+        let body = if item.role == Role::Reasoning {
+            &item.text
+        } else {
+            &item.detail
+        };
+        let workers = is_worker_step(item);
+        let shell = item.command.is_some() && item.activity.is_shell();
+        let expandable = shell || !body.is_empty();
+        col()
+            .gap(px(4.))
+            .child(
+                tile(("worker-activity", i), cx, move |t, _, _| {
+                    t.toggle_agent_activity(&id)
+                })
+                .gap(px(7.))
+                .w_full()
+                .text_size(px(13.))
+                .text_color(rgb(c.muted))
+                .child(if crate::model::is_worker_message(item) {
+                    row()
+                        .size(px(19.))
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(icon("message-square", 14., c.muted))
+                } else if workers {
+                    worker_icons(self, &[item], c)
+                } else {
+                    row().child(icon(item.activity.symbol(), 14., c.muted))
+                })
+                .child(label(self.activity_title(item)).min_w_0().flex_1())
+                .when(expandable && !workers, |row| {
+                    row.child(icon(
+                        if open { "chevron-up" } else { "chevron-down" },
+                        13.,
+                        c.muted,
+                    ))
+                }),
+            )
+            .when(open && expandable, |block| {
+                if shell {
+                    let (status, status_icon) = super::activity::shell_status(item);
+                    block.child(
+                        col()
+                            .w_full()
+                            .rounded(px(10.))
+                            .border_1()
+                            .border_color(rgb(c.shell_border))
+                            .bg(rgb(c.shell))
+                            .child(
+                                row()
+                                    .px(px(10.))
+                                    .pt(px(10.))
+                                    .gap(px(5.))
+                                    .text_size(px(12.))
+                                    .child(label("Shell").text_color(rgb(c.fg)))
+                                    .child(space())
+                                    .child(icon(status_icon, 12., c.muted))
+                                    .child(label(status).text_color(rgb(c.muted))),
+                            )
+                            .child(self.agent_activity_output(
+                                i,
+                                if body.is_empty() {
+                                    tr("No output").to_owned()
+                                } else {
+                                    body.clone()
+                                },
+                                c,
+                                true,
+                            )),
+                    )
+                } else {
+                    block.child(self.agent_activity_output(i, body.clone(), c, false))
+                }
+            })
+    }
+
+    fn agent_activity_output(
+        &self,
+        i: usize,
+        text: String,
+        c: Colors,
+        shell: bool,
+    ) -> impl IntoElement {
+        div()
+            .id(("worker-output", i))
+            .w_full()
+            .max_h(px(250.))
+            .overflow_y_scroll()
+            .p(px(10.))
+            .when(!shell, |output| output.bg(rgb(c.raised)).rounded(px(10.)))
+            .font_family(self.prefs().fonts.mono())
+            .text_size(px(12.))
+            .line_height(px(19.))
+            .child(gpui_base::SelectableText::new(("worker-content", i), text))
+    }
+
     fn worker_answer(
         &self,
         worker: &Worker,
         text: &str,
         id: Option<&str>,
-        index: usize,
+        (index, final_answer): (usize, bool),
         c: Colors,
         cx: &mut Cx,
     ) -> Div {
@@ -518,7 +661,9 @@ impl Desktop {
         let key = id.map(str::to_owned);
         let tx = self.browser.events.clone();
         let parent = self.session.active.clone();
+        let hover = SharedString::from(format!("worker-answer-{index}"));
         col()
+            .group(hover.clone())
             .w_full()
             .gap(px(4.))
             .flex_shrink_0()
@@ -529,6 +674,7 @@ impl Desktop {
                 )
                 .selectable(true)
                 .scrollable(false)
+                .when(!self.prefs().light, chat_code_style)
                 .on_link_click(move |href, _, _, _| {
                     if browser::allowed(href.as_ref()) {
                         let _ = tx.try_send(WebEvent::New(href.to_string()));
@@ -540,6 +686,9 @@ impl Desktop {
             .child(
                 row()
                     .gap(px(7.))
+                    .when(!final_answer, |row| {
+                        row.opacity(0.).group_hover(hover, |s| s.opacity(1.))
+                    })
                     .child(
                         tile(("worker-copy", index), cx, move |_, _, cx| {
                             clipboard(copy.clone(), cx)
@@ -549,24 +698,26 @@ impl Desktop {
                         .rounded(px(6.))
                         .hover(move |s| s.bg(rgb(c.raised)))
                         .child(icon("copy", 13., c.muted))
-                        .tooltip(|w, cx| Tooltip::new("Copy message").build(w, cx)),
+                        .tooltip(|w, cx| Tooltip::new(tr("Copy message")).build(w, cx)),
                     )
-                    .child(
-                        tile(("worker-add", index), cx, move |t, w, cx| {
-                            t.add_worker_response(&target, key.as_deref(), w, cx)
-                        })
-                        .px(px(6.))
-                        .h(px(25.))
-                        .gap(px(6.))
-                        .rounded(px(7.))
-                        .hover(move |s| s.bg(rgb(c.raised)))
-                        .child(icon("corner-up-left", 13., c.muted))
-                        .child(
-                            label("Add to chat")
-                                .text_color(rgb(c.muted))
-                                .text_size(px(12.5)),
-                        ),
-                    ),
+                    .when(!final_answer, |row| {
+                        row.child(
+                            tile(("worker-add", index), cx, move |t, w, cx| {
+                                t.add_worker_response(&target, key.as_deref(), w, cx)
+                            })
+                            .px(px(6.))
+                            .h(px(25.))
+                            .gap(px(6.))
+                            .rounded(px(7.))
+                            .hover(move |s| s.bg(rgb(c.raised)))
+                            .child(icon("corner-up-left", 13., c.muted))
+                            .child(
+                                label(tr("Add to chat"))
+                                    .text_color(rgb(c.muted))
+                                    .text_size(px(12.5)),
+                            ),
+                        )
+                    }),
             )
     }
 }

@@ -263,7 +263,7 @@ impl Desktop {
                         .px(px(8.))
                         .hover(move |s| s.bg(rgb(c.raised)))
                         .child(
-                            label(name)
+                            label(tr(name))
                                 .text_size(px(13.))
                                 .font_weight(FontWeight::SEMIBOLD),
                         )
@@ -427,16 +427,12 @@ impl Desktop {
             .bg(rgb(c.bg))
             .overflow_hidden()
             .child(header)
-            .child(line(c).bg(rgb(if self.prefs().light {
-                c.border
-            } else {
-                0x3c3c3d
-            })));
+            .child(line(c));
         match panel {
             Panel::Browser => out = out.child(self.browser_toolbar(width, w, cx)),
             Panel::Review => out = out.child(self.review_view(width, cx)),
             Panel::Agents => out = out.child(self.agents_panel(width, c, cx)),
-            Panel::Side => out = out.child(self.side_view(width, c, cx)),
+            Panel::Side => out = out.child(self.side_view(width, c, w, cx)),
             Panel::Files => out = out.child(self.files_view(width, cx)),
             Panel::Terminal => {
                 if self.terminal.is_some() {

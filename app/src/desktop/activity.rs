@@ -1,5 +1,6 @@
 //! Compact tool activity. Each run, command and output block can be expanded separately.
 use super::*;
+use crate::model::Role;
 use std::ops::Range;
 #[derive(Default)]
 pub(super) struct ShellScroll {
@@ -42,6 +43,20 @@ impl ShellScroll {
         handle
     }
 }
+pub(super) fn shell_status(msg: &Message) -> (String, &'static str) {
+    if msg.running {
+        (tr("Running").to_owned(), "clock")
+    } else if msg.failed || msg.exit_code.is_some_and(|code| code != 0) {
+        let label = msg.exit_code.map_or_else(
+            || tr("Failed").to_owned(),
+            |code| crate::i18n::message("Exit code {}", code),
+        );
+        (label, "x")
+    } else {
+        (tr("Успех").to_owned(), "check")
+    }
+}
+
 fn shell_text(detail: &str) -> (String, usize) {
     let mut columns = 0;
     let mut lines = detail.lines().rev();
@@ -86,7 +101,138 @@ fn shell_text(detail: &str) -> (String, usize) {
     preview.reverse();
     (preview.join("\n"), columns)
 }
+pub(super) fn work_groups(
+    messages: &[Message],
+    range: Range<usize>,
+) -> Vec<Vec<(usize, &Message)>> {
+    let mut tools = Vec::new();
+    let mut workers = Vec::new();
+    for i in range {
+        let item = &messages[i];
+        if crate::model::is_worker_step(item) {
+            if !crate::model::is_worker_update(item) {
+                workers.push((i, item));
+            }
+        } else {
+            tools.push((i, item));
+        }
+    }
+    if tools.iter().any(|(_, item)| item.role != Role::Reasoning) {
+        tools.retain(|(_, item)| item.role != Role::Reasoning);
+    } else if !workers.is_empty() {
+        tools.clear();
+    }
+    let mut groups: Vec<_> = [tools, workers]
+        .into_iter()
+        .filter(|items| !items.is_empty())
+        .collect();
+    groups.sort_by_key(|items| items[0].0);
+    groups
+}
+
 impl Desktop {
+    pub(super) fn work_summary(&self, items: &[&Message]) -> (String, &'static str) {
+        let worker_group = crate::model::is_worker_step(&items[0]);
+        let active = items.iter().rev().find(|m| m.running);
+        let files = items
+            .iter()
+            .filter(|m| !m.failed)
+            .filter_map(|m| m.edits.as_ref())
+            .flat_map(|set| set.files.iter().map(|file| file.file()))
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        let commands = items
+            .iter()
+            .filter(|m| m.command.is_some() && m.activity.is_shell())
+            .count();
+        let steps = [
+            (
+                files,
+                "Edited {} file",
+                "Edited {} files",
+                ["файл", "файла", "файлов"],
+            ),
+            (
+                commands,
+                "Ran {} command",
+                "Ran {} commands",
+                ["команду", "команды", "команд"],
+            ),
+        ]
+        .into_iter()
+        .filter(|(n, ..)| *n > 0)
+        .map(|(n, one, many, forms)| crate::i18n::counted_action(n, one, many, forms))
+        .collect::<Vec<_>>();
+        let title = if worker_group {
+            self.worker_summary(items)
+        } else if let Some(active) = active {
+            self.activity_title(active)
+        } else if steps.is_empty() {
+            if items.iter().all(|m| m.role == Role::Reasoning) {
+                tr("Reasoning").to_owned()
+            } else if items.iter().all(|m| m.command.is_some()) {
+                tr(commands::summarize(items).1).to_owned()
+            } else {
+                crate::i18n::counted_action(
+                    items.len(),
+                    "{} step",
+                    "{} steps",
+                    ["шаг", "шага", "шагов"],
+                )
+            }
+        } else {
+            steps.join(" · ")
+        };
+        let symbol = if active.is_some() {
+            "clock"
+        } else if commands != 0 {
+            "square-terminal"
+        } else if files != 0 {
+            "file-pen-line"
+        } else if worker_group {
+            "users-round"
+        } else {
+            "brain"
+        };
+        (title, symbol)
+    }
+
+    fn worker_summary(&self, items: &[&Message]) -> String {
+        let mut finished = Vec::new();
+        for item in items
+            .iter()
+            .filter(|item| item.worker_action == Some("{} finished"))
+        {
+            for worker in &item.workers {
+                let name = self.worker_display_title(worker);
+                if !finished.contains(&name) {
+                    finished.push(name);
+                }
+            }
+        }
+        match finished.split_last() {
+            Some((name, [])) => crate::i18n::message("{} finished", name),
+            Some((last, earlier)) => crate::i18n::message(
+                "{} finished working",
+                format!("{} {} {}", earlier.join(", "), tr("and"), last),
+            ),
+            None => {
+                let mut seen = HashSet::new();
+                let names: Vec<_> = items
+                    .iter()
+                    .flat_map(|item| &item.workers)
+                    .filter(|worker| seen.insert(worker.id.as_str()))
+                    .map(|worker| self.worker_display_title(worker))
+                    .collect();
+                if names.is_empty() {
+                    tr("Subagents").to_owned()
+                } else {
+                    format!("{} · {}", tr("Subagents"), names.join(", "))
+                }
+            }
+        }
+    }
+
     pub(super) fn thinking(&self, width: f32, w: &Win) -> Div {
         let c = self.colors();
         let tail = if self.last_bounds.1 > 560. { 26. } else { 0. };
@@ -97,12 +243,12 @@ impl Desktop {
             .flex_shrink_0()
             .text_color(rgb(c.muted))
             .text_size(px(14.08 * self.prefs().zoom));
+        let text = tr("Thinking");
         if self.motion.reduced {
-            return words.child("Thinking");
+            return words.child(text);
         }
         // Keep the entire word in a single shaping run so glyphs remain kerned
         // while the highlight moves across the label.
-        let text = "Thinking";
         let size = 14.08 * self.prefs().zoom;
         let run = TextRun {
             len: text.len(),
@@ -116,9 +262,16 @@ impl Desktop {
             .text_system()
             .shape_line(text.into(), px(size), &[run], None);
         let width = f32::from(layout.width).max(1.);
-        let samples: [f32; 8] = std::array::from_fn(|i| {
-            (f32::from(layout.x_for_index(i)) + f32::from(layout.x_for_index(i + 1))) / (width * 2.)
-        });
+        let samples = text
+            .char_indices()
+            .map(|(start, ch)| {
+                let end = start + ch.len_utf8();
+                let center = (f32::from(layout.x_for_index(start))
+                    + f32::from(layout.x_for_index(end)))
+                    / (width * 2.);
+                (start..end, center)
+            })
+            .collect::<Vec<_>>();
         words.child(
             div().relative().top(px(0.8)).with_animation(
                 "thinking-sheen",
@@ -126,8 +279,8 @@ impl Desktop {
                     .repeat_synced()
                     .with_max_fps(48.),
                 move |node, t| {
-                    let highlights = (0..text.len()).map(|i| {
-                        let strength = crate::motion::shimmer(t, samples[i]);
+                    let highlights = samples.iter().map(|(range, center)| {
+                        let strength = crate::motion::shimmer(t, *center);
                         let channel = |shift: u32| {
                             let from = ((c.muted >> shift) & 255) as f32;
                             let to = ((c.fg >> shift) & 255) as f32;
@@ -135,7 +288,7 @@ impl Desktop {
                         };
                         let color = channel(16) << 16 | channel(8) << 8 | channel(0);
                         (
-                            i..i + 1,
+                            range.clone(),
                             HighlightStyle {
                                 color: Some(rgb(color).into()),
                                 ..Default::default()
@@ -147,13 +300,13 @@ impl Desktop {
             ),
         )
     }
-    fn toggle_activity(&mut self, id: &str) {
+    pub(super) fn toggle_activity(&mut self, id: &str) {
         let selected = &mut self.session.chat_mut().expanded;
         if !selected.remove(id) {
             selected.insert(id.to_string());
         }
     }
-    fn open_activity(&self, id: &str) -> bool {
+    pub(super) fn open_activity(&self, id: &str) -> bool {
         self.chat().expanded.contains(id) == self.prefs().compact_tools
     }
     fn reveal(&self, content: Div, key: (&'static str, usize)) -> AnyElement {
@@ -168,69 +321,84 @@ impl Desktop {
             )
             .into_any_element()
     }
-    pub(super) fn commands(&self, range: Range<usize>, width: f32, cx: &mut Cx) -> Div {
-        let start = range.start;
-        let c = self.colors();
-        let z = self.prefs().zoom;
-        let code = z * self.prefs().fonts.scale();
+    pub(super) fn work_group_rows(&self, width: f32, workers: bool) -> Div {
+        let inset = if workers { 8. } else { 19. };
+        col()
+            .flex_shrink_0()
+            .mt(px(4. * self.prefs().zoom))
+            .ml(px(inset))
+            .w(px((width - inset).max(0.)))
+            .gap(px(8. * self.prefs().zoom))
+            .when(workers, |rows| {
+                rows.border_l_1()
+                    .border_color(rgb(if self.prefs().light {
+                        self.colors().border
+                    } else {
+                        0x28282e
+                    }))
+                    .pl(px(10.))
+            })
+    }
+
+    pub(super) fn commands(&self, range: Range<usize>, width: f32, w: &Win, cx: &mut Cx) -> Div {
+        let groups = work_groups(&self.chat().messages, range.clone());
         let before_user = self
             .chat()
             .messages
             .get(range.end)
-            .is_some_and(|m| m.role == crate::model::Role::User);
+            .is_some_and(|m| m.role == Role::User);
+        col()
+            .w(px(width))
+            .flex_shrink_0()
+            .gap(px(7.))
+            .mb(px(if before_user {
+                32. * self.prefs().zoom
+            } else {
+                7.
+            }))
+            .children(
+                groups
+                    .iter()
+                    .map(|group| self.command_group(group, width, w, cx)),
+            )
+    }
+
+    fn command_group(&self, group: &[(usize, &Message)], width: f32, w: &Win, cx: &mut Cx) -> Div {
+        let start = group[0].0;
+        let c = self.colors();
+        let z = self.prefs().zoom;
+        let code = z * self.prefs().fonts.scale();
         let mut parent = col()
             .w(px(width))
-            .mb(px(if before_user { 32. * z } else { 12. * z }))
             .flex_shrink_0()
             .text_size(px(14.03 * z))
             .line_height(px(22. * z))
-            .text_color(rgb(if self.prefs().light {
-                c.muted
-            } else {
-                0x7c7e80
-            }));
-        let grouped = range.len() > 1;
-        let mut list = col().w_full().flex_shrink_0().gap(px(10. * z));
+            .text_color(rgb(c.muted));
+        let items: Vec<_> = group.iter().map(|&(_, item)| item).collect();
+        let worker_group = crate::model::is_worker_step(items[0]);
+        let grouped = group.len() > 1 || items[0].role == Role::Reasoning;
+        let mut list = col().w_full().flex_shrink_0();
         if grouped {
-            let items = &self.chat().messages[range.clone()];
-            let (symbol, title) = commands::summarize(items);
+            let (title, symbol) = self.work_summary(&items);
             let key = format!("commands/{}", items[0].id);
             let open = self.open_activity(&key);
+            let hover_text = if self.prefs().light { c.fg } else { 0xececee };
             parent = parent.child(
                 tile(("commands", start), cx, move |t, _, _| {
                     t.toggle_activity(&key)
                 })
                 .w_full()
-                .h(px(24. * z))
-                .gap(px(10.))
-                .hover(move |s| s.text_color(rgb(c.fg)))
-                .child(
-                    icon(
-                        symbol,
-                        14.,
-                        if self.prefs().light {
-                            c.muted
-                        } else {
-                            0x727477
-                        },
-                    )
-                    .relative()
-                    .left(px(0.8)),
-                )
-                .child(
-                    label(title)
-                        .relative()
-                        .top(px(-0.75))
-                        .left(px(0.8))
-                        .flex_initial()
-                        .mr(px(-3.)),
-                )
+                .h(px(22. * z))
+                .gap(px(6.))
+    .hover(move |s| s.text_color(rgb(hover_text)))
+                .child(if worker_group {
+                    super::agents::worker_icons(self, &items, c)
+                } else {
+                    row().child(icon(symbol, 14., c.muted))
+                })
+                .child(label(title).flex_initial())
                 .child(icon(
-                    if open {
-                        "chevron-down"
-                    } else {
-                        "chevron-right"
-                    },
+                    if open { "chevron-up" } else { "chevron-down" },
                     12.,
                     c.muted,
                 )),
@@ -238,21 +406,51 @@ impl Desktop {
             if !open {
                 return parent;
             }
-            list = list
-                .mt(px(10. * z))
-                .ml(px(8.))
-                .w(px((width - 8.).max(0.)))
-                .border_l_1()
-                .border_color(rgb(c.border))
-                .pl(px(15.));
+            list = self.work_group_rows(width, worker_group);
+            if worker_group {
+                parent = parent.mb(px(11.));
+            }
         }
-        for i in range {
-            let msg = &self.chat().messages[i];
+        let first_reasoning = items
+            .iter()
+            .all(|m| m.role == Role::Reasoning)
+            .then_some(start);
+        for &(i, msg) in group {
+            if msg.command.is_none() {
+                let row_width = if grouped {
+                    (width - 19.).max(0.)
+                } else {
+                    width
+                };
+                let row = if msg.role == Role::Reasoning {
+                    if first_reasoning != Some(i) {
+                        continue;
+                    }
+                    let mut summary = msg.clone();
+                    summary.text = items
+                        .iter()
+                        .filter(|m| m.role == Role::Reasoning && !m.text.trim().is_empty())
+                        .map(|m| m.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    self.message(&summary, i, row_width, w, cx)
+                } else if crate::model::is_worker_step(msg) {
+                    self.worker_message(msg, i, row_width, cx)
+                } else if let Some(edits) = msg.edits.as_deref() {
+                    if grouped {
+                        self.compact_edit_message(msg, edits, i, cx)
+                    } else {
+                        self.edit_message(msg, edits, i, row_width, cx)
+                    }
+                } else {
+                    self.message(msg, i, row_width, w, cx)
+                };
+                list = list.child(row.mb_0());
+                continue;
+            }
             let key = msg.id.clone();
             let open = self.open_activity(&key);
-            let tint = if msg.failed {
-                c.bad
-            } else if msg.running {
+            let tint = if msg.running && !msg.failed {
                 c.subtle
             } else {
                 c.muted
@@ -270,7 +468,7 @@ impl Desktop {
                 .hover(move |s| s.text_color(rgb(c.fg)))
                 .child(icon(msg.activity.symbol(), 14., tint))
                 .child(
-                    label(msg.text.clone())
+                    label(crate::i18n::activity_title(msg))
                         .relative()
                         .top(px(-0.75))
                         .left(px(0.8))
@@ -319,20 +517,9 @@ impl Desktop {
             if open {
                 let cmd = msg.command.as_deref().unwrap_or("");
                 let copy_id = msg.id.clone();
-                let status = if msg.running {
-                    "Running".to_owned()
-                } else if msg.failed {
-                    msg.exit_code
-                        .map_or("Failed".into(), |n| format!("Exit code {n}"))
-                } else {
-                    "Success".to_owned()
-                };
+                let (status, status_icon) = shell_status(msg);
                 let scroll = self.shell_scroll.get(&self.session.active, msg);
-                let surface = if self.prefs().light {
-                    0xf6f6f6
-                } else {
-                    0x292a2b
-                };
+                let surface = c.shell;
                 let (lines, columns) = shell_text(&msg.detail);
                 let output = col()
                     .id(("shell-output", i))
@@ -341,9 +528,7 @@ impl Desktop {
                     .track_scroll(&scroll)
                     .overflow_y_scroll()
                     .overflow_x_scroll()
-                    .px(px(8.))
-                    .pt(px(4.))
-                    .pb(px(20.))
+                    .p(px(10.))
                     .font_family(self.prefs().fonts.mono())
                     .text_size(px(13. * code))
                     .line_height(px(19.5 * code))
@@ -385,22 +570,18 @@ impl Desktop {
                 let block = col()
                     .group(SharedString::from(format!("shell-{i}")))
                     .w_full()
-                    .mt(px(10.))
+                    .mt(px(8. * z))
                     .pt(px(4.))
                     .pb(px(4.))
                     .bg(rgb(surface))
                     .rounded(px(10.))
                     .overflow_hidden()
                     .border_1()
-                    .border_color(rgb(if self.prefs().light {
-                        0xdedede
-                    } else {
-                        0x49494a
-                    }))
+                    .border_color(rgb(c.shell_border))
                     .text_color(rgb(c.subtle))
                     .child(
                         row()
-                            .px(px(8.))
+                            .px(px(10.))
                             .h(px(22.))
                             .gap(px(6.))
                             .child(
@@ -436,12 +617,12 @@ impl Desktop {
                                 .hover(move |s| s.bg(rgb(c.badge)))
                                 .child(icon("copy", 13., c.muted))
                                 .tooltip(|w, cx| {
-                                    Tooltip::new("Copy command and output").build(w, cx)
+                                    Tooltip::new(tr("Copy command and output")).build(w, cx)
                                 }),
                             ),
                     )
                     .child(
-                        div().w_full().px(px(8.)).py(px(8. * z)).child(
+                        div().w_full().px(px(10.)).py(px(8. * z)).child(
                             div()
                                 .id(("full-command", i))
                                 .w_full()
@@ -459,11 +640,10 @@ impl Desktop {
                     .when(!msg.detail.is_empty(), |s| s.child(output))
                     .when(msg.detail.is_empty() && !msg.running, |s| {
                         s.child(
-                            label("No output")
+                            label(tr("No output"))
                                 .font_family(self.prefs().fonts.mono())
                                 .text_size(px(13. * code))
-                                .px(px(8.))
-                                .py(px(6.)),
+                                .p(px(10.)),
                         )
                     })
                     .child(
@@ -473,7 +653,7 @@ impl Desktop {
                             .px(px(9.6))
                             .h(px(22.))
                             .gap(px(4.))
-                            .text_size(px(14. * z))
+                            .text_size(px(12. * z))
                             .when_some(msg.elapsed_ms, |r, time| {
                                 r.child(
                                     label(if time < 1000 {
@@ -490,24 +670,8 @@ impl Desktop {
                                 )
                                 .child(space())
                             })
-                            .text_color(rgb(
-                                if !self.prefs().light && !msg.running && !msg.failed {
-                                    0x929497
-                                } else {
-                                    tint
-                                },
-                            ))
-                            .child(icon(
-                                if msg.running {
-                                    "clock"
-                                } else if msg.failed {
-                                    "x"
-                                } else {
-                                    "check"
-                                },
-                                12.,
-                                tint,
-                            ))
+                            .text_color(rgb(c.muted))
+                            .child(icon(status_icon, 12., c.muted))
                             .child(status),
                     );
                 wrap = wrap.child(self.reveal(block, ("shell-open", i)))

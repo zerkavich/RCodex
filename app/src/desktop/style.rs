@@ -2,6 +2,8 @@ use super::*;
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Colors {
     pub bg: u32,
+    pub shell: u32,
+    pub shell_border: u32,
     pub top: u32,
     pub bottom: u32,
     pub fg: u32,
@@ -14,6 +16,8 @@ pub(super) struct Colors {
     pub raised: u32,
     pub compose: u32,
     pub pop: u32,
+    pub pop_border: u32,
+    pub pop_hover: u32,
     pub badge: u32,
     pub purple: u32,
     pub good: u32,
@@ -32,6 +36,8 @@ impl Colors {
         if light {
             Self {
                 bg: 0xffffff,
+                shell: 0xf6f6f6,
+                shell_border: 0xdedede,
                 top: 0xf4f5f6,
                 bottom: 0xf0f1f6,
                 fg: 0x191919,
@@ -44,6 +50,8 @@ impl Colors {
                 raised: 0xf3f3f4,
                 compose: 0xffffff,
                 pop: 0xffffff,
+                pop_border: 0xe5e5e5,
+                pop_hover: 0xe5e5e5,
                 badge: 0xe5e5e5,
                 purple: 0x8c4dc5,
                 good: 0x198145,
@@ -51,20 +59,24 @@ impl Colors {
             }
         } else {
             Self {
-                bg: 0x171819,
-                top: 0x1a1c1e,
-                bottom: 0x191c25,
-                fg: 0xf4f4f4,
-                subtle: 0xcdd0d5,
-                muted: 0x878a8e,
-                dim: 0x696b71,
-                border: 0x2a2b2c,
-                hover: 0x272930,
-                selected: 0x2b2e36,
-                raised: 0x2c2d2e,
-                compose: 0x343436,
-                pop: 0x262627,
-                badge: 0x373739,
+                bg: 0x141416,
+                shell: 0x19191c,
+                shell_border: 0x2d2d33,
+                top: 0x1c1c1f,
+                bottom: 0x1c1c1f,
+                fg: 0xe8e8ea,
+                subtle: 0x9a9aa2,
+                muted: 0x9a9aa2,
+                dim: 0x72727a,
+                border: 0x27272c,
+                hover: 0x232327,
+                selected: 0x28282c,
+                raised: 0x222226,
+                compose: 0x202024,
+                pop: 0x212125,
+                pop_border: 0x34343b,
+                pop_hover: 0x2e2e34,
+                badge: 0x2a2a2e,
                 purple: 0xc59bf3,
                 good: 0x78cc91,
                 bad: 0xff928c,
@@ -72,6 +84,30 @@ impl Colors {
         }
     }
 }
+pub(super) fn chat_code_style(view: TextView) -> TextView {
+    view.style(gpui_component::text::TextViewStyle {
+        code_block: StyleRefinement::default()
+            .bg(rgb(0x19191c))
+            .border_1()
+            .border_color(rgb(0x2d2d33)),
+        ..Default::default()
+    })
+    .inline_code_style(
+        StyleRefinement::default()
+            .bg(rgb(0x27272c))
+            .rounded(px(5.))
+            .px(px(5.)),
+    )
+}
+
+pub(super) fn composer_border(light: bool, focused: bool) -> u32 {
+    match (light, focused) {
+        (true, _) => 0xd8d8d8,
+        (false, true) => 0x52525a,
+        (false, false) => 0x323238,
+    }
+}
+
 pub(super) fn row() -> Div {
     div().flex().flex_row().items_center()
 }
@@ -179,15 +215,7 @@ pub(super) fn short_time(time: i64) -> String {
         return String::new();
     }
     let secs = (chrono::Utc::now().timestamp() - time).max(0);
-    match secs {
-        0..60 => "now".into(),
-        60..3600 => format!("{}m", secs / 60),
-        3600..86400 => format!("{}h", secs / 3600),
-        86400..604800 => format!("{}d", secs / 86400),
-        604800..2592000 => format!("{}w", secs / 604800),
-        2592000..31536000 => format!("{}mo", secs / 2592000),
-        _ => format!("{}y", secs / 31536000),
-    }
+    crate::i18n::current().elapsed(secs)
 }
 pub(super) fn clipboard(text: impl Into<String>, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text.into()))
@@ -245,6 +273,29 @@ impl Desktop {
             &e.keystroke
         };
         let key = k.key.as_str();
+        if self.profile_picker.editing() {
+            if key == "escape" {
+                self.dismiss_profile_form(w, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if key == "escape" && self.profile_picker.open() {
+            self.profile_picker.close_menu();
+            cx.notify();
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if self.hud.modal_open() {
+            if key == "escape" {
+                self.dismiss_hud_solver(w, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
         let ctrl = k.modifiers.control;
         let shift = k.modifiers.shift;
         if e.is_held && ctrl && shift && key == "d" {
@@ -311,7 +362,7 @@ impl Desktop {
             cx.notify();
             return;
         }
-        if self.menu.is_some() && self.menu_key(k, w, cx) {
+        if self.reasoning_key(k, cx) || self.menu.is_some() && self.menu_key(k, w, cx) {
             w.prevent_default();
             cx.stop_propagation();
             cx.notify();
@@ -646,7 +697,8 @@ impl Desktop {
                 ("o", false) => self.picker(true, w, cx),
                 ("b", false) | ("s", true) => self.toggle_sidebar(),
                 ("b", true) => self.step_layout(w, cx),
-                ("i", _) => self.return_from_web(w, cx),
+                ("i", false) if !e.is_held => self.hud_pin(cx),
+                ("i", false) => {}
                 ("r", _) if self.panel == Some(Panel::Browser) => {
                     if let Some(page) = self.browser.view() {
                         page.reload()
@@ -675,6 +727,9 @@ impl Desktop {
                 ("0", _) => self.zoom(0., w, cx),
                 _ => used = false,
             }
+        } else if k.modifiers.alt && key == "v" && self.modal.is_none() {
+            self.click_xy = (166., 27.);
+            self.popup(Menu::View);
         } else if k.modifiers.alt && key == "l" {
             self.return_from_web(w, cx)
         } else if k.modifiers.alt && matches!(key, "left" | "right") {
@@ -832,6 +887,7 @@ impl Desktop {
 }
 impl Render for Desktop {
     fn render(&mut self, w: &mut Win, cx: &mut Cx) -> impl IntoElement {
+        crate::i18n::set(self.prefs().ui_language);
         let c = self.colors();
         let width = f32::from(w.viewport_size().width);
         let height = f32::from(w.viewport_size().height);
@@ -850,12 +906,7 @@ impl Render for Desktop {
         self.reveal_result();
         let z = self.prefs().zoom;
         let menu_clear = self.menu.is_none_or(|m| {
-            let wide = match m {
-                Menu::Working | Menu::ConfirmFull => 340.,
-                Menu::MarkRead | Menu::Activity | Menu::Sort => 294.,
-                Menu::Limits | Menu::Account | Menu::Models | Menu::Access => 282.,
-                _ => 242.,
-            };
+            let wide = super::menus::menu_width(m);
             (self.menu_xy.0 - 12.).max(6.) + wide + 8. < width - right
         });
         self.sync_annotation();
@@ -894,6 +945,9 @@ impl Render for Desktop {
             self.browser.sync(bounds, w);
         }
         let mut body = row().w_full().flex_1().min_h_0().items_stretch();
+        if left > 0.01 || drawer > 0.001 {
+            self.refresh_sidebar_labels(cx);
+        }
         if left > 0.01 {
             body = body.child(
                 col()
@@ -938,11 +992,14 @@ impl Render for Desktop {
             .text_size(px(14.5 * z))
             .line_height(px(21. * z))
             .text_color(rgb(c.fg))
-            .bg(linear_gradient(
-                180.,
-                linear_color_stop(rgb(c.top), 0.06),
-                linear_color_stop(rgb(c.bottom), 0.72),
-            ))
+            .bg(rgb(c.top))
+            .when(self.prefs().light, |s| {
+                s.bg(linear_gradient(
+                    180.,
+                    linear_color_stop(rgb(c.top), 0.06),
+                    linear_color_stop(rgb(c.bottom), 0.72),
+                ))
+            })
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
                 if !Self::early_key(&event.keystroke) {
                     this.handle_key(event, w, cx)
@@ -981,7 +1038,7 @@ impl Render for Desktop {
                     }
                 }),
             )
-            .child(self.titlebar(width, cx))
+            .child(self.titlebar(w.is_maximized(), cx))
             .child(body);
         if cover && let Some(image) = self.browser.backdrop() {
             root = root.child(
@@ -1049,10 +1106,28 @@ impl Render for Desktop {
             root = root.child(note.left(px(left)))
         }
         if let Some(m) = self.menu {
-            root = root.child(self.menu_view(m, width, height, cx))
+            if matches!(m, Menu::Add | Menu::ComposerAccess) {
+                root = root.children(self.anchored_composer_menu(m, width, height, cx));
+            } else if matches!(m, Menu::Reasoning | Menu::ReasoningModels) {
+                root = root.children(self.reasoning_view(m, w, cx));
+            } else {
+                root = root.child(self.menu_view(m, width, height, cx));
+            }
         }
         if let Some(d) = self.modal {
             root = root.child(self.dialog_view(d, width, height, cx))
+        }
+        if let Some(hud) = self.render_hud(w, cx) {
+            root = root.child(hud);
+        }
+        if let Some(profiles) = self.profile_menu(cx) {
+            root = root.child(profiles);
+        }
+        if let Some(form) = self.profile_form(cx) {
+            root = root.child(form);
+        }
+        if let Some(solver) = self.render_hud_solver(cx) {
+            root = root.child(solver);
         }
         root
     }

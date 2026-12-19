@@ -215,11 +215,11 @@ impl Desktop {
                     row().gap(px(size * 0.26))
                 })
                 .max_w_full()
-                .child(label("What should we build in"))
+                .child(label(tr("Работайте в проекте")))
                 .child(link),
             )
         } else {
-            headline.child(label("What should we build?"))
+            headline.child(label(tr("Работайте с Codex")))
         }
     }
 }

@@ -204,6 +204,78 @@ impl Desktop {
     pub(super) fn open_files(&mut self, path: Option<PathBuf>, w: &mut Win, cx: &mut Cx) {
         self.open_location(path, None, w, cx)
     }
+    pub(super) fn follow_chat_link(&mut self, href: &str, w: &mut Win, cx: &mut Cx) {
+        if href.starts_with("codex://threads/") {
+            self.follow_local(href, w, cx);
+            return;
+        }
+        let root = PathBuf::from(self.cwd());
+        let Some((path, loc)) =
+            links::absolute_preview(href).or_else(|| links::relative_preview(&root, href))
+        else {
+            self.session.banner = Some("Could not open the local file for preview.".into());
+            cx.notify();
+            return;
+        };
+        self.files.request = self.files.request.wrapping_add(1);
+        let request = self.files.request;
+        let thread = self.session.active.clone();
+        let work = cx.background_executor().spawn(async move {
+            let result = (|| {
+                if links::reveal_local_target(&path)? {
+                    return Ok(None);
+                }
+                if picture::previewable(&path.to_string_lossy()) {
+                    picture::Picture::read_local_preview(&path).map(|image| Some(Ok(image)))
+                } else {
+                    document::open_chat_text(&root, &path).map(|doc| Some(Err(doc)))
+                }
+            })();
+            (root, path, result)
+        });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let (root, path, result) = work.await;
+            let _ = weak.update_in(ctx, |t, w, cx| {
+                if t.session.active != thread || t.files.request != request || t.modal.is_some() {
+                    return;
+                }
+                t.files.loading = false;
+                match result {
+                    Ok(None) => {}
+                    Ok(Some(Ok(image))) => t.show_gallery(vec![image], 0, w, cx),
+                    Ok(Some(Err(doc))) => {
+                        t.prefer_full_view(Panel::Files);
+                        t.panel = Some(Panel::Files);
+                        t.motion.drawer_open = false;
+                        if t.files.root != root {
+                            t.files.root = root.clone();
+                            t.files.dir = root.clone();
+                            t.files.items.clear();
+                            t.files.tree = Default::default();
+                        }
+                        if t.files
+                            .tabs
+                            .iter()
+                            .any(|tab| tab.path == path && tab.root == root)
+                        {
+                            t.files.selected = Some(path);
+                            t.reveal_file(w, cx);
+                        } else {
+                            t.add_document(root, path, Some(doc), w, cx);
+                        }
+                        if let Some(loc) = loc {
+                            t.jump_line(loc, w, cx);
+                        }
+                    }
+                    Err(_) => {
+                        t.session.banner = Some("Could not open the local file for preview.".into())
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
     pub(super) fn follow_local(&mut self, href: &str, w: &mut Win, cx: &mut Cx) {
         if let Some(key) = href.strip_prefix("codex://threads/") {
             if self.session.threads.iter().any(|t| t.id == key)
@@ -359,7 +431,7 @@ impl Desktop {
             .detach();
             editor
         });
-        let mode = if workspace::preview::ready(&path) {
+        let mode = if path.starts_with(&root) && workspace::preview::ready(&path) {
             self.prefs().markdown_view
         } else {
             Mode::Source
@@ -645,24 +717,27 @@ impl Desktop {
             );
         if let Some(tab) = f.current() {
             let p = tab.path.clone();
-            bar = bar.child(button(
-                "file-attach",
-                "paperclip",
-                "Attach to chat",
-                c,
-                cx,
-                move |t, w, cx| {
-                    t.attach(std::slice::from_ref(&p));
-                    if t.last_bounds.0 < 700. {
-                        t.close_panel(w, cx)
-                    } else {
-                        t.focus_editor(w, cx)
-                    }
-                },
-            ));
+            bar = bar.when(p.starts_with(&f.root), |bar| {
+                bar.child(button(
+                    "file-attach",
+                    "paperclip",
+                    "Attach to chat",
+                    c,
+                    cx,
+                    move |t, w, cx| {
+                        t.attach(std::slice::from_ref(&p));
+                        if t.last_bounds.0 < 700. {
+                            t.close_panel(w, cx)
+                        } else {
+                            t.focus_editor(w, cx)
+                        }
+                    },
+                ))
+            });
             if let (Some(state), Some(doc)) = (&tab.state, &tab.doc) {
                 let copy = state.clone();
-                let markdown = workspace::preview::ready(&tab.path);
+                let markdown =
+                    tab.path.starts_with(&f.root) && workspace::preview::ready(&tab.path);
                 if markdown {
                     let mode = tab.mode;
                     bar = bar.child(

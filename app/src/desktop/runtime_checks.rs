@@ -74,6 +74,15 @@ pub(super) fn local_pages() -> std::io::Result<String> {
     Ok(format!("http://{addr}"))
 }
 // Deliver test events directly to this window's GPUI event loop.
+fn move_pointer(position: Point<Pixels>, w: &mut Win, cx: &mut App) {
+    w.defer(cx, move |w, cx| {
+        w.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers: Default::default(),
+        }), cx);
+    });
+}
 fn gesture(start: (f32, f32), end: (f32, f32), w: &mut Win, cx: &mut App) {
     w.defer(cx, move |w, cx| {
         let (a, b) = (point(px(start.0), px(start.1)), point(px(end.0), px(end.1)));
@@ -139,6 +148,8 @@ impl Desktop {
         let folder = work.join(workspace::git::qa_name());
         fs::create_dir(&folder).unwrap();
         let file = folder.join("sample.rs");
+        let external = tempfile::Builder::new().suffix(".json").tempfile_in(&work).unwrap().into_temp_path();
+        fs::write(&external, "{\n  \"outside\": true\n}").unwrap();
         fs::write(&file, "fn main() {}\r\n// مرحبا\r\n").unwrap();
         workspace::git::qa_repository(&folder, false).unwrap();
         let base = local_pages().unwrap();
@@ -149,6 +160,10 @@ impl Desktop {
             let mut retained_tab=None;
             let start=Instant::now();
             let steps=[
+                "hud hover","hud above","hud leave","hud closed","hud pin","hud pinned","hud unpinned",
+                "open view keyboard","megabuild keyboard","language english","language russian",
+                "open reasoning","reasoning first","reasoning drag","reasoning last","reasoning models","choose reasoning model","reasoning return",
+                "external link","external read only","blocked device link","close external link",
                 "enter mode","multiline paste","plain line","third line","always modified","plain replacement","plain typed","default enter","clear text","local mode","choose local","keep here","local only","type slash","type p","type l","choose plan","plan activated","plan off",
                 "open search","search down","one result down","search closed","action scope","switch scope","file scope","search files","leave palette","open models","models visible","settings shortcut","settings","font page","open font search","find code font","filter code font","font search n","apply code font","code size","reset size","reset font","font saved","notification settings","check notifications","close settings","test alert","alert dismiss","open second alert","alert read","keyboard page","remap","key conflict","try allowed","save shortcut change","check reassignment","test remap","verify remap","disabled default","return sidebar","restore default","open skills","focus skill search","filter skills","view skill","prepare skill","confirm pending","still enabled","draft prompt","skill attached","inspect plugin","plugin escape","mcp server","mcp tool focus","mcp filter","mcp matched","mcp back","integrations closed","view workers","worker detail","copy response","worker draft","worker exit","worker overview","reset workers",
                 "project setup","project create","project name","project duplicate","project promote","project detach","project scratch","project scratch guard","project close","suggest followup","dismiss followup","new suggestion","accept draft","draft only","open images","next image","image larger","image zoom","image reset","return images","choose file","editor loaded","file find","file find visible","file find closed","type in editor","unsaved change","save shortcut","saved bytes",
@@ -171,6 +186,81 @@ impl Desktop {
                         macro_rules! until{($condition:expr)=>{if !($condition){return Ok(true)}}}
                         macro_rules! key{($name:expr)=>{simulate($name,w,cx)}}
                         match stage{
+                            "hud hover"=>{
+                                let (anchor, _, _) = t.hud.test_state();
+                                let Some(anchor) = anchor else { return Ok(true) };
+                                move_pointer(anchor.center(), w, cx);
+                            }
+                            "hud above"=>{
+                                let (anchor, opened, pinned) = t.hud.test_state();
+                                require!(opened&&!pinned);
+                                let pos = anchor.unwrap().center() - point(px(0.), px(25.));
+                                move_pointer(pos, w, cx);
+                            }
+                            "hud leave"=>{
+                                require!(t.hud.test_state().1);
+                                move_pointer(point(px(1.), px(1.)), w, cx);
+                            }
+                            "hud closed"=>{until!(!t.hud.test_state().1)}
+                            "hud pin"=>key!("ctrl-i"),
+                            "hud pinned"=>{require!(t.hud.test_state().2);key!("ctrl-i")}
+                            "hud unpinned"=>{require!(!t.hud.test_state().1)}
+                            "open view keyboard"=>key!("alt-v"),
+                            "megabuild keyboard"=>{
+                                require!(t.menu==Some(Menu::View));
+                                for _ in 0..5 {
+                                    require!(t.menu_key(&Keystroke::parse("down").unwrap(),w,cx));
+                                }
+                                key!("enter");
+                            }
+                            "language english"=>{
+                                require!(t.menu.is_none()&&t.prefs().ui_language==UiLanguage::En);
+                                require!(tr("Закреплённые")=="Pinned");
+                                t.choose_language(UiLanguage::Ru,w,cx);
+                            }
+                            "language russian"=>{require!(tr("Pinned")=="Закреплённые")}
+                            "open reasoning"=>{
+                                let Some(bounds)=t.reasoning_picker.button.get() else {return Ok(true)};
+                                let center=(bounds.center().x.into(), bounds.center().y.into());
+                                gesture(center,center,w,cx);
+                            }
+                            "reasoning first"=>{
+                                require!(t.menu==Some(Menu::Reasoning));
+                                until!(t.reasoning_picker.track.get().is_some());
+                                key!("home")
+                            }
+                            "reasoning drag"=>{
+                                let model=t.session.model().ok_or("Missing fixture model")?;
+                                require!(model.efforts.first()==Some(&t.chat().info.effort));
+                                let bounds=t.reasoning_picker.track.get().unwrap();
+                                let y=bounds.center().y.into();
+                                gesture(((bounds.left()+px(18.)).into(),y),((bounds.right()-px(18.)).into(),y),w,cx);
+                            }
+                            "reasoning last"=>{
+                                let model=t.session.model().ok_or("Missing fixture model")?;
+                                require!(model.efforts.last()==Some(&t.chat().info.effort));
+                                key!("left")
+                            }
+                            "reasoning models"=>{
+                                require!(t.chat().info.effort=="high");
+                                key!("enter")
+                            }
+                            "choose reasoning model"=>{require!(t.menu==Some(Menu::ReasoningModels));key!("enter")}
+                            "reasoning return"=>{require!(t.menu==Some(Menu::Reasoning));key!("escape")}
+                            "external link"=>{
+                                require!(t.menu.is_none());
+                                t.follow_chat_link(&format!("{}#L2",external.display()),w,cx)
+                            }
+                            "external read only"=>{
+                                until!(t.files.selected_text(cx).as_deref()==Some("  \"outside\": true"));
+                                require!(!t.files.ready_for_edit());
+                            }
+                            "blocked device link"=>{
+                                t.follow_chat_link(r"\\?\D:\file.json",w,cx);
+                                require!(t.session.banner.as_deref()==Some("Could not open the local file for preview."));
+                                t.session.banner=None;
+                            }
+                            "close external link"=>t.close_panel(w,cx),
                             "enter mode"=>{until!(t.editor.focus_handle(cx).is_focused(w));t.cycle_enter(cx)}
                             "multiline paste"=>{require!(t.prefs().ctrl_multiline);t.insert_text("one\ntwo".into(),w,cx)}
                             "plain line"=>{require!(t.chat().draft.text=="one\ntwo"&&t.queue_shortcut()=="Ctrl+Shift+Enter");key!("enter")}
@@ -183,7 +273,7 @@ impl Desktop {
                             "local mode"=>{until!(t.chat().draft.empty());t.popup(Menu::Location)}
                             "choose local"=>{require!(t.menu==Some(Menu::Location));key!("down")}
                             "keep here"=>key!("enter"),
-                            "local only"=>{require!(t.menu.is_none()&&t.session.active==home&&t.chat().draft.empty()&&t.chat().access==Access::Workspace&&t.panel.is_none());require!(effort_label("xhigh")=="Extra High"&&effort_label("low")=="Light")}
+                            "local only"=>{require!(t.menu.is_none()&&t.session.active==home&&t.chat().draft.empty()&&t.chat().access==Access::Workspace&&t.panel.is_none());require!(effort_label("xhigh")=="Макс"&&effort_label("low")=="Низкое")}
                             "type slash"=>{until!(t.editor.focus_handle(cx).is_focused(w));key!("/")}
                             "type p"=>{require!(t.chat().draft.text=="/");key!("p")}
                             "type l"=>key!("l"),
@@ -988,7 +1078,7 @@ impl Desktop {
                                 t.side_scroll=ScrollHandle::new();t.reveal=Default::default();
                             }
                             "move pin"|"move project"|"move recent"=>{
-                                let a=if stage=="move project"{3}else{1};
+                                let a=if stage=="move project"{4}else{1};
                                 let at=|i|t.side_scroll.bounds_for_item(i).map(|b|(f32::from(b.left())+85.,f32::from(b.center().y)));
                                 let (Some(start),Some(end))=(at(a),at(a+1))else{return Ok(true)};
                                 gesture(start,end,w,cx)
@@ -1008,7 +1098,8 @@ impl Desktop {
                                 until!(!t.reveal.pending());
                                 let view=&t.side_scroll;
                                 let bottom=view.bounds_for_item(view.children_count().saturating_sub(1)).unwrap().bottom()+view.offset().y;
-                                if bottom>view.bounds().bottom()+px(1.){
+                                // Fractional layout and rounded Windows scroll offsets can differ by two logical pixels.
+                                if bottom>view.bounds().bottom()+px(2.){
                                     return Err(format!("Chat bottom {bottom:?} fell below {:?} at {:?} of {:?}",view.bounds().bottom(),view.offset(),view.max_offset()))
                                 }
                                 t.session.prefs.newest_first=true

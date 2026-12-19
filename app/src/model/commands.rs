@@ -43,7 +43,7 @@ fn target(action: &Value, cwd: &str) -> String {
         part.into()
     }
 }
-pub fn summarize(items: &[Message]) -> (&'static str, &'static str) {
+pub fn summarize(items: &[&Message]) -> (&'static str, &'static str) {
     let any = items.iter().any(|m| m.running);
     let commands = items.iter().filter(|m| m.activity.is_shell()).count();
     let reads = items.len() - commands;
@@ -186,9 +186,9 @@ mod tests {
         assert_eq!(search.text, "Searched for layout");
         let list = mock(json!([{"type":"listFiles","path":"src"}]), 0);
         assert_eq!(list.text, "Listed files in src folder");
-        assert_eq!(summarize(&[read.clone(), search]).1, "Read files");
+        assert_eq!(summarize(&[&read, &search]).1, "Read files");
         assert_eq!(
-            summarize(&[read, compound]).1,
+            summarize(&[&read, &compound]).1,
             "Read files and ran a command"
         );
     }

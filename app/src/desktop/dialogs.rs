@@ -22,20 +22,20 @@ impl Desktop {
         self.browser.cancel();
         let mut initial = String::new();
         let hint = match m {
-            Modal::ChangedFiles => "Filter files…",
-            Modal::BaseBranch | Modal::LocalBranches => "Search branches",
+            Modal::ChangedFiles => tr("Filter files…"),
+            Modal::BaseBranch | Modal::LocalBranches => tr("Search branches"),
             Modal::CreateBranch => "new-branch",
-            Modal::NewFile => "File name",
-            Modal::NewFolder => "Folder name",
+            Modal::NewFile => tr("File name"),
+            Modal::NewFolder => tr("Folder name"),
             Modal::CopyFile => {
                 initial = self.files.copy_name();
-                "File name"
+                tr("File name")
             }
             Modal::RenameTab => {
                 if let Some(i) = self.tab_target() {
                     initial = self.browser.tabs[i].label()
                 }
-                "Tab name"
+                tr("Tab name")
             }
             Modal::Rename => {
                 if self.target == self.session.active {
@@ -44,7 +44,7 @@ impl Desktop {
                 {
                     initial = item.title.clone()
                 }
-                "Chat name"
+                tr("Chat name")
             }
             Modal::Goal => {
                 self.session.get_goal();
@@ -57,22 +57,18 @@ impl Desktop {
                     .as_ref()
                     .map(|g| g.objective.clone())
                     .unwrap_or_default();
-                "What should Codex accomplish?"
-            }
-            Modal::DotName => {
-                initial = self.prefs().dot_name.clone();
-                "Sidebar label"
+                tr("What should Codex accomplish?")
             }
             Modal::Profile => {
                 initial = self.session.name();
-                "Display name"
+                tr("Display name")
             }
             Modal::ProjectEditor => {
                 initial = self.project_editor.initial_name();
-                "Project name"
+                tr("Project name")
             }
             Modal::StartReview => self.review_kind.hint(),
-            Modal::SectionNew => "Name your section",
+            Modal::SectionNew => tr("Name your section"),
             Modal::SectionRename => {
                 if let Some(s) = self
                     .session
@@ -83,34 +79,34 @@ impl Desktop {
                 {
                     initial = s.name.clone()
                 }
-                "Section name"
+                tr("Section name")
             }
             Modal::Archived => {
                 self.session.index(true, false);
-                "Filter archived chats"
+                tr("Filter archived chats")
             }
             Modal::Drafts => {
                 self.checkpoint();
-                "Search drafts"
+                tr("Search drafts")
             }
-            Modal::Sources => "Search sources",
-            Modal::History => "Search history",
-            Modal::Bookmarks => "Search bookmarks",
+            Modal::Sources => tr("Search sources"),
+            Modal::History => tr("Search history"),
+            Modal::Bookmarks => tr("Search bookmarks"),
             Modal::Search => {
                 self.scope = palette::Scope::All;
                 self.session.search_for(String::new());
-                "Search"
+                tr("Search")
             }
             Modal::Skills => {
                 self.session.skills();
-                "Search skills"
+                tr("Search skills")
             }
             Modal::Plugins => {
                 self.session.plugins();
-                "Search apps and plugins"
+                tr("Search apps and plugins")
             }
-            Modal::Project => "Search projects",
-            Modal::GoLine => "Line number or line:column",
+            Modal::Project => tr("Search projects"),
+            Modal::GoLine => tr("Line number or line:column"),
             _ => "",
         };
         if !hint.is_empty() {
@@ -137,11 +133,11 @@ impl Desktop {
     }
     pub(super) fn request_close(&mut self, w: &mut Win, cx: &mut Cx) {
         if self.git.busy {
-            self.session.banner = Some("Wait for Git to finish before closing.".into());
+            self.session.banner = Some(tr("Wait for Git to finish before closing.").into());
             return;
         }
         if self.files.saving() {
-            self.session.banner = Some("Wait for the file to finish saving.".into());
+            self.session.banner = Some(tr("Wait for the file to finish saving.").into());
             return;
         }
         if self.needs_confirmation() {
@@ -217,9 +213,9 @@ impl Desktop {
                         description: format!(
                             "{}  ·  {}",
                             if branch.remote {
-                                "Remote tracking"
+                                tr("Remote tracking")
                             } else {
-                                "Local"
+                                tr("Local")
                             },
                             &branch.object[..8]
                         ),
@@ -236,7 +232,7 @@ impl Desktop {
                         let description = if !t.snippet.is_empty() {
                             t.snippet.clone()
                         } else if projectless(&t.cwd) {
-                            format!("{}  ·  Local", short_time(t.updated))
+                            format!("{}  ·  {}", short_time(t.updated), tr("Local"))
                         } else {
                             format!("{}  ·  {}", short_time(t.updated), t.cwd)
                         };
@@ -311,7 +307,7 @@ impl Desktop {
                             one_line(&entry.draft.text, 128)
                         };
                         let project = if entry.dir.is_empty() {
-                            "No project".into()
+                            tr("No project").into()
                         } else {
                             self.session.projects.label(&entry.dir)
                         };
@@ -365,15 +361,15 @@ impl Desktop {
             }
             Modal::Project => {
                 rows.push(Choice {
-                    title: "Open a folder…".into(),
-                    description: "Choose a local project".into(),
+                    title: tr("Open a folder…").into(),
+                    description: tr("Choose a local project").into(),
                     icon: "folder-open",
                     value: "+".into(),
                 });
                 if self.session.projects.available {
                     rows.push(Choice {
-                        title: "Create project".into(),
-                        description: "Add a local project to Codex".into(),
+                        title: tr("Create project").into(),
+                        description: tr("Add a local project to Codex").into(),
                         icon: "folder-plus",
                         value: "*".into(),
                     });
@@ -390,7 +386,7 @@ impl Desktop {
                     }
                 }
                 rows.push(Choice {
-                    title: "No project".into(),
+                    title: tr("No project").into(),
                     description: self.prefs().chat_root().into(),
                     icon: "message-square",
                     value: String::new(),
@@ -524,14 +520,6 @@ impl Desktop {
                 }
                 self.session.rename(self.target.clone(), text)
             }
-            Modal::DotName => {
-                self.session.prefs.dot_name = if text.is_empty() {
-                    "Dot".into()
-                } else {
-                    truncate(&text, 48)
-                };
-                self.session.save()
-            }
             Modal::Profile => {
                 self.session.prefs.account_name = truncate(&text, 48);
                 self.session.save()
@@ -591,79 +579,78 @@ impl Desktop {
         let title = match m {
             Modal::Patch => {
                 if self.changes.undo() {
-                    "Undo changes?"
+                    tr("Undo changes?")
                 } else {
-                    "Reapply changes?"
+                    tr("Reapply changes?")
                 }
             }
-            Modal::ChangedFiles => "Jump to file",
-            Modal::DiffComment => "Add a comment",
-            Modal::BaseBranch => "Compare with base branch",
-            Modal::LocalBranches => "Switch branch",
-            Modal::CreateBranch => "Create and checkout branch",
-            Modal::SwitchBranch => "Switch branch?",
-            Modal::NewFile => "New file",
-            Modal::NewFolder => "New folder",
-            Modal::CopyFile => "Save a copy",
-            Modal::RenameTab => "Rename tab",
+            Modal::ChangedFiles => tr("Jump to file"),
+            Modal::DiffComment => tr("Add a comment"),
+            Modal::BaseBranch => tr("Compare with base branch"),
+            Modal::LocalBranches => tr("Switch branch"),
+            Modal::CreateBranch => tr("Create and checkout branch"),
+            Modal::SwitchBranch => tr("Switch branch?"),
+            Modal::NewFile => tr("New file"),
+            Modal::NewFolder => tr("New folder"),
+            Modal::CopyFile => tr("Save a copy"),
+            Modal::RenameTab => tr("Rename tab"),
             Modal::Commit => {
                 if self.git.plan.as_ref().is_some_and(|p| p.to.is_some()) {
-                    "Commit or push"
+                    tr("Commit or push")
                 } else {
-                    "Commit"
+                    tr("Commit")
                 }
             }
-            Modal::Sources => "Sources",
-            Modal::History => "History",
-            Modal::ClearHistory => "Clear history?",
-            Modal::Bookmarks => "Bookmark manager",
+            Modal::Sources => tr("Sources"),
+            Modal::History => tr("History"),
+            Modal::ClearHistory => tr("Clear history?"),
+            Modal::Bookmarks => tr("Bookmark manager"),
             Modal::EditBookmark => {
                 if self.target.is_empty() {
-                    "Bookmark this tab"
+                    tr("Bookmark this tab")
                 } else {
-                    "Edit bookmark"
+                    tr("Edit bookmark")
                 }
             }
-            Modal::Drafts => "Drafts",
-            Modal::DeleteDraft => "Discard this draft?",
-            Modal::GoLine => "Go to line",
-            Modal::Implement => "Implement this plan?",
-            Modal::StartReview => "Request code review",
-            Modal::DiscardFile => "Discard unsaved changes?",
-            Modal::Goal => "Chat goal",
-            Modal::EditGoal => "Set a goal",
-            Modal::ClearGoal => "Remove this goal?",
-            Modal::Search => "Search chats",
-            Modal::Archived => "Archived chats",
-            Modal::Settings => "Settings",
-            Modal::Skills => "Skills",
-            Modal::Plugins => "Apps and plugins",
-            Modal::Rename => "Rename chat",
-            Modal::Profile => "Profile",
-            Modal::DotName => "Dot shortcut name",
-            Modal::Downloads => "Downloads",
-            Modal::About => "About Codex Rust",
-            Modal::Project => "Choose project",
+            Modal::Drafts => tr("Drafts"),
+            Modal::DeleteDraft => tr("Discard this draft?"),
+            Modal::GoLine => tr("Go to line"),
+            Modal::Implement => tr("Implement this plan?"),
+            Modal::StartReview => tr("Request code review"),
+            Modal::DiscardFile => tr("Discard unsaved changes?"),
+            Modal::Goal => tr("Chat goal"),
+            Modal::EditGoal => tr("Set a goal"),
+            Modal::ClearGoal => tr("Remove this goal?"),
+            Modal::Search => tr("Search chats"),
+            Modal::Archived => tr("Archived chats"),
+            Modal::Settings => tr("Settings"),
+            Modal::Skills => tr("Skills"),
+            Modal::Plugins => tr("Apps and plugins"),
+            Modal::Rename => tr("Переименовать чат"),
+            Modal::Profile => tr("Profile"),
+            Modal::Downloads => tr("Downloads"),
+            Modal::About => tr("About Codex Rust"),
+            Modal::Project => tr("Выбрать проект"),
             Modal::ProjectEditor => self.project_editor.title(),
-            Modal::SectionNew => "New section",
-            Modal::SectionRename => "Rename section",
-            Modal::SectionDelete => "Remove section?",
-            Modal::BrowserExcerpt => "Add selected element to chat?",
-            Modal::EditQueued => "Queued message",
-            Modal::Image => "Image preview",
+            Modal::SectionNew => tr("New section"),
+            Modal::SectionRename => tr("Rename section"),
+            Modal::SectionDelete => tr("Remove section?"),
+            Modal::BrowserExcerpt => tr("Add selected element to chat?"),
+            Modal::EditQueued => tr("Queued message"),
+            Modal::Image => tr("Image preview"),
             Modal::CloseTemporary => {
                 if self
                     .session
                     .temporary_slot(&self.target)
                     .is_some_and(|(_, c)| c.side_parent().is_some())
                 {
-                    "Close side chat?"
+                    tr("Close side chat?")
                 } else {
-                    "Close temporary chat?"
+                    tr("Close temporary chat?")
                 }
             }
-            Modal::Close => "Close Codex Rust?",
-            Modal::ConfirmArchive => "Archive chat?",
+            Modal::Close => tr("Close Codex Rust?"),
+            Modal::ConfirmArchive => tr("Archive chat?"),
         };
         let has_list = matches!(
             m,
@@ -724,9 +711,14 @@ impl Desktop {
                             .font_weight(FontWeight::SEMIBOLD),
                     )
                     .child(space())
-                    .child(button("dialog-x", "x", "Close  Esc", c, cx, |t, w, cx| {
-                        t.dismiss(w, cx)
-                    })),
+                    .child(button(
+                        "dialog-x",
+                        "x",
+                        tr("Close  Esc"),
+                        c,
+                        cx,
+                        |t, w, cx| t.dismiss(w, cx),
+                    )),
             );
         if has_list
             || (m == Modal::StartReview && self.review_kind != ReviewKind::Working)
@@ -741,7 +733,6 @@ impl Desktop {
                     | Modal::EditGoal
                     | Modal::Rename
                     | Modal::Profile
-                    | Modal::DotName
                     | Modal::SectionNew
                     | Modal::SectionRename
             )
@@ -775,9 +766,9 @@ impl Desktop {
                 card = card.child(self.branch_summary(c, cx))
             }
             if m == Modal::BaseBranch {
-                card = card.child(div().text_size(px(13.)).text_color(rgb(c.muted)).child(
+                card = card.child(div().text_size(px(13.)).text_color(rgb(c.muted)).child(tr(
                     "Compare committed changes since the branches split. Uses local Git history.",
-                ));
+                )));
                 if let Some(message) = &self.review.branches.message {
                     card = card.child(
                         div()
@@ -799,7 +790,7 @@ impl Desktop {
             }
             if m == Modal::Sources {
                 card=card.child(div().px(px(4.)).text_size(px(13.)).text_color(rgb(c.muted))
-                    .child("Pages, files and tools from the loaded messages. Load earlier messages to see more."))
+                    .child(tr("Pages, files and tools from the loaded messages. Load earlier messages to see more.")))
             }
             if m == Modal::History {
                 card = card.child(
@@ -813,14 +804,14 @@ impl Desktop {
                                 .flex_1()
                                 .text_size(px(13.))
                                 .text_color(rgb(c.muted))
-                                .child(
+                                .child(tr(
                                     "Pages visited in this window. Temporary chats are excluded.",
-                                ),
+                                )),
                         )
                         .when(!self.history.rows.is_empty(), |s| {
                             s.child(pill(
                                 "clear-pages",
-                                "Clear history",
+                                tr("Clear history"),
                                 false,
                                 c,
                                 cx,
@@ -854,17 +845,17 @@ impl Desktop {
                     _ => self.session.searching || self.session.listing,
                 };
                 let msg = if m == Modal::History && self.history.rows.is_empty() {
-                    "No pages yet"
+                    tr("No pages yet")
                 } else if m == Modal::ChangedFiles {
-                    "No matching files"
+                    tr("No matching files")
                 } else if loading {
-                    "Loading…"
+                    tr("Loading…")
                 } else if m == Modal::BaseBranch && self.review.branches.items.is_empty() {
-                    "No other branches found"
+                    tr("No other branches found")
                 } else if m == Modal::Bookmarks && self.saved.library.items.is_empty() {
-                    "No bookmarks"
+                    tr("No bookmarks")
                 } else {
-                    "No results"
+                    tr("No results")
                 };
                 list = list.child(label(msg).text_color(rgb(c.muted)).p(px(16.)))
             }
@@ -913,7 +904,7 @@ impl Desktop {
                             .justify_center()
                             .hover(move |s| s.bg(rgb(c.hover)))
                             .child(icon("x", 14., c.muted))
-                            .tooltip(|w, cx| Tooltip::new("Remove from history").build(w, cx)),
+                            .tooltip(|w, cx| Tooltip::new(tr("Remove from history")).build(w, cx)),
                         )
                     })
                     .when(m == Modal::Bookmarks, |s| {
@@ -928,7 +919,7 @@ impl Desktop {
                             .justify_center()
                             .hover(move |s| s.bg(rgb(c.hover)))
                             .child(icon("pencil", 14., c.muted))
-                            .tooltip(|w, cx| Tooltip::new("Edit bookmark").build(w, cx)),
+                            .tooltip(|w, cx| Tooltip::new(tr("Edit bookmark")).build(w, cx)),
                         )
                     })
                     .when(m == Modal::Drafts, |s| {
@@ -942,12 +933,12 @@ impl Desktop {
                             .justify_center()
                             .hover(move |s| s.bg(rgb(c.hover)))
                             .child(icon("trash", 14., c.muted))
-                            .tooltip(|w, cx| Tooltip::new("Discard draft").build(w, cx)),
+                            .tooltip(|w, cx| Tooltip::new(tr("Discard draft")).build(w, cx)),
                         )
                     })
                     .when(m == Modal::Archived, |s| {
                         s.child(
-                            label("Restore")
+                            label(tr("Restore"))
                                 .text_color(rgb(c.subtle))
                                 .text_size(px(12.)),
                         )
@@ -955,9 +946,14 @@ impl Desktop {
                 )
             }
             if m == Modal::Archived && self.session.arch_more.is_some() {
-                list = list.child(pill("arch-more", "Load more", false, c, cx, |t, _, _| {
-                    t.session.index(true, true)
-                }))
+                list = list.child(pill(
+                    "arch-more",
+                    tr("Load more"),
+                    false,
+                    c,
+                    cx,
+                    |t, _, _| t.session.index(true, true),
+                ))
             }
             if m != Modal::LocalBranches || self.branches.view.is_some() {
                 card = card.child(list)
@@ -990,12 +986,17 @@ impl Desktop {
                             row()
                                 .justify_end()
                                 .gap(px(8.))
-                                .child(pill("cancel-web", "Cancel", false, c, cx, |t, w, cx| {
-                                    t.dismiss(w, cx)
-                                }))
+                                .child(pill(
+                                    "cancel-web",
+                                    tr("Отмена"),
+                                    false,
+                                    c,
+                                    cx,
+                                    |t, w, cx| t.dismiss(w, cx),
+                                ))
                                 .child(pill(
                                     "attach-web",
-                                    "Add to chat",
+                                    tr("Add to chat"),
                                     true,
                                     c,
                                     cx,
@@ -1012,9 +1013,9 @@ impl Desktop {
                         && !self.chat().queue.pending;
                     card=card.child(label(self.review_kind.label()).font_weight(FontWeight::MEDIUM))
                         .child(div().text_size(px(13.)).text_color(rgb(c.muted)).child(self.cwd()))
-                        .child(div().text_size(px(13.)).child(if self.prefs().detached_review{"This starts a Codex review in a new read-only chat and uses your account’s model allowance."}else{"This starts a Codex review in this chat and uses your account’s model allowance."}))
-                        .child(row().justify_end().gap(px(8.)).child(pill("cancel-review","Cancel",false,c,cx,|t,w,cx|t.dismiss(w,cx)))
-                            .child(pill("apply-review","Start review",true,c,cx,|t,w,cx|t.commit_dialog(w,cx)).opacity(if valid{1.}else{0.38})))
+                        .child(div().text_size(px(13.)).child(if self.prefs().detached_review{tr("This starts a Codex review in a new read-only chat and uses your account’s model allowance.")}else{tr("This starts a Codex review in this chat and uses your account’s model allowance.")}))
+                        .child(row().justify_end().gap(px(8.)).child(pill("cancel-review",tr("Отмена"),false,c,cx,|t,w,cx|t.dismiss(w,cx)))
+                            .child(pill("apply-review",tr("Start review"),true,c,cx,|t,w,cx|t.commit_dialog(w,cx)).opacity(if valid{1.}else{0.38})))
                 }
                 Modal::ProjectEditor => card = card.child(self.project_editor_view(height, c, cx)),
                 Modal::Commit => card = card.child(self.commit_content(height, c, cx)),
@@ -1035,19 +1036,19 @@ impl Desktop {
                     });
                     card=card.child(row().gap(px(14.)).child(img(logo.clone()).size(px(60.)).flex_shrink_0())
                         .child(div().child(concat!("Codex Rust  ·  ",env!("CARGO_PKG_VERSION"))).font_weight(FontWeight::MEDIUM)))
-                        .child(div().text_color(rgb(c.subtle)).child("An independent Windows client built with Rust and GPUI. Chat and tools run through the local Codex app server. WebView2 is used for browser tabs."))
-                        .child(label(if self.session.ready{"Connected to Codex"}else{"Disconnected"}).text_color(rgb(if self.session.ready{c.good}else{c.bad})))
-                        .child(pill("open-data","Open data folder",false,c,cx,|_,_,cx|cx.open_with_system(Path::new(DATA))))
+                        .child(div().text_color(rgb(c.subtle)).child(tr("An independent Windows client built with Rust and GPUI. Chat and tools run through the local Codex app server. WebView2 is used for browser tabs.")))
+                        .child(label(if self.session.ready{tr("Connected to Codex")}else{tr("Disconnected")}).text_color(rgb(if self.session.ready{c.good}else{c.bad})))
+                        .child(pill("open-data",tr("Open data folder"),false,c,cx,|_,_,cx|cx.open_with_system(Path::new(DATA))))
                 }
                 Modal::Settings => unreachable!(),
                 _ => {
                     if m == Modal::EditGoal && self.chat().goal.is_none() {
-                        card=card.child(div().text_color(rgb(c.muted)).child("Starting a goal lets Codex continue working in this chat until it finishes or you pause it."))
+                        card=card.child(div().text_color(rgb(c.muted)).child(tr("Starting a goal lets Codex continue working in this chat until it finishes or you pause it.")))
                     }
                     if m == Modal::ClearGoal {
-                        card = card.child(div().child(
+                        card = card.child(div().child(tr(
                             "Remove the objective and its progress. This keeps your conversation.",
-                        ))
+                        )))
                     }
                     if matches!(m, Modal::NewFile | Modal::NewFolder | Modal::CopyFile) {
                         card = card.child(self.files.operation_note(c))
@@ -1059,13 +1060,13 @@ impl Desktop {
                         )))
                     }
                     if m == Modal::ClearHistory {
-                        card=card.child(div().child("Remove the list of pages from this window. Open tabs, saved bookmarks and site data will stay in place."))
+                        card=card.child(div().child(tr("Remove the list of pages from this window. Open tabs, saved bookmarks and site data will stay in place.")))
                     }
                     if m == Modal::DeleteDraft {
-                        card=card.child(div().child("This removes the unsent message and its saved copy. Attached files stay on disk."))
+                        card=card.child(div().child(tr("This removes the unsent message and its saved copy. Attached files stay on disk.")))
                     }
                     if m == Modal::CloseTemporary {
-                        card=card.child(div().child("This chat and its draft will be gone and can’t be recovered. Files you created will stay on disk."))
+                        card=card.child(div().child(tr("This chat and its draft will be gone and can’t be recovered. Files you created will stay on disk.")))
                     }
                     if m == Modal::Close {
                         if self
@@ -1074,32 +1075,34 @@ impl Desktop {
                             .values()
                             .any(|v| v.temporary.is_some() && !v.messages.is_empty())
                         {
-                            card = card.child(div().child("Temporary and side chats will be lost."))
+                            card = card
+                                .child(div().child(tr("Temporary and side chats will be lost.")))
                         }
                         if self.draft_at_risk() {
-                            card=card.child(div().text_color(rgb(c.bad)).child("One or more drafts could not be saved. Closing will discard the unsaved text."))
+                            card=card.child(div().text_color(rgb(c.bad)).child(tr("One or more drafts could not be saved. Closing will discard the unsaved text.")))
                         }
                         if self.downloads.running() {
-                            card = card
-                                .child(div().child("Closing now will cancel unfinished downloads."))
+                            card = card.child(
+                                div().child(tr("Closing now will cancel unfinished downloads.")),
+                            )
                         }
                         if self.files.dirty() {
                             card = card.child(
                                 div()
                                     .text_color(rgb(c.bad))
-                                    .child("Closing will discard your unsaved file edits."),
+                                    .child(tr("Closing will discard your unsaved file edits.")),
                             )
                         }
                         if self.active_work() || self.dictation.active() || self.terminal.any_live()
                         {
-                            card=card.child(div().child("Closing stops turns started here, recordings, and local terminals."))
+                            card=card.child(div().child(tr("Closing stops turns started here, recordings, and local terminals.")))
                         }
                     }
                     if m == Modal::SectionDelete {
-                        card=card.child(div().child("This removes the section from Codex. Chats in it move out of the section."))
+                        card=card.child(div().child(tr("This removes the section from Codex. Chats in it move out of the section.")))
                     }
                     if m == Modal::ConfirmArchive {
-                        card=card.child(div().child("This chat will move to Archived chats in Codex. You can restore it later."))
+                        card=card.child(div().child(tr("This chat will move to Archived chats in Codex. You can restore it later.")))
                     }
                     card = card.child(
                         row()
@@ -1107,24 +1110,31 @@ impl Desktop {
                             .justify_end()
                             .gap(px(8.))
                             .mt(px(6.))
-                            .child(pill("cancel", "Cancel", false, c, cx, |t, w, cx| {
-                                t.dismiss(w, cx)
-                            }))
+                            .child(pill(
+                                "cancel",
+                                tr("Отмена"),
+                                false,
+                                c,
+                                cx,
+                                |t, w, cx| t.dismiss(w, cx),
+                            ))
                             .child(pill(
                                 "apply",
                                 match m {
-                                    Modal::ClearHistory => "Clear history",
-                                    Modal::GoLine => "Go",
-                                    Modal::DiscardFile | Modal::DeleteDraft => "Discard",
-                                    Modal::ClearGoal => "Remove",
-                                    Modal::EditGoal if self.chat().goal.is_none() => "Start goal",
-                                    Modal::Close | Modal::CloseTemporary => "Close",
-                                    Modal::ConfirmArchive => "Archive",
-                                    Modal::SectionDelete => "Remove section",
-                                    Modal::NewFile | Modal::NewFolder | Modal::SectionNew => {
-                                        "Create"
+                                    Modal::ClearHistory => tr("Clear history"),
+                                    Modal::GoLine => tr("Go"),
+                                    Modal::DiscardFile | Modal::DeleteDraft => tr("Discard"),
+                                    Modal::ClearGoal => tr("Remove"),
+                                    Modal::EditGoal if self.chat().goal.is_none() => {
+                                        tr("Start goal")
                                     }
-                                    _ => "Save",
+                                    Modal::Close | Modal::CloseTemporary => tr("Close"),
+                                    Modal::ConfirmArchive => tr("Archive"),
+                                    Modal::SectionDelete => tr("Remove section"),
+                                    Modal::NewFile | Modal::NewFolder | Modal::SectionNew => {
+                                        tr("Create")
+                                    }
+                                    _ => tr("Save"),
                                 },
                                 true,
                                 c,

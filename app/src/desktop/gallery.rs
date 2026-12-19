@@ -6,9 +6,29 @@ use std::{
     sync::Arc,
 };
 
+enum LocalPreview {}
+impl Asset for LocalPreview {
+    type Source = PathBuf;
+    type Output = Result<Arc<RenderImage>, ImageCacheError>;
+    fn load(path: PathBuf, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+        let renderer = cx.svg_renderer();
+        async move {
+            Picture::read_local_preview(&path)?
+                .read()?
+                .to_image_data(renderer)
+                .map_err(Into::into)
+        }
+    }
+}
+
 fn source(pic: &Picture) -> ImageSource {
     match pic {
-        Picture::Local(p) => PathBuf::from(p).into(),
+        Picture::Local(p) => {
+            let path = PathBuf::from(p);
+            ImageSource::from(move |w: &mut Win, cx: &mut App| {
+                w.use_asset::<LocalPreview>(&path, cx)
+            })
+        }
         Picture::Inline(image, ..) => image.clone().into(),
     }
 }
@@ -78,6 +98,87 @@ enum Action {
     Attach,
 }
 impl Desktop {
+    pub(super) fn viewed_images(
+        &self,
+        range: std::ops::Range<usize>,
+        width: f32,
+        cx: &mut Cx,
+    ) -> Div {
+        let items = &self.chat().messages[range.clone()];
+        let key = format!("images/{}", items[0].id);
+        let open = self.open_activity(&key);
+        let c = self.colors();
+        let mut group = col()
+            .w(px(width))
+            .flex_shrink_0()
+            .mb(px(7.))
+            .gap(px(4.))
+            .child(
+                tile(("viewed-images", range.start), cx, move |t, _, _| {
+                    t.toggle_activity(&key)
+                })
+                .w_full()
+                .h(px(24.))
+                .gap(px(8.))
+                .text_color(rgb(c.muted))
+                .hover(move |s| s.text_color(rgb(c.fg)))
+                .child(icon("image", 14., c.muted))
+                .child(crate::i18n::counted_action(
+                    items.len(),
+                    "Viewed {} image",
+                    "Viewed {} images",
+                    ["изображение", "изображения", "изображений"],
+                ))
+                .child(icon(
+                    if open { "chevron-up" } else { "chevron-down" },
+                    12.,
+                    c.muted,
+                )),
+            );
+        if open {
+            let photos = Arc::new(
+                items
+                    .iter()
+                    .flat_map(|m| m.images.iter().cloned())
+                    .collect::<Vec<_>>(),
+            );
+            let mut strip = row().flex_wrap().gap(px(6.)).w(px(width.min(574.)));
+            for (i, photo) in photos.iter().enumerate() {
+                let images = photos.clone();
+                strip = strip.child(
+                    tile(
+                        (SharedString::from(format!("viewed/{}", range.start)), i),
+                        cx,
+                        move |t, w, cx| t.show_gallery((*images).clone(), i, w, cx),
+                    )
+                    .w(px(width.min(110.)))
+                    .h(px(68.))
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .bg(rgb(c.raised))
+                    .child(
+                        img(source(photo))
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .with_fallback(move || {
+                                row()
+                                    .size_full()
+                                    .justify_center()
+                                    .child(icon("image-off", 20., c.muted))
+                                    .into_any_element()
+                            }),
+                    )
+                    .tooltip(|w, cx| Tooltip::new(tr("Open image")).build(w, cx)),
+                );
+            }
+            group = group.child(strip);
+            for item in items.iter().filter(|m| m.images.is_empty()) {
+                group =
+                    group.child(label(crate::i18n::activity_title(item)).text_color(rgb(c.muted)));
+            }
+        }
+        group
+    }
     pub(super) fn show_gallery(
         &mut self,
         images: Vec<Picture>,
@@ -168,7 +269,7 @@ impl Desktop {
                 .bg(rgb(c.raised))
                 .overflow_hidden()
                 .child(image)
-                .tooltip(|w, cx| Tooltip::new("Open image").build(w, cx)),
+                .tooltip(|w, cx| Tooltip::new(tr("Open image")).build(w, cx)),
             )
         }
         strip
@@ -306,7 +407,7 @@ impl Desktop {
                 .child(button(
                     "previous-image",
                     "chevron-left",
-                    "Previous image",
+                    tr("Previous image"),
                     c,
                     cx,
                     |t, _, _| t.gallery.step(true),
@@ -315,7 +416,7 @@ impl Desktop {
                 .child(button(
                     "next-image",
                     "chevron-right",
-                    "Next image",
+                    tr("Next image"),
                     c,
                     cx,
                     |t, _, _| t.gallery.step(false),
@@ -327,7 +428,7 @@ impl Desktop {
             .child(button(
                 "smaller-img",
                 "minus",
-                "Zoom out",
+                tr("Zoom out"),
                 c,
                 cx,
                 |t, _, _| t.gallery.resize(-1),
@@ -340,22 +441,27 @@ impl Desktop {
                     .hover(move |s| s.bg(rgb(c.hover)))
                     .child(
                         label(if g.zoom == 0 {
-                            "Fit".into()
+                            tr("Fit").into()
                         } else {
                             format!("{}%", LEVELS[g.zoom])
                         })
                         .text_size(px(12.)),
                     ),
             )
-            .child(button("larger-img", "plus", "Zoom in", c, cx, |t, _, _| {
-                t.gallery.resize(1)
-            }))
+            .child(button(
+                "larger-img",
+                "plus",
+                tr("Zoom in"),
+                c,
+                cx,
+                |t, _, _| t.gallery.resize(1),
+            ))
             .child(space())
             .when(pic.path().is_some() && ww > 390., |s| {
                 s.child(button(
                     "image-path",
                     "link",
-                    "Copy path",
+                    tr("Copy path"),
                     c,
                     cx,
                     |t, _, cx| {
@@ -369,7 +475,7 @@ impl Desktop {
             .child(button(
                 "copy-image",
                 "copy",
-                "Copy image  Ctrl+C",
+                tr("Copy image  Ctrl+C"),
                 c,
                 cx,
                 |t, w, cx| t.image_action(Action::Copy, w, cx),
@@ -377,18 +483,26 @@ impl Desktop {
             .child(button(
                 "save-image",
                 "download",
-                "Save image as…  Ctrl+S",
+                tr("Save image as…  Ctrl+S"),
                 c,
                 cx,
                 |t, w, cx| t.image_action(Action::Save, w, cx),
             ))
-            .child(pill("image-attach", "Attach", true, c, cx, |t, w, cx| {
-                t.image_action(Action::Attach, w, cx)
-            }));
+            .child(pill(
+                "image-attach",
+                tr("Прикрепить"),
+                true,
+                c,
+                cx,
+                |t, w, cx| t.image_action(Action::Attach, w, cx),
+            ));
         let alt = if busy {
-            "Working…".to_owned()
+            tr("Working…").to_owned()
         } else {
-            g.status.clone().unwrap_or_else(|| pic.label())
+            g.status
+                .as_deref()
+                .map(|s| tr(s).to_owned())
+                .unwrap_or_else(|| pic.label())
         };
         let tooltip = SharedString::from(alt.clone());
         col()
@@ -417,7 +531,7 @@ impl Desktop {
                                             .size_full()
                                             .justify_center()
                                             .text_color(rgb(c.muted))
-                                            .child("Image unavailable")
+                                            .child(tr("Image unavailable"))
                                             .into_any_element()
                                     }),
                             ),

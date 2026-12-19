@@ -57,10 +57,10 @@ impl Meter {
 }
 // Angles are clockwise from twelve o'clock. The two rings have separate
 // origins, opposite directions and rounded caps.
-fn arc(
+pub(super) fn arc(
     w: &mut Win,
     center: Point<Pixels>,
-    radius: f32,
+    (radius, width): (f32, f32),
     start: f32,
     sweep: f32,
     color: u32,
@@ -70,14 +70,15 @@ fn arc(
         return;
     }
     let mut path =
-        gpui::PathBuilder::stroke(px(1.78)).with_style(gpui::PathStyle::Stroke(StrokeOptions {
-            line_width: 1.78,
+        gpui::PathBuilder::stroke(px(width)).with_style(gpui::PathStyle::Stroke(StrokeOptions {
+            line_width: width,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..Default::default()
         }));
     let steps = (sweep.abs() / 7.).ceil() as usize;
-    for j in 0..=steps {
+    let full_circle = sweep.abs() == 360.;
+    for j in 0..=steps - usize::from(full_circle) {
         let (a, b) = (start + sweep * j as f32 / steps as f32)
             .to_radians()
             .sin_cos();
@@ -88,65 +89,14 @@ fn arc(
             path.line_to(p)
         }
     }
+    if full_circle {
+        path.close();
+    }
     if let Ok(shape) = path.build() {
         w.paint_path(shape, rgba((color << 8) | u32::from(alpha)))
     }
 }
 impl Desktop {
-    pub(super) fn context_indicator(&self, c: Colors, cx: &mut Cx) -> Tile {
-        let (used, total) = self.chat().usage;
-        let value = self.motion.context_percent;
-        let light_context = self.prefs().light;
-        let n = if total == 0 {
-            0
-        } else {
-            (used as f64 / total as f64 * 100.).clamp(0., 100.).round() as u32
-        };
-        let summary = if n < 50 {
-            format!("{n}% used ({}% left)", 100 - n)
-        } else {
-            format!("{n}% full")
-        };
-        let hint = format!(
-            "Context window · {summary}\n{} / {} tokens used",
-            grouped(used),
-            grouped(total)
-        );
-        tile("usage", cx, |t, _, _| t.popup(Menu::Usage))
-            .size(px(27.))
-            .rounded_full()
-            .justify_center()
-            .flex_shrink_0()
-            .hover(move |s| s.bg(rgb(c.badge)))
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |b, _, w, _| {
-                        let center = b.center();
-                        arc(
-                            w,
-                            center,
-                            5.,
-                            0.,
-                            360.,
-                            c.subtle,
-                            if light_context { 41 } else { 33 },
-                        );
-                        arc(
-                            w,
-                            center,
-                            5.,
-                            0.,
-                            value * 360.,
-                            if light_context { c.muted } else { 0xa1a2a6 },
-                            255,
-                        );
-                    },
-                )
-                .size(px(12.)),
-            )
-            .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
-    }
     pub(super) fn usage_indicator(&self, c: Colors, cx: &mut Cx) -> Tile {
         let value = self.meter.levels;
         let levels = self.meter.peaks;
@@ -159,7 +109,7 @@ impl Desktop {
             .map(WindowLimit::summary)
             .unwrap_or_else(|| {
                 if levels.iter().all(Option::is_none) {
-                    "Usage".into()
+                    tr("Usage").into()
                 } else {
                     self.session.usage.summaries().join("   ")
                 }
@@ -214,13 +164,13 @@ impl Desktop {
                         } else {
                             235
                         };
-                        arc(win, mid, radius, from, length, track, 255);
+                        arc(win, mid, (radius, 1.78), from, length, track, 255);
                         let fill = if levels[i].is_some_and(|n| n < 15) {
                             c.bad
                         } else {
                             c.subtle
                         };
-                        arc(win, mid, radius, from, length * value[i], fill, alpha)
+                        arc(win, mid, (radius, 1.78), from, length * value[i], fill, alpha)
                     }
                     let mut gem = gpui::PathBuilder::fill();
                     gem.move_to(mid + point(px(0.), px(-5.)));
@@ -258,7 +208,7 @@ pub(super) fn meter_row(limit: &WindowLimit, c: Colors, compact: bool) -> Div {
                 .w_full()
                 .text_size(px(13.5))
                 .gap(px(9.))
-                .child(label(format!("{} limit", limit.label())).flex_1())
+                .child(label(limit.label()).flex_1())
                 .child(label(format!("{left}% left")).text_color(rgb(if left < 15 {
                     c.bad
                 } else {
@@ -290,7 +240,7 @@ pub(super) fn meter_row(limit: &WindowLimit, c: Colors, compact: bool) -> Div {
     }
     block
 }
-fn grouped(n: u64) -> String {
+pub(super) fn grouped(n: u64) -> String {
     let text = n.to_string();
     let mut out = String::new();
     for (i, ch) in text.chars().enumerate() {

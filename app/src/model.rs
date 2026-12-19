@@ -58,10 +58,14 @@ pub fn file_name(path: &str) -> String {
         .into_owned()
 }
 pub fn effort_label(s: &str) -> String {
+    use crate::i18n::tr;
     match s {
-        "low" => "Light".into(),
-        "xhigh" => "Extra High".into(),
-        "" => "Default".into(),
+        "minimal" => tr("Минимальное").into(),
+        "low" => tr("Низкое").into(),
+        "medium" => tr("Среднее").into(),
+        "high" => tr("Высокое").into(),
+        "xhigh" | "persistent" | "max" => tr("Max").into(),
+        "" => tr("По умолчанию").into(),
         s => {
             let mut c = s.chars();
             c.next().unwrap().to_uppercase().to_string() + c.as_str()
@@ -140,6 +144,7 @@ impl Fonts {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub ui_language: crate::i18n::UiLanguage,
     pub markdown_view: crate::workspace::preview::Mode,
     pub predictions: bool,
     pub chats_folder: String,
@@ -181,8 +186,6 @@ pub struct Settings {
     pub zoom: f32,
     pub show_projects: bool,
     pub account_name: String,
-    pub dot_name: String,
-    pub show_dot: bool,
     pub limit_project_threads: usize,
     pub word_wrap: bool,
     pub accent: u32,
@@ -198,6 +201,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            ui_language: Default::default(),
             markdown_view: Default::default(),
             predictions: false,
             chats_folder: String::new(),
@@ -239,11 +243,9 @@ impl Default for Settings {
             zoom: 1.,
             show_projects: true,
             account_name: String::new(),
-            dot_name: "Dot".into(),
-            show_dot: true,
             limit_project_threads: 8,
             word_wrap: true,
-            accent: 0x2c6732,
+            accent: 0x3b82f6,
             light: false,
             send_enter: true,
             ctrl_multiline: false,
@@ -260,13 +262,13 @@ impl Settings {
         self.send_enter && (!self.ctrl_multiline || !text.contains(['\n', '\r']))
     }
     pub fn enter_label(&self) -> &'static str {
-        if !self.send_enter {
+        crate::i18n::tr(if !self.send_enter {
             "Ctrl+Enter always"
         } else if self.ctrl_multiline {
             "Ctrl+Enter for multiline prompts"
         } else {
             "Enter"
-        }
+        })
     }
     pub fn cycle_enter(&mut self) {
         (self.send_enter, self.ctrl_multiline) = if !self.send_enter {
@@ -282,6 +284,9 @@ impl Settings {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        if prefs.accent == 0x2c6732 {
+            prefs.accent = 0x3b82f6;
+        }
         crate::keymap::sanitize(&mut prefs.shortcuts);
         prefs.fonts.sanitize();
         prefs.sidebar = prefs.sidebar.clamp(240., 520.);
@@ -369,7 +374,7 @@ impl Thread {
         } else if !s(v, "preview").is_empty() {
             one_line(s(v, "preview"), 84)
         } else {
-            "New chat".into()
+            "Новый чат".into()
         };
         Self {
             id: s(v, "id").into(),
@@ -405,11 +410,11 @@ impl Access {
         }
     }
     pub fn title(&self) -> &'static str {
-        match self {
-            Self::ReadOnly => "Read only",
-            Self::Workspace => "Default permissions",
-            Self::Full => "Full access",
-        }
+        crate::i18n::tr(match self {
+            Self::ReadOnly => "Только чтение",
+            Self::Workspace => "Стандартный доступ",
+            Self::Full => "Полный доступ",
+        })
     }
     pub fn policy(&self) -> &'static str {
         if *self == Self::Full {
@@ -456,6 +461,8 @@ pub struct Message {
     pub workers: Vec<agents::Worker>,
     pub edits: Option<std::sync::Arc<edits::Set>>,
     pub images: Vec<picture::Picture>,
+    pub viewed_image: bool,
+    pub worker_action: Option<&'static str>,
     pub command: Option<String>,
     pub exit_code: Option<i64>,
     pub output_revision: u64,
@@ -470,6 +477,8 @@ pub fn item_key(turn: &str, item: &str) -> String {
 impl Message {
     pub fn new(id: &str, role: Role, text: impl Into<String>) -> Self {
         Self {
+            viewed_image: false,
+            worker_action: None,
             plain_user: false,
             linked_files: vec![],
             sources: None,
@@ -596,6 +605,7 @@ impl Message {
             "collabAgentToolCall" | "subAgentActivity" => m.record_workers(v),
             "webSearch" => m.web_search(v),
             "imageView" => {
+                m.viewed_image = true;
                 m.text = format!("Viewed {}", file_name(s(v, "path")));
                 m.detail = s(v, "path").into();
                 if picture::previewable(&m.detail) {
@@ -623,6 +633,28 @@ impl Message {
 }
 
 /// The list and Find must agree on the position of each visible item.
+pub fn is_work_step(m: &Message) -> bool {
+    matches!(m.role, Role::Tool | Role::Reasoning)
+        && !m.viewed_image
+        && m.images.is_empty()
+        && m.questions.is_empty()
+        && m.replies.is_empty()
+}
+
+pub const WORKER_MESSAGE: &str = "Message sent to {}";
+
+pub fn is_worker_message(m: &Message) -> bool {
+    m.worker_action == Some(WORKER_MESSAGE)
+}
+
+pub fn is_worker_step(m: &Message) -> bool {
+    m.worker_action.is_some()
+}
+
+pub fn is_worker_update(message: &Message) -> bool {
+    message.worker_action == Some("Updated {}")
+}
+
 pub fn timeline_runs(
     messages: &[Message],
     start: usize,
@@ -632,16 +664,28 @@ pub fn timeline_runs(
     let mut index = start;
     while index < messages.len() {
         let m = &messages[index];
-        if (!show_work && m.images.is_empty() && matches!(m.role, Role::Tool | Role::Reasoning))
-            || (m.text.trim().is_empty() && m.questions.is_empty() && m.images.is_empty())
+        if is_worker_update(m)
+            || (!show_work && m.images.is_empty() && matches!(m.role, Role::Tool | Role::Reasoning))
+            || (m.text.trim().is_empty()
+                && m.questions.is_empty()
+                && m.images.is_empty()
+                && !is_worker_step(m))
         {
             index += 1;
             continue;
         }
         let from = index;
         index += 1;
-        if m.command.is_some() {
-            while index < messages.len() && messages[index].command.is_some() {
+        if m.viewed_image || is_work_step(m) {
+            while index < messages.len()
+                && if m.viewed_image {
+                    messages[index].viewed_image
+                } else {
+                    is_work_step(&messages[index])
+                        && messages[index].id.split_once('/').map(|(turn, _)| turn)
+                            == m.id.split_once('/').map(|(turn, _)| turn)
+                }
+            {
                 index += 1
             }
         }
@@ -801,6 +845,7 @@ pub struct Chat {
     pub sending: Option<Draft>,
     pub loaded: bool,
     pub loading: bool,
+    pub history_error: Option<bool>,
     pub resumed: bool,
     pub older: Option<String>,
     pub turn: Option<String>,
@@ -888,10 +933,23 @@ impl Chat {
         self.timeline_revision += 1;
         let mut more = Vec::new();
         let mut seen: HashSet<_> = self.messages.iter().map(|m| m.id.clone()).collect();
+        let mut running: HashMap<_, _> = self
+            .messages
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.running)
+            .map(|(i, m)| (m.id.clone(), i))
+            .collect();
         for turn in list(resp, "data").iter().rev() {
             for item in list(turn, "items") {
                 if let Some(mut msg) = Message::parse(item) {
                     msg.id = item_key(s(turn, "id"), &msg.id);
+                    if !msg.running
+                        && let Some(i) = running.remove(&msg.id)
+                    {
+                        self.messages[i] = msg;
+                        continue;
+                    }
                     if msg.id.is_empty() || seen.insert(msg.id.clone()) {
                         more.push(msg)
                     }

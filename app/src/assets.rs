@@ -40,6 +40,7 @@ fn drawing(name: &str) -> Option<&'static str> {
         "square-pen" => {
             r#"<path d="M10.5 3.4H7.2a4 4 0 0 0-4 4V17a4 4 0 0 0 4 4h9.45a4 4 0 0 0 4-4v-3.2M9.1 14.8l.9-3.7 8.5-8.45a2.08 2.08 0 0 1 2.9 3L13 14l-3.9.8Z"/>"#
         }
+        "restore-window" => r#"<path d="M7 7V4h13v13h-3M4 7h13v13H4z"/>"#,
         "minimize-2" => r#"<path d="M3 10h7V3m11 11h-7v7"/>"#,
         "maximize-2" => r#"<path d="M6.4 13.1v4.7h4.7m1.3-10.6h4.7v4.7"/>"#,
         "upload" => {

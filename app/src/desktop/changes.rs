@@ -29,6 +29,30 @@ fn arrow(
         .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
 }
 impl Desktop {
+    pub(super) fn compact_edit_message(
+        &self,
+        message: &Message,
+        edits: &Set,
+        index: usize,
+        cx: &mut Cx,
+    ) -> Div {
+        let c = self.colors();
+        let id = message.id.clone();
+        row().w_full().child(
+            tile(("message-edits", index), cx, move |t, w, cx| {
+                t.inspect_edit(&id, None, w, cx)
+            })
+            .w_full()
+            .h(px(24.))
+            .gap(px(8.))
+            .text_color(rgb(c.muted))
+            .hover(move |s| s.text_color(rgb(c.fg)))
+            .child(icon("file-pen-line", 14., c.muted))
+            .child(label(crate::i18n::activity_title(message)))
+            .child(stats(edits.added, edits.removed, c)),
+        )
+    }
+
     pub(super) fn edit_message(
         &self,
         message: &Message,
@@ -46,7 +70,7 @@ impl Desktop {
         let all = self.chat().expanded.contains(&all_key);
         let id = message.id.clone();
         let focus = id.clone();
-        let title = message.text.clone();
+        let title = crate::i18n::activity_title(message);
         let tint = if message.failed {
             c.bad
         } else if message.running {
@@ -100,13 +124,13 @@ impl Desktop {
                                         .group_hover(group, |v| v.opacity(1.))
                                         .text_color(rgb(c.subtle))
                                         .text_size(px(12.8))
-                                        .child("View changes")
+                                        .child(tr("View changes"))
                                         .child(icon("arrow-up-right", 12., c.subtle)),
                                 )
                             }),
                     )
                 })
-                .tooltip(|w, cx| Tooltip::new("View changes").build(w, cx)),
+                .tooltip(|w, cx| Tooltip::new(tr("View changes")).build(w, cx)),
             );
         if count == 0 {
             return col().w(px(width)).mb(px(11.)).child(header);

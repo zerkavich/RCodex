@@ -231,7 +231,7 @@ impl Desktop {
                 )
                 .child(pill(
                     "refresh-branches",
-                    "Refresh",
+                    tr("Refresh"),
                     false,
                     c,
                     cx,
@@ -300,13 +300,13 @@ impl Desktop {
         } else if create {
             "Create and checkout"
         } else {
-            "Switch branch"
+            tr("Switch branch")
         };
         body.child(
             row()
                 .justify_end()
                 .gap(px(8.))
-                .child(pill("cancel-switch", "Cancel", false, c, cx, |t, w, cx| {
+                .child(pill("cancel-switch", tr("Cancel"), false, c, cx, |t, w, cx| {
                     t.dismiss(w, cx)
                 }))
                 .when(view.files > 0 || view.head.is_none(), |s| {

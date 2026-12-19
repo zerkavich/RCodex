@@ -14,6 +14,7 @@ pub(super) enum Read {
         parent: String,
         id: String,
         version: u64,
+        older: bool,
     },
 }
 #[derive(Default)]
@@ -30,6 +31,8 @@ pub struct Board {
     cursors: HashSet<String>,
     history_cursors: HashSet<String>,
     live: HashSet<String>,
+    child_turns: HashMap<String, String>,
+    origin_turns: HashMap<String, String>,
 }
 impl Board {
     pub fn reset(&mut self) {
@@ -51,8 +54,23 @@ impl Board {
     }
     pub fn status(&mut self, key: &str, status: &Value) {
         if let Some(w) = self.agents.iter_mut().find(|w| w.id == key) {
+            let kind = s(status, "type");
+            if matches!(kind, "" | "notLoaded")
+                || kind == "idle"
+                    && matches!(
+                        w.status,
+                        Status::Closed | Status::Failed | Status::Interrupted
+                    )
+            {
+                return;
+            }
             self.live.insert(key.into());
-            w.status = Status::from_thread(status)
+            w.status = Status::from_thread(status);
+            if w.status.active() {
+                self.child_turns.entry(key.into()).or_default();
+            } else {
+                self.child_turns.remove(key);
+            }
         }
     }
     fn update(&mut self, new: &Worker, state: bool) {
@@ -70,12 +88,63 @@ impl Board {
             if w.id == parent {
                 continue;
             }
-            self.update(w, true);
-            self.live.insert(w.id.clone());
+            self.update(w, !w.status_unconfirmed);
+            if !w.status_unconfirmed {
+                self.live.insert(w.id.clone());
+                if w.status.active()
+                    && let Some((turn, _)) = item.id.split_once('/')
+                {
+                    self.origin_turns.insert(w.id.clone(), turn.into());
+                }
+            }
+        }
+    }
+    fn finish_parent_turn(&mut self, turn: &str) {
+        for worker in &mut self.agents {
+            if self
+                .origin_turns
+                .get(&worker.id)
+                .is_some_and(|id| id == turn)
+                && !self.child_turns.contains_key(&worker.id)
+                && worker.status.active()
+            {
+                worker.status = Status::Done;
+                self.live.remove(&worker.id);
+            }
         }
     }
     pub(super) fn observe(&mut self, method: &str, p: &Value) {
         let key = s(p, "threadId");
+        let turn_id = s(&p["turn"], "id");
+        if key == self.parent && method == "turn/completed" && !turn_id.is_empty() {
+            self.finish_parent_turn(turn_id);
+        }
+        if let Some(worker) = self.agents.iter_mut().find(|w| w.id == key) {
+            match method {
+                "turn/started" if !turn_id.is_empty() => {
+                    worker.status = Status::Working;
+                    self.child_turns.insert(key.into(), turn_id.into());
+                    self.live.insert(key.into());
+                }
+                "turn/completed"
+                    if !turn_id.is_empty()
+                        && self
+                            .child_turns
+                            .get(key)
+                            .is_none_or(|id| id.is_empty() || id == turn_id) =>
+                {
+                    worker.status = Status::from_state(s(&p["turn"], "status"));
+                    self.child_turns.remove(key);
+                    self.live.insert(key.into());
+                }
+                "thread/closed" => {
+                    worker.status = Status::Closed;
+                    self.child_turns.remove(key);
+                    self.live.insert(key.into());
+                }
+                _ => {}
+            }
+        }
         if key.is_empty() || self.selected != key {
             return;
         }
@@ -108,6 +177,16 @@ impl Session {
         let chat = &self.chats[&parent];
         for row in &chat.messages {
             self.workers.on_parent_item(&parent, row)
+        }
+        let finished = self
+            .workers
+            .origin_turns
+            .values()
+            .filter(|id| Some(id.as_str()) != chat.turn.as_deref())
+            .cloned()
+            .collect::<HashSet<_>>();
+        for turn in finished {
+            self.workers.finish_parent_turn(&turn);
         }
         self.workers.live.clear();
         if !self.ready || !self.stored() {
@@ -159,6 +238,7 @@ impl Session {
             parent: board.parent.clone(),
             id: id.clone(),
             version: board.turn_epoch,
+            older,
         };
         self.ask(Request::Workers(read),"thread/turns/list",json!({"threadId":id,"sortDirection":"desc","limit":8,"itemsView":"full","cursor":cursor}))
     }
@@ -208,6 +288,7 @@ impl Session {
                 parent,
                 id,
                 version,
+                older,
             } if parent == self.active
                 && parent == board.parent
                 && version == board.turn_epoch
@@ -219,6 +300,16 @@ impl Session {
                         Some("The subagent’s conversation is unavailable.".into());
                     return;
                 };
+                if !older
+                    && !board.live.contains(&id)
+                    && let Some(turn) = list(response, "data").first()
+                    && let Some(worker) = board.agents.iter_mut().find(|w| w.id == id)
+                    && worker.status != Status::Closed
+                    && let status @ ("inProgress" | "completed" | "failed" | "interrupted") =
+                        s(turn, "status")
+                {
+                    worker.status = Status::from_state(status);
+                }
                 board.timeline.merge_older(response);
                 if let Some(cursor) = &board.timeline.older
                     && (!board.history_cursors.insert(cursor.clone())

@@ -59,7 +59,7 @@ pub const ACTIONS: &[Binding] = &[
     app("Coding", "Select model", "ctrl-shift-m"),
     app("Coding", "Copy last code block", "ctrl-shift-;"),
     app("Coding", "Copy working directory", "ctrl-shift-c"),
-    app("Coding", "Focus composer", "ctrl-i"),
+    app("Coding", "Закрепить HUD", "ctrl-i"),
     fixed("Coding", "New line", "Shift+Enter"),
     fixed("Coding", "Plan mode", "Shift+Tab"),
     fixed("Coding", "Chat commands", "/"),

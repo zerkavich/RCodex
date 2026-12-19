@@ -1,12 +1,112 @@
 use super::*;
 use crate::model::Role;
-use gpui_component::Sizable;
+use gpui_component::{
+    Sizable,
+    text::{
+        InlineElement, InlineRenderContext, MarkdownNode, MarkdownParseContext, MarkdownPlugin,
+        markdown_ast,
+    },
+};
+
+struct LocalFileLinks<F> {
+    open: F,
+    max_width: f32,
+}
+
+struct LocalFileLink {
+    href: String,
+    glyph: &'static str,
+}
+
+impl<F: Fn(String) + Clone + Send + Sync + 'static> MarkdownPlugin for LocalFileLinks<F> {
+    fn name(&self) -> &str {
+        "local-file-link"
+    }
+
+    fn parse(
+        &self,
+        node: &markdown_ast::Node,
+        _: &MarkdownParseContext<'_>,
+    ) -> Option<MarkdownNode> {
+        let markdown_ast::Node::Link(link) = node else {
+            return None;
+        };
+        let (path, _) = workspace::links::absolute_preview(&link.url)
+            .or_else(|| workspace::links::target(Path::new(""), &link.url))?;
+        let glyph = if picture::previewable(&path.to_string_lossy()) {
+            "image"
+        } else {
+            match path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(str::to_ascii_lowercase)
+                .as_deref()
+            {
+                Some("json" | "jsonl") => "{}",
+                Some(
+                    "rs" | "py" | "ps1" | "js" | "ts" | "c" | "h" | "cpp" | "hpp" | "toml" | "yaml"
+                    | "yml",
+                ) => "file-code",
+                _ => "file-text",
+            }
+        };
+        let title = node.to_string();
+        if title.is_empty() {
+            return None;
+        }
+        Some(
+            MarkdownNode::new(
+                self.name().to_owned(),
+                LocalFileLink {
+                    href: link.url.clone(),
+                    glyph,
+                },
+            )
+            .text(title),
+        )
+    }
+
+    fn render_inline(
+        &self,
+        node: &MarkdownNode,
+        context: &InlineRenderContext,
+        _: &mut Win,
+        _: &mut App,
+    ) -> Option<InlineElement> {
+        let link = node.data::<LocalFileLink>()?;
+        let open = self.open.clone();
+        let href = link.href.clone();
+        let title = SharedString::from(node.as_text().to_owned());
+        let color = 0x60a5fa;
+        Some(InlineElement::new(
+            row()
+                .id(("local-file-link", node.source_range()?.start))
+                .cursor_pointer()
+                .max_w(px(self.max_width))
+                .gap(px(4.))
+                .text_color(rgb(color))
+                .text_size(context.font_size())
+                .aria_label(title.clone())
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    open(href.clone());
+                })
+                .child(if link.glyph == "{}" {
+                    div().text_size(px(10.)).child("{}").into_any_element()
+                } else {
+                    icon(link.glyph, 12., color).into_any_element()
+                })
+                .child(label(title).id("label").min_w_0().hover(|s| s.underline())),
+        ))
+    }
+}
+
 impl Desktop {
     pub(super) fn conversation(&self, width: f32, rounded: bool, w: &Win, cx: &mut Cx) -> Div {
         let c = self.colors();
         let z = self.prefs().zoom;
         let margin = if width < 460. { 16. } else { 28. };
-        let body_w = (width - margin * 2.).clamp(160., 768.);
+        let body_w = (width - margin * 2.).clamp(160., 736.);
         let chat = self.chat();
         let new = self.session.is_new() && !chat.busy();
         let mut pane = col()
@@ -18,9 +118,9 @@ impl Desktop {
             .border_color(rgb(c.border))
             .border_t_1()
             .border_l_1()
-            .when(rounded, |s| s.rounded_tl(px(12.)));
+            .when(rounded, |s| s.rounded_tl(px(10.)));
         let title = if new && chat.temporary.is_none() {
-            "New chat"
+            tr("Новый чат")
         } else {
             &chat.info.title
         };
@@ -31,58 +131,34 @@ impl Desktop {
             .pl(px(9.))
             .pr(px(10.))
             .gap(px(4.));
-        if width > 600. && self.panel.is_none() {
-            top = top
-                .child(
-                    tile("conversation-title", cx, |t, _, _| {
-                        t.target = t.session.active.clone();
-                        t.popup(Menu::Title)
-                    })
-                    .h(px(29.))
-                    .max_w(px(width * 0.58))
-                    .rounded_md()
-                    .px(px(8.))
-                    .gap(px(8.))
-                    .hover(move |s| s.bg(rgb(c.hover)))
-                    .child(
-                        label(title.to_string())
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.5 * z)),
-                    )
-                    .child(icon("chevron-down", 12., c.subtle)),
-                )
-                .child(space());
-        } else {
-            top = top.child(space()).child(
+        top = top
+            .child(
                 tile("conversation-title", cx, |t, _, _| {
                     t.target = t.session.active.clone();
                     t.popup(Menu::Title)
                 })
                 .h(px(29.))
+                .min_w_0()
+                .flex_initial()
                 .rounded_md()
-                .pl(px(6.))
-                .pr(px(10.))
+                .px(px(8.))
                 .gap(px(8.))
-                .max_w(px((width * 0.373).max(95.)))
-                .mr(px(6.))
                 .hover(move |s| s.bg(rgb(c.hover)))
                 .child(
                     label(title.to_string())
-                        .relative()
-                        .top(px(-0.8))
-                        .left(px(0.8))
+                        .min_w_0()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(13. * z)),
+                        .text_size(px(13.5 * z)),
                 )
-                .child(icon("chevron-down", 12., c.subtle)),
+                .child(icon("chevron-down", 12., c.subtle).flex_shrink_0()),
             )
-        }
+            .child(space());
         if width > 660. && self.panel.is_none() {
             top = top
                 .child(button(
                     "git",
                     "git-branch",
-                    self.hint("Review changes  Ctrl+Shift+G"),
+                    self.hint(tr("Review changes  Ctrl+Shift+G")),
                     c,
                     cx,
                     |t, w, cx| t.open_panel(Panel::Review, w, cx),
@@ -90,7 +166,7 @@ impl Desktop {
                 .child(button(
                     "shell",
                     "square-terminal",
-                    self.hint("Terminal  Ctrl+J"),
+                    self.hint(tr("Terminal  Ctrl+J")),
                     c,
                     cx,
                     |t, w, cx| t.open_panel(Panel::Terminal, w, cx),
@@ -98,7 +174,7 @@ impl Desktop {
                 .child(button(
                     "browse",
                     "globe",
-                    self.hint("Browser  Ctrl+Shift+B"),
+                    self.hint(tr("Browser  Ctrl+Shift+B")),
                     c,
                     cx,
                     |t, w, cx| t.open_panel(Panel::Browser, w, cx),
@@ -108,7 +184,7 @@ impl Desktop {
             .child(button(
                 "share",
                 "upload",
-                "Share or copy",
+                tr("Share or copy"),
                 c,
                 cx,
                 |t, _, _| t.popup(Menu::Share),
@@ -116,18 +192,14 @@ impl Desktop {
             .child(button(
                 "panels",
                 "list-tree",
-                "Open a panel",
+                tr("Open a panel"),
                 c,
                 cx,
                 |t, _, _| t.popup(Menu::Panels),
             ));
         pane = pane.child(top);
         if !new {
-            pane = pane.child(line(c).bg(rgb(if self.prefs().light {
-                c.border
-            } else {
-                0x3c3c3d
-            })))
+            pane = pane.child(line(c))
         }
         if self.finder.place == Some(find_chat::Where::Chat) {
             pane = pane.child(self.finder_bar(width, c, cx))
@@ -149,17 +221,24 @@ impl Desktop {
                             .overflow_y_scroll()
                             .flex_1()
                             .text_size(px(13. * z))
-                            .child(issue.to_owned()),
+                            .child(tr(issue).to_owned()),
                     )
                     .when(self.session.offline, |s| {
-                        s.child(pill("reconnect", "Retry", true, c, cx, |t, w, cx| {
+                        s.child(pill("reconnect", tr("Retry"), true, c, cx, |t, w, cx| {
                             t.reconnect(w, cx)
                         }))
                     })
-                    .child(button("dismiss-error", "x", "Dismiss", c, cx, |t, _, _| {
-                        t.session.banner = None;
-                        t.session.chat_mut().notice = None
-                    })),
+                    .child(button(
+                        "dismiss-error",
+                        "x",
+                        tr("Dismiss"),
+                        c,
+                        cx,
+                        |t, _, _| {
+                            t.session.banner = None;
+                            t.session.chat_mut().notice = None
+                        },
+                    )),
             )
         }
         if chat.temporary.is_some() {
@@ -173,14 +252,14 @@ impl Desktop {
                     .text_color(rgb(c.muted))
                     .child(icon("message-circle-dashed", 15., c.muted))
                     .child(
-                        label("Temporary · Chat and draft won’t be saved to history.")
+                        label(tr("Temporary · Chat and draft won’t be saved to history."))
                             .flex_1()
                             .text_size(px(12.5)),
                     )
                     .child(button(
                         "close-temp",
                         "x",
-                        "Close this chat",
+                        tr("Close this chat"),
                         c,
                         cx,
                         |t, w, cx| t.request_temp_close(&t.chat().draft_id.clone(), w, cx),
@@ -190,7 +269,7 @@ impl Desktop {
         if new {
             let project = &chat.info.cwd;
             let project_name = if project.is_empty() {
-                "Choose project".to_string()
+                tr("Выбрать проект").to_string()
             } else {
                 self.session.projects.label(project)
             };
@@ -218,7 +297,7 @@ impl Desktop {
                             cx,
                         ))
                     })
-                    .child(self.composer(body_w, cx))
+                    .child(self.composer(body_w, w, cx))
                     .child(
                         row()
                             .mt(px(8.))
@@ -249,7 +328,8 @@ impl Desktop {
                             .child(
                                 tile("where", cx, |t, _, _| t.popup(Menu::Location))
                                     .tooltip(|w, cx| {
-                                        Tooltip::new("Choose where to run this chat").build(w, cx)
+                                        Tooltip::new(tr("Choose where to run this chat"))
+                                            .build(w, cx)
                                     })
                                     .gap(px(6.))
                                     .h(px(28.))
@@ -258,7 +338,7 @@ impl Desktop {
                                     .hover(move |s| s.bg(rgb(c.hover)))
                                     .child(icon("monitor", 14., c.muted))
                                     .child(
-                                        label("Local")
+                                        label(tr("Локально"))
                                             .text_size(px(13. * z))
                                             .text_color(rgb(c.muted)),
                                     ),
@@ -275,13 +355,17 @@ impl Desktop {
             .track_scroll(&self.chat_scroll)
             .on_scroll(cx.listener(|t, e: &ScrollEvent, w, cx| {
                 t.width_anchor = None;
-                if e.delta.pixel_delta(px(20.)).y > px(0.) {
+                let upward = e.delta.pixel_delta(px(20.)).y > px(0.);
+                if upward {
                     t.session.chat_mut().auto_scroll = false
                 }
                 let weak = cx.weak_entity();
                 w.on_next_frame(move |_, cx| {
                     let _ = weak.update(cx, |t, cx| {
-                        t.session.chat_mut().auto_scroll = t.at_end();
+                        t.session.chat_mut().auto_scroll = !upward && t.at_end();
+                        if upward {
+                            t.queue_earlier(cx);
+                        }
                         cx.notify()
                     });
                 });
@@ -289,35 +373,24 @@ impl Desktop {
             .pt(px(14.))
             .pb(px(18.));
         let start = chat.messages.len().saturating_sub(self.visible_messages);
-        if chat.loading {
-            timeline = timeline.child(
-                label("Loading messages…")
-                    .text_size(px(13.))
-                    .text_color(rgb(c.muted))
-                    .flex_shrink_0()
-                    .mb(px(16.)),
-            )
-        } else if chat.older.is_some() || start > 0 {
+        if let Some(older) = chat.history_error {
             timeline = timeline.child(
                 pill(
-                    "more-messages",
-                    "Load earlier messages",
+                    "retry-history",
+                    tr("Reload history"),
                     false,
                     c,
                     cx,
-                    move |t, _, _| t.load_earlier(start),
+                    move |t, _, _| {
+                        if older {
+                            t.load_earlier(0);
+                        } else {
+                            t.session.history(false);
+                        }
+                    },
                 )
-                .mb(px(20.)),
-            )
-        } else if !chat.loaded {
-            timeline = timeline.child(pill(
-                "retry-history",
-                "Reload history",
-                false,
-                c,
-                cx,
-                |t, _, _| t.session.history(false),
-            ))
+                .flex_shrink_0(),
+            );
         }
         for range in timeline_runs(&chat.messages, start, self.prefs().show_work) {
             let ix = range.start;
@@ -330,12 +403,10 @@ impl Desktop {
                 || !chat.messages[ix].replies.is_empty()
             {
                 self.question_message(&chat.messages[ix], ix, body_w - 22., cx)
-            } else if !chat.messages[ix].workers.is_empty() {
-                self.worker_message(&chat.messages[ix], ix, body_w - 22., cx)
-            } else if let Some(edits) = chat.messages[ix].edits.as_deref() {
-                self.edit_message(&chat.messages[ix], edits, ix, body_w - 22., cx)
-            } else if chat.messages[ix].command.is_some() {
-                self.commands(range, body_w - 22., cx)
+            } else if chat.messages[ix].viewed_image {
+                self.viewed_images(range, body_w - 22., cx)
+            } else if crate::model::is_work_step(&chat.messages[ix]) {
+                self.commands(range, body_w - 22., w, cx)
             } else {
                 self.message(&chat.messages[ix], ix, body_w - 22., w, cx)
             };
@@ -366,10 +437,28 @@ impl Desktop {
         }
         let earlier = self.earlier_results(body_w - 22., c);
         let rail = earlier.is_none();
-        let surface =
-            col().flex_1().w_full().relative().child(
-                earlier.unwrap_or_else(|| col().flex_1().relative().w_full().child(timeline)),
-            );
+        let surface = col()
+            .flex_1()
+            .w_full()
+            .relative()
+            .child(earlier.unwrap_or_else(|| {
+                col()
+                    .flex_1()
+                    .relative()
+                    .w_full()
+                    .child(timeline)
+                    .when(chat.loading, |s| {
+                        s.child(
+                            row()
+                                .absolute()
+                                .top(px(2.))
+                                .left_0()
+                                .right_0()
+                                .justify_center()
+                                .child(self.spinner(94000, c.muted)),
+                        )
+                    })
+            }));
         let view = cx.weak_entity();
         let finish = |bottom: Div| {
             pane.child(surface.child(bottom).when(rail, |s| {
@@ -393,7 +482,7 @@ impl Desktop {
                 button(
                     "to-bottom",
                     "arrow-down",
-                    "Jump to latest",
+                    tr("Jump to latest"),
                     c,
                     cx,
                     |t, _, _| {
@@ -418,18 +507,18 @@ impl Desktop {
         } else if chat.busy() {
             let seconds = chat.started.map(|x| x.elapsed().as_secs()).unwrap_or(0);
             let duration = if seconds >= 60 {
-                format!("{}m {}s", seconds / 60, seconds % 60)
+                format!("{}{} {}{}", seconds / 60, tr("m"), seconds % 60, tr("с"))
             } else {
-                format!("{seconds}s")
+                format!("{seconds}{}", tr("с"))
             };
             let text = if !self.session.client.writable(&self.session.active) {
-                "Working in another window"
+                tr("Working in another window")
             } else if chat.cancel_requested {
-                "Stopping"
+                tr("Stopping")
             } else if chat.turn.is_none() {
-                "Starting"
+                tr("Starting")
             } else {
-                "Working"
+                tr("Working")
             };
             bottom = bottom.child(
                 tile("working", cx, |t, _, _| t.popup(Menu::Working))
@@ -479,9 +568,9 @@ impl Desktop {
                         .gap(px(6.))
                         .child(
                             label(if chat.draft.empty() {
-                                "Waiting for your response"
+                                tr("Waiting for your response")
                             } else {
-                                "Your draft is preserved"
+                                tr("Your draft is preserved")
                             })
                             .flex_1()
                             .text_size(px(12.5))
@@ -490,7 +579,7 @@ impl Desktop {
                         .child(button(
                             "prompt-stop",
                             "square",
-                            "Stop turn",
+                            tr("Stop turn"),
                             c,
                             cx,
                             |t, _, _| t.session.stop(t.session.active.clone()),
@@ -498,9 +587,9 @@ impl Desktop {
                 ),
             );
         }
-        finish(bottom.child(self.composer(body_w, cx)))
+        finish(bottom.child(self.composer(body_w, w, cx)))
     }
-    fn message(&self, m: &Message, i: usize, width: f32, w: &Win, cx: &mut Cx) -> Div {
+    pub(super) fn message(&self, m: &Message, i: usize, width: f32, w: &Win, cx: &mut Cx) -> Div {
         let c = self.colors();
         let z = self.prefs().zoom;
         if let Some(view) = self.revision_view(m, width, cx) {
@@ -572,7 +661,11 @@ impl Desktop {
                         .text_size(px(14.1 * z))
                         .gap(px(4.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(if expanded { "Show less" } else { "Show more" })
+                        .child(if expanded {
+                            tr("Show less")
+                        } else {
+                            tr("Show more")
+                        })
                         .child(icon(
                             if expanded {
                                 "chevron-up"
@@ -606,6 +699,7 @@ impl Desktop {
                 )
                 .selectable(true)
                 .scrollable(false)
+                .when(!self.prefs().light, chat_code_style)
                 .code_block_actions(move |block, _, _| {
                     let text = block.code();
                     row()
@@ -620,7 +714,7 @@ impl Desktop {
                             cx.stop_propagation();
                             clipboard(text.to_string(), cx)
                         })
-                        .tooltip(|w, cx| Tooltip::new("Copy code").build(w, cx))
+                        .tooltip(|w, cx| Tooltip::new(tr("Copy code")).build(w, cx))
                 })
                 .when(!self.motion.reduced, |v| {
                     v.motion(
@@ -630,6 +724,16 @@ impl Desktop {
                             ))
                             .with_stream_fade_easing(gpui_base::Easing::EaseOut),
                     )
+                })
+                .plugin(LocalFileLinks {
+                    max_width: width,
+                    open: {
+                        let tx = tx.clone();
+                        let source_key = source_key.clone();
+                        move |href| {
+                            let _ = tx.try_send(WebEvent::LocalLink(source_key.clone(), href));
+                        }
+                    },
                 })
                 .on_link_click(move |href, _, _, _| {
                     if browser::allowed(href.as_ref()) {
@@ -662,7 +766,7 @@ impl Desktop {
                                 .text_size(px(13.))
                                 .text_color(rgb(c.muted))
                                 .child(icon("list-checks", 15., c.muted))
-                                .child("Plan"),
+                                .child(tr("Plan")),
                         )
                         .child(div().w_full().child(source));
                     if can_apply {
@@ -679,7 +783,7 @@ impl Desktop {
                                 .bg(rgb(c.fg))
                                 .text_color(rgb(c.bg))
                                 .hover(|s| s.opacity(0.85))
-                                .child("Implement plan"),
+                                .child(tr("Implement plan")),
                             ),
                         )
                     }
@@ -700,28 +804,28 @@ impl Desktop {
                             c.muted
                         }))
                         .text_size(px(13. * z))
-                        .child(txt),
+                        .child(tr(&txt).to_owned()),
                 );
             }
             Role::Tool | Role::Reasoning => {
-                let (name, text) = if m.role == Role::Reasoning {
-                    ("brain", "Thinking".to_owned())
+                let name = if m.role == Role::Reasoning {
+                    "brain"
                 } else if txt.starts_with("Edited") || txt.starts_with("Editing") {
-                    ("file-pen-line", txt)
+                    "file-pen-line"
                 } else if txt.starts_with("Search") {
-                    ("search", txt)
+                    "search"
                 } else if txt.starts_with("Open") {
-                    ("globe", txt)
+                    "globe"
                 } else if txt.starts_with("Wait") {
-                    ("clock", txt)
+                    "clock"
                 } else if txt.starts_with("Viewed") {
-                    ("image", txt)
+                    "image"
                 } else if m.sources.as_ref().is_some_and(|r| r.tool.is_some())
                     || txt.starts_with("Used")
                 {
-                    ("blocks", txt)
+                    "blocks"
                 } else {
-                    ("square-terminal", txt)
+                    "square-terminal"
                 };
                 let detail = if m.role == Role::Reasoning {
                     m.text.clone()
@@ -749,7 +853,11 @@ impl Desktop {
                     .text_color(rgb(tint))
                     .hover(move |s| s.text_color(rgb(c.fg)))
                     .child(icon(name, 14., tint))
-                    .child(label(text).flex_1().text_size(px(14. * z)))
+                    .child(
+                        label(crate::i18n::activity_title(m))
+                            .flex_1()
+                            .text_size(px(14. * z)),
+                    )
                     .child(
                         div()
                             .opacity(if open { 1. } else { 0. })
@@ -776,7 +884,7 @@ impl Desktop {
                                 row()
                                     .px(px(8.))
                                     .child(
-                                        label("Details")
+                                        label(tr("Details"))
                                             .text_size(px(12.))
                                             .text_color(rgb(c.muted)),
                                     )
@@ -829,7 +937,7 @@ impl Desktop {
             .rounded_md()
             .hover(move |s| s.bg(rgb(c.raised)))
             .child(icon("copy", 13., c.muted))
-            .tooltip(|w, cx| Tooltip::new("Copy message").build(w, cx)),
+            .tooltip(|w, cx| Tooltip::new(tr("Copy message")).build(w, cx)),
         );
         if !m.running
             && !self.chat().info.archived
@@ -840,9 +948,9 @@ impl Desktop {
         {
             let branch = m.id.clone();
             let tip = if is_user {
-                "Edit in a new branch"
+                tr("Edit in a new branch")
             } else {
-                "Branch in new chat"
+                tr("Branch in new chat")
             };
             actions = actions.child(
                 tile(("branch-msg", i), cx, move |t, _, _| {
@@ -867,7 +975,7 @@ impl Desktop {
                 .justify_center()
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .child(icon("pencil", 13., c.muted))
-                .tooltip(|w, cx| Tooltip::new("Edit message").build(w, cx)),
+                .tooltip(|w, cx| Tooltip::new(tr("Edit message")).build(w, cx)),
             )
         } else if is_user {
             actions = actions.child(
@@ -879,7 +987,7 @@ impl Desktop {
                 .justify_center()
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .child(icon("pencil", 13., c.muted))
-                .tooltip(|w, cx| Tooltip::new("Reuse in composer").build(w, cx)),
+                .tooltip(|w, cx| Tooltip::new(tr("Reuse in composer")).build(w, cx)),
             )
         }
         inner
@@ -887,21 +995,21 @@ impl Desktop {
             .mb(px(if is_user { 17.29 } else { 6. }))
     }
 
-    fn composer(&self, width: f32, cx: &mut Cx) -> Div {
+    fn composer(&self, width: f32, w: &Win, cx: &mut Cx) -> Div {
         let c = self.colors();
         let z = self.prefs().zoom;
         let chat = self.chat();
+        let anchor = self.composer_bounds.clone();
         let mut compose = col()
             .w(px(width))
             .flex_shrink_0()
             .min_h(px(98.))
             .bg(rgb(c.compose))
             .border_1()
-            .border_color(rgb(if self.prefs().light {
-                0xd8d8d8
-            } else {
-                0x3c3c3d
-            }))
+            .border_color(rgb(composer_border(
+                self.prefs().light,
+                self.editor.focus_handle(cx).is_focused(w),
+            )))
             .rounded(px(22.))
             .pt(px(11.))
             .pb(px(6.))
@@ -920,7 +1028,7 @@ impl Desktop {
                         .text_size(px(12.5))
                         .hover(move |s| s.bg(rgb(c.badge)))
                         .child(icon("list-checks", 14., c.purple))
-                        .child("Plan mode")
+                        .child(tr("Plan mode"))
                         .child(icon("x", 12., c.muted)),
                 ),
             )
@@ -1009,7 +1117,7 @@ impl Desktop {
                     self.with_file_paste(Textarea::new(&self.editor).xsmall(), cx)
                         .appearance(false)
                         .bordered(false)
-                        .aria_label("Work with Codex")
+                        .aria_label(tr("Работайте с Codex"))
                         .text_size(px(13.96 * z))
                         .line_height(px(22. * z))
                         .pl(px(0.3))
@@ -1022,11 +1130,7 @@ impl Desktop {
         if self.dictation.active() {
             return compose.child(self.voice_controls(width, cx));
         }
-        let shield = match chat.access {
-            Access::Workspace => "shield-check",
-            Access::ReadOnly => "shield",
-            Access::Full => "composer-shield",
-        };
+        let shield = super::menus::access_icon(&chat.access);
         let shield_color = match chat.access {
             Access::Full => {
                 if self.prefs().light {
@@ -1044,32 +1148,77 @@ impl Desktop {
             .map(|m| m.label.clone())
             .unwrap_or_else(|| display_model(&chat.info.model));
         let effort = effort_label(&chat.info.effort);
+        let (model, effort) = self
+            .session
+            .profile()
+            .locked_model()
+            .map_or((model, effort), |(model, effort)| {
+                (display_model(model), effort_label(effort))
+            });
         let active = !chat.draft.empty();
         let stop = chat.busy() && (!active || chat.sending.is_some());
         let follow = chat.turn.is_some() && active && !stop;
         let queue = self.prefs().queue_default && chat.temporary.is_none();
-        let mut controls = row().w_full().h(px(31.)).flex_shrink_0().gap(px(1.));
+        let add_fill = if self.prefs().light {
+            c.hover
+        } else {
+            0x36363a
+        };
+        let add_bounds = self.composer_add_bounds.clone();
+        let access_bounds = self.composer_access_bounds.clone();
+        let mut controls = row().w_full().h(px(28.)).flex_shrink_0().gap(px(2.));
         controls = controls
             .child(
-                button(
-                    "add",
-                    "composer-add",
-                    "Add files and tools",
-                    c,
-                    cx,
-                    |t, _, _| t.popup(Menu::Add),
-                )
-                .text_color(rgb(c.fg))
-                .rounded_full(),
+                row()
+                    .id("add")
+                    .cursor_pointer()
+                    .relative()
+                    .on_click(cx.listener(|t, e: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        t.click_xy = (e.position().x.into(), e.position().y.into());
+                        t.popup(Menu::Add);
+                        cx.notify();
+                    }))
+                    .size(px(26.))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .rounded_full()
+                    .aria_label(tr("Добавить файлы и инструменты"))
+                    .aria_expanded(self.menu == Some(Menu::Add))
+                    .when(self.menu == Some(Menu::Add), |s| s.bg(rgb(add_fill)))
+                    .hover(move |s| s.bg(rgb(add_fill)))
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, _, _| add_bounds.set(Some(bounds)),
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
+                    .child(icon("composer-add", 16., c.fg))
+                    .tooltip(|w, cx| Tooltip::new(tr("Добавить файлы и инструменты")).build(w, cx)),
             )
             .child(
-                tile("access", cx, |t, _, _| t.popup(Menu::Access))
+                tile("access", cx, |t, _, _| t.popup(Menu::ComposerAccess))
+                    .relative()
                     .rounded_full()
                     .px(px(7.2))
                     .h(px(28.))
                     .gap(px(6.))
                     .flex_shrink_0()
                     .hover(move |s| s.bg(rgb(c.badge)))
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, _, _| access_bounds.set(Some(bounds)),
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
                     .child(icon(shield, 14.8, shield_color))
                     .when(width > 595., |s| {
                         s.child(
@@ -1079,71 +1228,28 @@ impl Desktop {
                         )
                         .child(icon("chevron-down", 11., c.muted))
                     })
-                    .tooltip(|w, cx| Tooltip::new("Permissions").build(w, cx)),
+                    .tooltip(|w, cx| Tooltip::new(tr("Разрешения")).build(w, cx)),
             );
-        controls = controls.child(space());
-        if width > 315. && self.prefs().show_context && chat.usage.1 > 0 {
-            controls = controls.child(self.context_indicator(c, cx).mr(px(2.2)))
-        }
+        controls = controls
+            .child(self.profile_button(width, cx))
+            .child(space());
         if self.session.tier().is_some_and(|tier| tier.id != "default") {
-            let tip = format!("Speed · {}", self.session.speed_label());
+            let tip = format!("{} · {}", tr("Скорость"), self.session.speed_label());
             controls = controls.child(
                 button("tier", "zap", tip, c, cx, |t, _, _| t.popup(Menu::Speed)).size(px(23.)),
             )
         }
+        if self.prefs().show_context {
+            controls = controls.child(self.hud_indicator(cx));
+        }
         controls = controls
-            .child(
-                tile("model", cx, |t, _, _| t.popup(Menu::Models))
-                    .h(px(28.))
-                    .min_w_0()
-                    .rounded_md()
-                    .pl(px(5.))
-                    .pr(px(2.))
-                    .hover(move |s| s.bg(rgb(c.badge)))
-                    .child(
-                        label(model)
-                            .relative()
-                            .left(px(-0.1))
-                            .text_color(rgb(c.strong()))
-                            .font_weight(FontWeight(478.))
-                            .text_size(px(13.12 * z)),
-                    )
-                    .tooltip(|w, cx| Tooltip::new("Model").build(w, cx)),
-            )
-            .child(
-                tile("effort", cx, |t, _, _| t.popup(Menu::Effort))
-                    .h(px(28.))
-                    .rounded_md()
-                    .pr(px(16.5))
-                    .pl(px(0.))
-                    .gap(px(4.))
-                    .min_w_0()
-                    .hover(move |s| s.bg(rgb(c.badge)))
-                    .child(
-                        label(effort)
-                            .text_size(px(12.8 * z))
-                            .font_weight(FontWeight(410.))
-                            .text_color(rgb(if chat.info.effort == "persistent" {
-                                if self.prefs().light {
-                                    c.purple
-                                } else {
-                                    0xbe95fa
-                                }
-                            } else {
-                                c.subtle
-                            })),
-                    )
-                    .when(width > 420., |s| {
-                        s.child(icon("chevron-down", 12., c.muted))
-                    })
-                    .tooltip(|w, cx| Tooltip::new("Reasoning effort").build(w, cx)),
-            )
+            .child(self.reasoning_button(&model, effort, z, cx))
             .when(!follow, |s| {
                 s.child(
                     button(
                         "dictate",
                         "composer-mic",
-                        self.hint("Dictate  Ctrl+Shift+D"),
+                        self.hint(tr("Dictate  Ctrl+Shift+D")),
                         c,
                         cx,
                         Self::dictate,
@@ -1154,9 +1260,9 @@ impl Desktop {
             })
             .when(follow && chat.temporary.is_none(), |s| {
                 let help = if queue {
-                    format!("Steer now  {}", self.queue_shortcut())
+                    format!("{}  {}", tr("Steer now"), self.queue_shortcut())
                 } else {
-                    format!("Queue follow-up  {}", self.queue_shortcut())
+                    format!("{}  {}", tr("Queue follow-up"), self.queue_shortcut())
                 };
                 s.child(
                     tile("alternate-send", cx, |t, w, cx| t.alternate_send(w, cx))
@@ -1178,12 +1284,17 @@ impl Desktop {
                     }
                 })
                 .size(px(28.))
-                .ml(px(6.5))
-                .mr(px(-0.8))
+                .ml(px(4.))
                 .rounded_full()
                 .flex_shrink_0()
                 .justify_center()
-                .bg(rgb(if active || stop { c.strong() } else { c.muted }))
+                .bg(rgb(if self.prefs().light {
+                    if active || stop { c.strong() } else { c.subtle }
+                } else if active || stop {
+                    c.fg
+                } else {
+                    0x6e6e74
+                }))
                 .hover(|s| s.opacity(0.85))
                 .when(stop, |s| {
                     s.child(div().size(px(9.)).rounded(px(1.3)).bg(rgb(c.raised)))
@@ -1197,22 +1308,34 @@ impl Desktop {
                 })
                 .tooltip(move |w, cx| {
                     Tooltip::new(if stop {
-                        "Stop  Esc"
+                        tr("Остановить · Esc")
                     } else if follow && queue {
-                        "Queue follow-up"
+                        tr("Добавить в очередь")
                     } else if follow {
-                        "Steer now"
+                        tr("Отправить уточнение")
                     } else {
-                        "Send"
+                        tr("Отправить")
                     })
                     .build(w, cx)
                 }),
             );
-        let mut wrap = col()
-            .relative()
-            .w(px(width))
-            .flex_shrink_0()
-            .child(compose.child(controls));
+        let mut wrap = col().relative().w(px(width)).flex_shrink_0().child(
+            col()
+                .relative()
+                .w_full()
+                .flex_shrink_0()
+                .child(compose.child(controls))
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, _, _| anchor.set(Some(bounds)),
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                ),
+        );
         if let Some(suggestions) = self.suggestions(width, cx) {
             wrap = wrap.child(suggestions)
         }

@@ -1,4 +1,7 @@
-use crate::{model::*, transport::Client};
+use crate::{
+    model::*,
+    transport::{Client, Profile},
+};
 use async_channel::Receiver;
 mod branches;
 mod catalog;
@@ -62,7 +65,7 @@ enum Request {
     },
     Occurrences(SearchRequest),
     Transcript,
-    History(String),
+    History(String, bool),
     Start(String),
     Resume(String),
     Send(String),
@@ -96,6 +99,8 @@ pub struct Session {
     pub account_epoch: u64,
     pub ready: bool,
     pub offline: bool,
+    proxy_connected: bool,
+    refresh_active_after_reconnect: bool,
     pub signed_in: bool,
     pub account_loaded: bool,
     pub account: String,
@@ -131,8 +136,8 @@ pub struct Session {
     seq: u64,
 }
 impl Session {
-    pub fn new() -> (Self, Receiver<Value>) {
-        let (client, rx) = Client::launch();
+    pub fn new(profile: Profile) -> (Self, Receiver<Value>) {
+        let (client, rx) = Client::launch_profile(profile);
         (Self::with_client(client, Settings::load()), rx)
     }
     pub fn sibling(&self) -> (Self, Receiver<Value>) {
@@ -174,6 +179,8 @@ impl Session {
             account_epoch: 0,
             ready: false,
             offline: false,
+            proxy_connected: false,
+            refresh_active_after_reconnect: false,
             signed_in: false,
             account_loaded: false,
             account: String::new(),
@@ -211,8 +218,28 @@ impl Session {
         session.new_chat(String::new());
         session
     }
+    pub fn profile(&self) -> Profile {
+        self.client.profile()
+    }
+    pub fn set_profile(&mut self, profile: Profile) -> Option<Receiver<Value>> {
+        if self.profile() == profile {
+            return None;
+        }
+        if self.client.multiple() {
+            self.banner =
+                Some("Close other windows to switch the shared connection profile.".into());
+            return None;
+        }
+        Some(self.reconnect_with(profile))
+    }
+    pub fn proxy_connected(&self) -> bool {
+        self.proxy_connected
+    }
     pub fn reconnect(&mut self) -> Receiver<Value> {
-        let (client, rx) = Client::launch();
+        self.reconnect_with(self.profile())
+    }
+    fn reconnect_with(&mut self, profile: Profile) -> Receiver<Value> {
+        let (client, rx) = self.client.replace(profile);
         self.projects.interrupted();
         self.stop_find();
         self.stop_transcript();
@@ -220,6 +247,8 @@ impl Session {
         self.ready = false;
         self.account_loaded = false;
         self.offline = false;
+        self.proxy_connected = false;
+        self.refresh_active_after_reconnect = true;
         self.banner = None;
         self.calls = HashMap::from([(1, Request::Init)]);
         self.selection.cancel();
@@ -242,6 +271,7 @@ impl Session {
             chat.started = None;
             chat.requests.clear();
             chat.loading = false;
+            chat.history_error = None;
             chat.goal_pending = false;
         }
         self.usage = Default::default();
@@ -330,7 +360,7 @@ impl Session {
         }
         if self.account.is_empty() {
             return if self.signed_in {
-                "Account".into()
+                "Аккаунт".into()
             } else {
                 "Sign in".into()
             };
@@ -338,14 +368,14 @@ impl Session {
         self.account
             .split('@')
             .next()
-            .unwrap_or("Account")
+            .unwrap_or("Аккаунт")
             .to_owned()
     }
     pub fn new_chat(&mut self, cwd: String) {
         self.seq += 1;
         let key = format!("@{}", self.seq);
         let mut chat = Chat::new(Thread {
-            title: "New chat".into(),
+            title: "Новый чат".into(),
             cwd,
             model: self.prefs.model.clone(),
             effort: self.prefs.effort.clone(),
@@ -429,8 +459,12 @@ impl Session {
         } else {
             None
         };
+        if older && cursor.is_none() {
+            return;
+        }
+        self.chat_mut().history_error = None;
         self.chat_mut().loading = true;
-        self.ask(Request::History(self.active.clone()),"thread/turns/list",json!({"threadId":self.active,"itemsView":"full","limit":8,"sortDirection":"desc","cursor":cursor}))
+        self.ask(Request::History(self.active.clone(), older),"thread/turns/list",json!({"threadId":self.active,"itemsView":"full","limit":8,"sortDirection":"desc","cursor":cursor}))
     }
     pub fn index(&mut self, archived: bool, next: bool) {
         if !self.ready {
@@ -533,6 +567,9 @@ impl Session {
             .or_else(|| self.models.iter().find(|m| m.is_default))
     }
     pub fn choose_model(&mut self, id: String) {
+        if self.profile().locked_model().is_some() {
+            return;
+        }
         let mut effort = self.chat().info.effort.clone();
         if let Some(m) = self.models.iter().find(|m| m.id == id) {
             if !m.efforts.contains(&effort) {
@@ -547,6 +584,9 @@ impl Session {
         self.choose_effort(effort)
     }
     pub fn choose_effort(&mut self, effort: String) {
+        if self.profile().locked_model().is_some() {
+            return;
+        }
         self.prefs.effort = effort.clone();
         self.chat_mut().info.effort = effort;
         self.save()
@@ -1024,7 +1064,13 @@ impl Session {
                     self.stop_transcript();
                     self.banner = Some(format!("Cannot export this conversation. {err}"))
                 }
-                Request::History(k) | Request::EditedHistory(k, _) => {
+                Request::History(k, older) => {
+                    if let Some(chat) = self.chats.get_mut(&k) {
+                        chat.loading = false;
+                        chat.history_error = Some(older);
+                    }
+                }
+                Request::EditedHistory(k, _) => {
                     if let Some(chat) = self.chats.get_mut(&k) {
                         chat.loading = false;
                         chat.notice = Some(err)
@@ -1080,6 +1126,9 @@ impl Session {
                 {
                     self.reset_identity()
                 }
+                if std::mem::take(&mut self.refresh_active_after_reconnect) && self.signed_in {
+                    self.refresh(true);
+                }
             }
             Request::Login => {
                 if let Some(url) = r["authUrl"].as_str() {
@@ -1089,11 +1138,26 @@ impl Session {
             Request::Usage(read) => self.usage.response(read, Some(&r)),
             Request::Config => {
                 self.config_speed = s(&r["config"], "service_tier").into();
-                if self.prefs.model.is_empty() {
-                    self.prefs.model = s(&r["config"], "model").into()
-                }
-                if self.prefs.effort.is_empty() {
-                    self.prefs.effort = s(&r["config"], "model_reasoning_effort").into()
+                if self.profile() != Profile::Broke {
+                    let model = s(&r["config"], "model");
+                    let effort = s(&r["config"], "model_reasoning_effort");
+                    if !model.is_empty() {
+                        self.prefs.model = model.into();
+                    }
+                    if !effort.is_empty() {
+                        self.prefs.effort = effort.into();
+                    }
+                    let custom = matches!(self.profile(), Profile::Custom(_));
+                    for (key, chat) in &mut self.chats {
+                        if (key.starts_with('@') || custom) && !chat.busy() {
+                            if !model.is_empty() {
+                                chat.info.model = model.into();
+                            }
+                            if !effort.is_empty() {
+                                chat.info.effort = effort.into();
+                            }
+                        }
+                    }
                 }
                 self.ensure_model();
             }
@@ -1205,7 +1269,7 @@ impl Session {
             }
             Request::Occurrences(req) => self.occurrence_reply(req, Some(&r)),
             Request::Transcript => self.transcript_page(&r),
-            Request::History(key) => {
+            Request::History(key, _) => {
                 if let Some(c) = self.chats.get_mut(&key) {
                     if !c.loaded
                         && c.turn.is_none()
@@ -1378,7 +1442,6 @@ impl Session {
         self.calls
             .retain(|_, req| matches!(req, Request::Config | Request::Account));
         self.prefs.account_name.clear();
-        self.prefs.dot_name = "Dot".into();
         self.prefs.pinned.clear();
         self.prefs.order = Default::default();
         self.new_chat(String::new());
@@ -1484,6 +1547,7 @@ impl Session {
                 self.alerts = Default::default();
                 self.offline = true;
                 self.ready = false;
+                self.proxy_connected = false;
                 self.usage = Default::default();
                 self.banner = Some(s(&p, "message").into());
                 for chat in self.chats.values_mut() {
@@ -1500,6 +1564,10 @@ impl Session {
                     chat.requests.clear();
                     chat.resumed = false;
                 }
+                return;
+            }
+            "local/proxyConnected" => {
+                self.proxy_connected = p["connected"] == true;
                 return;
             }
             "skills/changed" => {

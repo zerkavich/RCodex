@@ -59,7 +59,7 @@ impl Desktop {
     pub(super) fn request_clear_unreads(&mut self) {
         self.attention.confirmation = self.session.unread_snapshot();
         if self.attention.confirmation.len() == 0 {
-            self.session.banner = Some("No unread chats in the sidebar.".into());
+            self.session.banner = Some(tr("No unread chats in the sidebar.").into());
             return;
         }
         self.popup(Menu::MarkRead);
@@ -71,7 +71,7 @@ impl Desktop {
         let sent = self.session.clear_unreads(snapshot);
         if sent < total {
             self.session.banner =
-                Some("Chats that changed or left the sidebar were skipped.".into())
+                Some(tr("Chats that changed or left the sidebar were skipped.").into())
         }
     }
     pub(super) fn activity_bar(&self, cx: &mut Cx) -> Div {
@@ -85,13 +85,13 @@ impl Desktop {
             .child(button(
                 "exit-activity",
                 "chevron-left",
-                self.hint("Turn off activity view  Ctrl+Alt+U"),
+                self.hint(tr("Turn off activity view  Ctrl+Alt+U")),
                 c,
                 cx,
                 |t, _, _| t.toggle_priority_view(),
             ))
             .child(
-                label("Activity")
+                label(tr("Activity"))
                     .text_size(px(14.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .flex_1(),
@@ -99,7 +99,7 @@ impl Desktop {
             .child(button(
                 "clear-read",
                 "refresh-cw",
-                "Clear read chats",
+                tr("Clear read chats"),
                 c,
                 cx,
                 |t, _, _| {
@@ -111,7 +111,7 @@ impl Desktop {
             .child(button(
                 "priority-options",
                 "ellipsis",
-                "Activity view options",
+                tr("Activity view options"),
                 c,
                 cx,
                 |t, _, _| t.popup(Menu::Activity),
@@ -137,13 +137,13 @@ impl Desktop {
         groups[1].sort_by_key(|t| self.prefs().pinned.iter().position(|v| v == &t.id));
         let mut i = 0;
         let titles = [
-            "Priority",
-            "Pinned",
-            "Today",
-            "Yesterday",
-            "Previous 7 days",
-            "Previous 30 days",
-            "Older",
+            tr("Priority"),
+            tr("Закреплённые"),
+            tr("Today"),
+            tr("Yesterday"),
+            tr("Previous 7 days"),
+            tr("Previous 30 days"),
+            tr("Older"),
         ];
         for (g, items) in groups.into_iter().enumerate() {
             if items.is_empty() && (g > 0 || !self.prefs().activity_priority) {
@@ -168,9 +168,9 @@ impl Desktop {
             if n == 0 {
                 scroll = scroll.child(
                     label(if self.session.listing {
-                        "Checking unread chats…"
+                        tr("Checking unread chats…")
                     } else {
-                        "Nothing needs attention"
+                        tr("Nothing needs attention")
                     })
                     .h(px(29.))
                     .mx(px(8.))

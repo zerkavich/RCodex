@@ -108,6 +108,7 @@ impl Desktop {
     pub(super) fn layout(&mut self, width: f32, w: &mut Win, cx: &mut Cx) -> Layout {
         let now = Instant::now();
         let reduced = cx.reduce_motion() || self.prefs().reduce_motion;
+        let (used, limit, _) = self.hud_context();
         let fx = &mut self.motion;
         let prefs = &self.session.prefs;
         let is_panel = self.panel.is_some();
@@ -163,15 +164,10 @@ impl Desktop {
             reduced,
         );
         fx.composer_offset = fx.composer.set(now, 0., motion::COMPOSER, reduced);
-        let (used, limit) = self.session.chat().usage;
-        let percent = if limit == 0 {
-            0.
-        } else {
-            (used as f64 / limit as f64).clamp(0., 1.) as f32
-        };
+        let percent = (used as f64 / limit as f64).clamp(0., 1.) as f32;
         fx.context_percent = fx
             .context
-            .set(now, percent, motion::CONTEXT, reduced || limit == 0);
+            .set(now, percent, motion::CONTEXT, reduced || used == 0);
         self.meter.update(&self.session.usage, reduced);
         fx.disclosures.retain(|key, (track, value)| {
             *value = track.set(

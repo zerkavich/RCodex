@@ -1,0 +1,1566 @@
+//! Text used by the native client. Names, paths and server output are displayed as data.
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiLanguage {
+    #[default]
+    Ru,
+    En,
+}
+
+impl UiLanguage {
+    pub const ALL: [Self; 2] = [Self::Ru, Self::En];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ru => "Русский",
+            Self::En => "English",
+        }
+    }
+
+    pub fn text(self, key: &str) -> &str {
+        let text = CATALOG.get_or_init(|| {
+            let mut words = HashMap::with_capacity(TEXT.len() * 2);
+            for &(ru, en) in TEXT {
+                words.entry(ru).or_insert((ru, en));
+                words.entry(en).or_insert((ru, en));
+            }
+            words
+        });
+        match text.get(key) {
+            Some(&(ru, en)) => {
+                if self == Self::Ru {
+                    ru
+                } else {
+                    en
+                }
+            }
+            None => key,
+        }
+    }
+
+    pub fn elapsed(self, seconds: i64) -> String {
+        let (value, unit) = match seconds {
+            ..60 => return self.text("now").into(),
+            60..3600 => (seconds / 60, "m"),
+            3600..86400 => (seconds / 3600, "h"),
+            86400..604800 => (seconds / 86400, "d"),
+            604800..2592000 => (seconds / 604800, "w"),
+            2592000..31536000 => (seconds / 2592000, "mo"),
+            _ => (seconds / 31536000, "y"),
+        };
+        format!("{value}{}", self.text(unit))
+    }
+
+    pub fn diagnostic(self, text: &str) -> String {
+        let translated = self.text(text);
+        if translated == text
+            && let Some((label, detail)) = text.split_once(" · ")
+        {
+            format!("{} · {detail}", self.text(label))
+        } else {
+            translated.to_owned()
+        }
+    }
+}
+
+static ENGLISH: AtomicBool = AtomicBool::new(false);
+static CATALOG: OnceLock<HashMap<&'static str, (&'static str, &'static str)>> = OnceLock::new();
+
+pub fn current() -> UiLanguage {
+    if ENGLISH.load(Ordering::Relaxed) {
+        UiLanguage::En
+    } else {
+        UiLanguage::Ru
+    }
+}
+
+pub fn set(language: UiLanguage) {
+    ENGLISH.store(language == UiLanguage::En, Ordering::Relaxed);
+}
+
+pub fn tr(key: &str) -> &str {
+    current().text(key)
+}
+
+pub fn message(key: &str, value: impl std::fmt::Display) -> String {
+    tr(key).replacen("{}", &value.to_string(), 1)
+}
+
+pub fn counted_action(count: usize, one: &str, many: &str, forms: [&str; 3]) -> String {
+    if current() == UiLanguage::En {
+        return message(if count == 1 { one } else { many }, count);
+    }
+    let form = match (count % 10, count % 100) {
+        (1, n) if n != 11 => return message(one, count),
+        (2..=4, n) if !(12..=14).contains(&n) => forms[1],
+        _ => forms[2],
+    };
+    message(many, format!("{count} {form}"))
+}
+
+pub fn file_count(n: usize) -> String {
+    counted_action(n, "{} file", "{} files", ["файл", "файла", "файлов"])
+}
+
+pub fn activity_title(item: &crate::model::Message) -> String {
+    activity_title_with(item, worker_title)
+}
+
+pub fn activity_title_with(
+    item: &crate::model::Message,
+    name: impl Fn(&crate::model::agents::Worker) -> String,
+) -> String {
+    use crate::model::{Role, file_name, one_line};
+    if let Some(action) = item.worker_action {
+        let names = item.workers.iter().map(name).collect::<Vec<_>>();
+        if names.is_empty() {
+            return match action {
+                "Waited for {}" => tr("Wait completed").to_owned(),
+                "Waiting for {}" => tr("Waiting").to_owned(),
+                "Updated {}" => tr("Updated").to_owned(),
+                _ => message(action, tr("Subagents")),
+            };
+        }
+        let action = if action == "{} finished" && names.len() > 1 {
+            "{} finished working"
+        } else {
+            action
+        };
+        return message(action, names.join(", "));
+    }
+    if let Some(command) = &item.command {
+        let key = if item.running {
+            "Running command {}"
+        } else if item.failed {
+            "Failed to run command {}"
+        } else {
+            "Ran command {}"
+        };
+        return message(key, one_line(command, 140));
+    }
+    if item.viewed_image {
+        return message("Viewed {}", file_name(&item.detail));
+    }
+    if let Some(edits) = &item.edits {
+        return if item.failed {
+            tr("File changes not applied").to_owned()
+        } else if let [file] = edits.files.as_slice() {
+            message(
+                if item.running {
+                    "Editing {}"
+                } else {
+                    "Edited {}"
+                },
+                file_name(file.file()),
+            )
+        } else {
+            counted_action(
+                edits.files.len() + edits.omitted,
+                "Edited {} file",
+                "Edited {} files",
+                ["файл", "файла", "файлов"],
+            )
+        };
+    }
+    if item.role == Role::Reasoning {
+        return tr("Reasoning").to_owned();
+    }
+    if let Some(tool) = item
+        .sources
+        .as_ref()
+        .and_then(|source| source.tool.as_deref())
+    {
+        return message(
+            if item.running {
+                "Using {}"
+            } else if item.failed {
+                "Failed to use {}"
+            } else {
+                "Used {}"
+            },
+            tool,
+        );
+    }
+    let translated = tr(&item.text);
+    if translated != item.text {
+        return translated.to_owned();
+    }
+    for (prefix, key) in [
+        ("Ran ", "Ran command {}"),
+        ("Running ", "Running command {}"),
+        ("Failed ", "Failed to run command {}"),
+        ("Read ", "Read {}"),
+        ("Reading ", "Reading {}"),
+        ("Used ", "Used {}"),
+        ("Using ", "Using {}"),
+        ("Waited ", "Waited {}"),
+        ("Searched ", "Searched {}"),
+        ("Opened ", "Opened {}"),
+    ] {
+        if let Some(detail) = item.text.strip_prefix(prefix) {
+            return message(key, detail);
+        }
+    }
+    item.text.clone()
+}
+
+pub fn worker_title(worker: &crate::model::agents::Worker) -> String {
+    let name = worker.title();
+    if let Some(id) = name.strip_prefix("Subagent · ") {
+        return format!("{} · {id}", tr("Subagent"));
+    }
+    name
+}
+
+pub fn model_count(count: usize) -> String {
+    let unit = if current() == UiLanguage::Ru {
+        match (count % 10, count % 100) {
+            (1, n) if n != 11 => "модель",
+            (2..=4, n) if !(12..=14).contains(&n) => "модели",
+            _ => "моделей",
+        }
+    } else if count == 1 {
+        "model"
+    } else {
+        "models"
+    };
+    format!("{count} {unit}")
+}
+
+const TEXT: &[(&str, &str)] = &[
+    ("Данные об использовании недоступны", "Usage unavailable"),
+    ("Проверка использования…", "Checking usage…"),
+    (
+        "Лимиты использования не предоставлены",
+        "No usage limits reported",
+    ),
+    ("сейчас", "now"),
+    ("мин", "m"),
+    ("ч", "h"),
+    ("д", "d"),
+    ("нед", "w"),
+    ("м", "mo"),
+    ("г", "y"),
+    ("с", "s"),
+    ("Показаны последние журналы", "Showing latest logs"),
+    ("Журналы HUD недоступны", "HUD logs unavailable"),
+    ("Непрерывное", "Persistent"),
+    ("Всегда Ctrl+Enter", "Ctrl+Enter always"),
+    (
+        "Ctrl+Enter для многострочных запросов",
+        "Ctrl+Enter for multiline prompts",
+    ),
+    ("Показать исходник", "View source"),
+    ("Рядом", "Side by side"),
+    ("Боковая панель · Ctrl+B", "Sidebar · Ctrl+B"),
+    ("Назад · Alt+←", "Back · Alt+←"),
+    ("Вперёд · Alt+→", "Forward · Alt+→"),
+    ("Файл", "File"),
+    ("Правка", "Edit"),
+    ("Вид", "View"),
+    ("Справка", "Help"),
+    ("Фильтр и сортировка", "Filter and sort"),
+    ("Меню команд · Ctrl+K", "Command palette · Ctrl+K"),
+    ("Новый чат", "New chat"),
+    (
+        "Открыть Dot в приложении Codex",
+        "Open Dot in the Codex app",
+    ),
+    ("Открыть проект", "Open project"),
+    ("Временные", "Temporary"),
+    ("Черновики", "Drafts"),
+    ("Закреплённые", "Pinned"),
+    ("Проекты", "Projects"),
+    ("Показать меньше", "Show less"),
+    ("Показать ещё", "Show more"),
+    ("Недавние", "Recent"),
+    ("Сервер недоступен", "Server unavailable"),
+    ("Загрузка чатов…", "Loading chats…"),
+    ("Чатов пока нет", "No chats yet"),
+    ("Открыть файл", "Open file"),
+    ("Показать в проводнике", "Show in Explorer"),
+    ("Прикрепить", "Attach"),
+    ("Прикрепить к чату", "Attach to chat"),
+    ("Копировать путь", "Copy path"),
+    ("Скачать копию", "Download a copy"),
+    ("Ссылка на файл изменилась.", "The file link changed."),
+    ("Удалить вложение", "Remove attachment"),
+    ("Копировать", "Copy"),
+    ("Копировать экран", "Copy screen"),
+    ("Вставить одной строкой", "Paste as one line"),
+    ("Найти в терминале", "Find in terminal"),
+    ("Новый терминал", "New terminal"),
+    ("Вид файла", "Choose file view"),
+    ("Вид изменений", "Diff display"),
+    ("Авто", "Auto"),
+    ("Единый diff", "Unified diff"),
+    ("Раздельный diff", "Split diff"),
+    ("Перенос строк", "Word wrap"),
+    ("Показывать знаки изменений", "Show diff symbols"),
+    ("Скрывать сгенерированные файлы", "Filter generated files"),
+    ("Открыть", "Open"),
+    ("Новый файл…", "New file…"),
+    ("Новая папка…", "New folder…"),
+    ("Сохранить копию…", "Save a copy…"),
+    ("Копировать относительный путь", "Copy relative path"),
+    ("Поиск файлов", "Search files"),
+    ("Новое окно", "New window"),
+    ("Новый временный чат", "New temporary chat"),
+    ("Новый проект…", "New project…"),
+    ("Открыть проект…", "Open project…"),
+    ("Новый раздел…", "New section…"),
+    ("Открыть меню команд", "Open command palette"),
+    ("Поиск файлов…", "Search files…"),
+    ("Прикрепить файлы…", "Attach files…"),
+    ("Архив чатов", "Archived chats"),
+    ("Настройки", "Settings"),
+    ("Закрыть окно", "Close window"),
+    ("Отменить", "Undo"),
+    ("Повторить", "Redo"),
+    ("Вырезать", "Cut"),
+    ("Вставить", "Paste"),
+    ("Выделить всё", "Select all"),
+    ("Найти в чате", "Find in chat"),
+    ("Язык интерфейса", "Interface language"),
+    ("Показать боковую панель", "Show sidebar"),
+    ("Скрыть боковую панель", "Hide sidebar"),
+    ("Дополнительный чат", "Side chat"),
+    ("Браузер", "Browser"),
+    ("Файлы", "Files"),
+    ("Коммит или отправка", "Commit or push"),
+    ("Переключить ветку", "Switch branch"),
+    ("Источники", "Sources"),
+    ("Субагенты", "Subagents"),
+    ("Просмотреть изменения", "Review changes"),
+    ("Терминал", "Terminal"),
+    ("Закрыть панель", "Close panel"),
+    ("Выйти из полноэкранного режима", "Exit full screen"),
+    ("Полноэкранный режим", "Full screen"),
+    ("Переключить компоновку", "Cycle workspace layout"),
+    ("Активность", "Activity"),
+    ("Увеличить", "Zoom in"),
+    ("Уменьшить", "Zoom out"),
+    ("Фактический размер", "Actual size"),
+    ("Обновить чаты", "Refresh chats"),
+    ("Горячие клавиши", "Keyboard shortcuts"),
+    ("Документация Codex", "Codex documentation"),
+    ("Справочник сервера приложений", "App server reference"),
+    ("О Codex Rust", "About Codex Rust"),
+    ("Локально", "Local"),
+    ("Навыки", "Skills"),
+    ("Приложения и плагины", "Apps and plugins"),
+    ("Аккаунт", "Account"),
+    ("Прокси v2.2", "Proxy v2.2"),
+    ("Выкл", "Off"),
+    ("Вкл", "On"),
+    ("Прокси v2.2 · Вкл", "Proxy v2.2 · On"),
+    ("Прокси v2.2 · подключение…", "Proxy v2.2 · connecting…"),
+    ("Профиль", "Profile"),
+    ("Войти через ChatGPT", "Sign in with ChatGPT"),
+    ("Переподключить сервер", "Reconnect server"),
+    ("Отметить чат прочитанным?", "Mark 1 chat as read?"),
+    (
+        "Учитываются только загруженные чаты.",
+        "Only loaded chats are included.",
+    ),
+    ("Отметить прочитанным", "Mark as read"),
+    ("Отмена", "Cancel"),
+    ("Показать", "Show"),
+    ("Раздел приоритетных чатов", "Priority section"),
+    ("Восстановить настройки", "Restore defaults"),
+    ("Отметить всё прочитанным", "Mark all as read"),
+    ("Очистить прочитанные чаты", "Clear read chats"),
+    ("Выключить режим активности", "Turn off activity view"),
+    ("Настройки режима активности", "Activity view options"),
+    ("Группировать по", "Group by"),
+    ("Сортировать по", "Sort by"),
+    ("По последней активности", "Last updated"),
+    ("Сначала старые", "Oldest first"),
+    ("Ручной порядок", "Manual order"),
+    ("Сбросить ручной порядок", "Reset manual order"),
+    ("Показывать время", "Show timestamps"),
+    ("Новый чат здесь", "New chat here"),
+    ("Открыть в проводнике", "Open in Explorer"),
+    ("Изменить проект…", "Edit project…"),
+    ("Добавить проект в Codex…", "Add project to Codex…"),
+    ("Скрыть из боковой панели", "Hide from sidebar"),
+    ("Переименовать раздел", "Rename section"),
+    ("Удалить раздел…", "Remove section…"),
+    ("Свернуть или развернуть раздел", "Toggle section"),
+    ("Назначить проект", "Assign to project"),
+    ("Снять назначение", "Clear assignment"),
+    (
+        "Рабочая папка останется прежней",
+        "Working folder stays the same",
+    ),
+    ("Перенести в раздел", "Move to section"),
+    ("Загрузить ещё", "Load more"),
+    ("Убрать из раздела", "Remove from section"),
+    ("Закрыть чат", "Close chat"),
+    ("Открепить", "Unpin"),
+    ("Закрепить чат", "Pin chat"),
+    ("Открепить чат", "Unpin chat"),
+    ("Отметить непрочитанным", "Mark as unread"),
+    ("Открыть в новом окне", "Open in new window"),
+    ("Переименовать", "Rename"),
+    ("Ответвить разговор", "Fork conversation"),
+    ("Копировать ID чата", "Copy thread ID"),
+    ("Архивировать", "Archive"),
+    ("Открыть дополнительный чат", "Open side chat"),
+    ("Цель чата", "Chat goal"),
+    ("Открыть папку", "Open folder"),
+    ("Сжать контекст", "Compact context"),
+    ("Копировать ссылку на чат", "Copy chat link"),
+    (
+        "Открыть в установленном приложении",
+        "Open in installed app",
+    ),
+    ("Отменить экспорт", "Cancel export"),
+    ("Копировать в Markdown", "Copy as Markdown"),
+    ("Сохранить как Markdown…", "Save as Markdown…"),
+    ("Копировать путь к папке", "Copy folder path"),
+    ("Режим планирования", "Plan mode"),
+    ("Добавить файлы…", "Add files…"),
+    ("Просмотреть файлы проекта", "Browse project files"),
+    ("Добавить текущий URL", "Add current URL"),
+    ("Где запустить этот чат?", "Where should this chat run?"),
+    ("На этом компьютере", "On your computer"),
+    (
+        "Использовать локальный Codex CLI в этой папке",
+        "Use the local Codex CLI in this folder",
+    ),
+    ("В облаке", "In the cloud"),
+    (
+        "Черновик и файлы остались в этом чате",
+        "Your draft and files stayed in this chat",
+    ),
+    ("Ход прерван", "Turn interrupted"),
+    ("Выбранная правка", "Selected edit"),
+    ("Все изменения", "All changes"),
+    ("Индексировано", "Staged"),
+    ("Неиндексировано", "Unstaged"),
+    ("Сообщение чата", "Chat message"),
+    ("Новый", "New"),
+    (
+        "Эта папка не является доступным Git-репозиторием.",
+        "This folder is not an accessible Git repository.",
+    ),
+    ("Выбрать проект", "Choose project"),
+    ("Разрешения", "Permissions"),
+    (
+        "Разрешить полный доступ в этом чате?",
+        "Allow full access for this chat?",
+    ),
+    (
+        "Codex сможет менять файлы вне проекта и запускать команды без подтверждения. Это относится к следующим запросам в этом чате.",
+        "Codex can edit files outside the project and run commands without asking you. This applies to future turns in this chat.",
+    ),
+    ("Разрешить полный доступ", "Allow full access"),
+    ("Модель", "Model"),
+    ("По умолчанию", "Default"),
+    ("Переподключить", "Reconnect"),
+    ("Усилие", "Effort"),
+    ("Скорость", "Speed"),
+    ("Подробнее об использовании", "More usage"),
+    ("Использовать настройки чата", "Use chat default"),
+    (
+        "Применяется при новом запросе в этом чате и окне. Сообщения в очереди используют настройки сервера.",
+        "Applies when you start a new turn in this chat and window. Queued messages use the server’s settings.",
+    ),
+    ("Ожидание списка моделей…", "Waiting for models…"),
+    ("Запросить ревью кода", "Request code review"),
+    ("Выбрать проект…", "Choose project…"),
+    (
+        "Дождитесь окончания текущего запроса",
+        "Wait for the current turn to finish",
+    ),
+    ("Новая вкладка справа", "New tab to the right"),
+    ("Копировать URL", "Copy URL"),
+    ("Дублировать", "Duplicate"),
+    ("Открыть во внешнем браузере", "Open in external browser"),
+    ("Включить звук вкладки", "Unmute tab"),
+    ("Заглушить вкладку", "Mute tab"),
+    ("Перезагрузить", "Reload"),
+    ("Закрыть вкладки справа", "Close tabs to the right"),
+    ("Закрыть остальные вкладки", "Close other tabs"),
+    ("Закрыть вкладку", "Close tab"),
+    ("Открыть закрытую вкладку", "Reopen closed tab"),
+    ("Загрузки", "Downloads"),
+    ("Изменить закладку…", "Edit bookmark…"),
+    ("Добавить вкладку в закладки…", "Bookmark this tab…"),
+    ("История", "History"),
+    ("Менеджер закладок", "Bookmark manager"),
+    ("Новая вкладка", "New tab"),
+    ("Копировать адрес", "Copy address"),
+    ("Открыть в браузере", "Open in browser"),
+    ("Найти на странице", "Find in page"),
+    ("Разметить страницу", "Annotate this page"),
+    ("Прикрепить снимок страницы", "Attach page screenshot"),
+    ("Добавить URL в чат", "Add URL to chat"),
+    ("Сбросить масштаб", "Reset zoom"),
+    ("Использование", "Usage"),
+    ("Управление использованием", "Manage usage"),
+    ("Окно контекста", "Context window"),
+    (
+        "Доступно после следующего запроса",
+        "Available after the next turn",
+    ),
+    ("Редактировать сообщение", "Edit message"),
+    ("Предпросмотр сообщения", "Preview message"),
+    ("Вверх", "Move up"),
+    ("Вниз", "Move down"),
+    ("Убрать из очереди", "Remove from queue"),
+    ("Текущий запрос", "Current turn"),
+    ("Ожидание Codex", "Waiting for Codex"),
+    ("Остановить", "Stop"),
+    (
+        "Просмотреть изменения  Ctrl+Shift+G",
+        "Review changes  Ctrl+Shift+G",
+    ),
+    ("Терминал  Ctrl+J", "Terminal  Ctrl+J"),
+    ("Браузер  Ctrl+Shift+B", "Browser  Ctrl+Shift+B"),
+    ("Поделиться или скопировать", "Share or copy"),
+    ("Открыть панель", "Open a panel"),
+    ("Повторить попытку", "Retry"),
+    ("Закрыть уведомление", "Dismiss"),
+    ("Закрыть этот чат", "Close this chat"),
+    (
+        "Выбрать место запуска чата",
+        "Choose where to run this chat",
+    ),
+    ("Загрузка сообщений…", "Loading messages…"),
+    ("Загрузить предыдущие сообщения", "Load earlier messages"),
+    ("Обновить историю", "Reload history"),
+    ("К последнему сообщению", "Jump to latest"),
+    ("Работа идёт в другом окне", "Working in another window"),
+    ("Остановка", "Stopping"),
+    ("Запуск", "Starting"),
+    ("В работе", "Working"),
+    ("Ожидание вашего ответа", "Waiting for your response"),
+    ("Черновик сохранён", "Your draft is preserved"),
+    ("Остановить запрос", "Stop turn"),
+    ("Копировать код", "Copy code"),
+    ("План", "Plan"),
+    ("Реализовать план", "Implement plan"),
+    ("Размышление", "Thinking"),
+    ("Изменено", "Edited"),
+    ("Изменение", "Editing"),
+    ("Поиск", "Search"),
+    ("Ожидание", "Wait"),
+    ("Просмотрено", "Viewed"),
+    ("Использовано", "Used"),
+    ("Детали", "Details"),
+    ("Копировать сообщение", "Copy message"),
+    ("Редактировать в новой ветке", "Edit in a new branch"),
+    ("Ответвить в новый чат", "Branch in new chat"),
+    ("Вернуть в поле ввода", "Reuse in composer"),
+    ("Работайте с Codex", "Work with Codex"),
+    ("Добавить файлы и инструменты", "Add files and tools"),
+    ("Интенсивность рассуждений", "Reasoning effort"),
+    ("Диктовка  Ctrl+Shift+D", "Dictate  Ctrl+Shift+D"),
+    ("Остановить · Esc", "Stop · Esc"),
+    ("Добавить в очередь", "Add to queue"),
+    ("Отправить уточнение", "Send follow-up"),
+    ("Отправить", "Send"),
+    ("Общие", "General"),
+    ("Оформление", "Appearance"),
+    ("Уведомления", "Notifications"),
+    ("Специальные возможности", "Accessibility"),
+    ("Агент", "Agent"),
+    ("Разработка", "Coding"),
+    ("Интеграции", "Integrations"),
+    ("Серверы MCP", "MCP servers"),
+    ("Хранилище", "Storage"),
+    ("Данные", "Data"),
+    ("Выберите папку", "Choose folder"),
+    ("Назад в чат", "Back to chat"),
+    ("Окно", "Window"),
+    ("Запоминать положение окна", "Remember window position"),
+    (
+        "При запуске восстанавливать размер, монитор и развёрнутое состояние.",
+        "Restore size, monitor and maximized state on launch.",
+    ),
+    ("Начальный экран", "Start screen"),
+    (
+        "Выберите, что открывается при запуске приложения.",
+        "Choose what opens when you launch the app.",
+    ),
+    ("Последний открытый экран", "Last item"),
+    ("Полный вид по умолчанию", "Full view by default"),
+    (
+        "Открывать вкладки на всю рабочую область при выборе панели.",
+        "Open content tabs in full view when you open a panel.",
+    ),
+    (
+        "Папка для чатов вне проектов",
+        "Folder for chats outside projects",
+    ),
+    ("Выбрать", "Choose"),
+    ("Вернуть папку по умолчанию", "Reset to the default folder"),
+    ("Поле ввода", "Composer"),
+    ("Многострочный ввод", "Multiline"),
+    ("Действие клавиши Enter", "Enter behavior"),
+    (
+        "Выберите, когда Enter отправляет запрос или добавляет новую строку.",
+        "Choose when Enter sends a prompt or inserts a new line.",
+    ),
+    ("Показывать подсказки", "Show predictions"),
+    (
+        "Подсказки недоступны в этом чате. Выключите и включите настройку для повторной попытки.",
+        "Predictions are unavailable for this chat. Turn off and on to retry.",
+    ),
+    (
+        "Запрашивать у Codex вариант продолжения после ответа. Может расходовать лимит аккаунта. Нажмите Tab, чтобы добавить подсказку в черновик.",
+        "Ask Codex for a suggested follow-up after a reply. May use your account allowance. Press Tab to add it to your draft.",
+    ),
+    ("Показывать контекст", "Show context"),
+    (
+        "Показывать, насколько текущий чат близок к лимиту контекста.",
+        "See how close the current chat is to its context limit.",
+    ),
+    ("Ставить уточнения в очередь", "Queue follow-ups"),
+    (
+        "Во время запроса Ctrl+Enter выполняет другое действие.",
+        "While working, Ctrl+Enter uses the other behavior.",
+    ),
+    (
+        "Во время запроса Ctrl+Shift+Enter выполняет другое действие.",
+        "While working, Ctrl+Shift+Enter uses the other behavior.",
+    ),
+    ("Место ревью", "Review delivery"),
+    (
+        "Запустить /review в этом чате или открыть отдельный чат только для чтения.",
+        "Start /review in this chat or launch a separate read-only review chat.",
+    ),
+    ("В отдельном чате", "Detached"),
+    ("В этом чате", "Inline"),
+    ("Начинать с плана", "Start in Plan mode"),
+    (
+        "Предлагать план перед реализацией в новых чатах.",
+        "Ask Codex to plan before implementing in new chats.",
+    ),
+    ("Боковая панель", "Sidebar"),
+    ("Показывать ярлык Codex", "Show Codex shortcut"),
+    (
+        "Открывать установленный Codex из боковой панели.",
+        "Open the installed Codex app from the sidebar.",
+    ),
+    ("Ярлык боковой панели", "Sidebar shortcut"),
+    ("Изменить имя", "Edit name"),
+    ("Группировать по проекту", "Group by project"),
+    (
+        "Показывать папки проектов перед недавними чатами.",
+        "Show project folders above recent chats.",
+    ),
+    ("Сначала новые", "Newest first"),
+    (
+        "Сортировать чаты по времени последней активности.",
+        "Order chats by their most recent activity.",
+    ),
+    (
+        "Обновлять чаты при возврате",
+        "Refresh chats when returning",
+    ),
+    (
+        "Проверять обновления от других окон Codex.",
+        "Check for updates from other Codex windows.",
+    ),
+    (
+        "Показывать время обновления чатов в боковой панели.",
+        "Display the age of each chat in the sidebar.",
+    ),
+    ("Чатов на проект", "Chats per project"),
+    (
+        "Разверните папку, чтобы увидеть больше чатов.",
+        "Show more chats by expanding a folder.",
+    ),
+    ("Показывать меньше чатов", "Show fewer chats"),
+    ("Показывать больше чатов", "Show more chats"),
+    ("Сбросить компоновку", "Reset layout"),
+    (
+        "Восстановить ширину панелей и показать скрытые проекты.",
+        "Restore sidebar and panel widths and show hidden projects.",
+    ),
+    ("Сбросить", "Reset"),
+    (
+        "Подключено к локальному серверу Codex",
+        "Connected to the local Codex server",
+    ),
+    ("Подписка", "Subscription"),
+    ("Подключите аккаунт", "Connect your account"),
+    (
+        "Продолжите вход в Codex в браузере.",
+        "Continue in your browser with the Codex sign-in flow.",
+    ),
+    ("Войти", "Sign in"),
+    ("Локальное подключение", "Local connection"),
+    ("О программе", "About"),
+    ("Сервер приложений Codex", "Codex app server"),
+    ("Подключено", "Connected"),
+    ("Отключено", "Disconnected"),
+    ("Тема", "Theme"),
+    ("Светлая", "Light"),
+    ("Тёмная", "Dark"),
+    ("Системная", "System"),
+    ("Цвет акцента", "Accent color"),
+    ("Цвет ваших сообщений.", "Color of your messages."),
+    ("Текст", "Text"),
+    ("Размер шрифта интерфейса", "UI font size"),
+    (
+        "Настроить размер текста чата и интерфейса.",
+        "Adjust chat and interface text.",
+    ),
+    ("Меньше", "Smaller"),
+    ("Больше", "Larger"),
+    ("Сглаживание шрифтов", "Font smoothing"),
+    (
+        "Использовать сглаживание текста оттенками серого.",
+        "Use grayscale anti-aliasing for text.",
+    ),
+    ("Переносить длинные строки", "Wrap long lines"),
+    (
+        "Переносить длинные строки исходного кода в редакторе.",
+        "Wrap source files in the editor.",
+    ),
+    ("Показывать действия инструментов", "Show tool activity"),
+    (
+        "Показывать команды, изменения файлов и ход работы.",
+        "Include commands, file changes, and progress.",
+    ),
+    ("Сворачивать детали действий", "Collapse tool details"),
+    (
+        "Разверните действие, чтобы увидеть его вывод.",
+        "Expand an activity to see its output.",
+    ),
+    ("Анимация", "Motion"),
+    ("Уменьшить анимацию", "Reduce motion"),
+    (
+        "Отключить переходы панелей, анимацию значков и потокового текста. Учитываются настройки Windows.",
+        "Skip panel transitions, animated icons, and streaming text effects. Windows motion preferences also apply.",
+    ),
+    ("Чтение", "Reading"),
+    (
+        "Оставлять команды и изменения файлов в разговоре.",
+        "Keep commands and file changes in the conversation.",
+    ),
+    ("Размер текста", "Text size"),
+    ("Настроить", "Adjust"),
+    ("Управление с клавиатуры", "Keyboard controls"),
+    (
+        "Комбинации для поля ввода, панелей и браузера.",
+        "See shortcuts for the composer, panels, and browser.",
+    ),
+    ("Комбинации клавиш", "Shortcuts"),
+    ("Лимиты использования", "Rate limits"),
+    ("Включённое использование", "Included usage"),
+    (
+        "Сервер пока не предоставил сведения о включённом использовании.",
+        "The server reports that included usage is currently unavailable.",
+    ),
+    ("Расход аккаунта", "Account usage"),
+    (
+        "Значения получены из вашего аккаунта.",
+        "Values are reported by your account.",
+    ),
+    ("Обновить", "Refresh"),
+    ("История расхода токенов", "Token usage history"),
+    ("Загрузка…", "Loading…"),
+    ("Текущий чат", "Current chat"),
+    (
+        "Доступно после одного запроса в этом чате.",
+        "Available after a turn in this chat.",
+    ),
+    ("Изменить", "Change"),
+    (
+        "Ускоренные ответы могут быстрее расходовать лимит.",
+        "Faster replies can use more of your allowance.",
+    ),
+    (
+        "Начинать чаты в режиме чтения",
+        "Start chats in read-only mode",
+    ),
+    (
+        "Новые чаты могут читать проект. Для правок нужно изменить разрешения.",
+        "New chats can read your project. Editing requires a change of permissions.",
+    ),
+    ("Планирование в новых чатах", "Plan mode for new chats"),
+    (
+        "Переключается через Shift+Tab в поле ввода.",
+        "Toggle with Shift+Tab in the composer.",
+    ),
+    (
+        "Нажмите на команду, чтобы увидеть вывод.",
+        "Click any command to view its output.",
+    ),
+    ("Текущий проект", "Current project"),
+    ("Ревью", "Review"),
+    (
+        "Проверьте добавленные файлы перед созданием коммита.",
+        "Review staged files before creating a commit.",
+    ),
+    ("Файлы проекта", "Project files"),
+    (
+        "Просматривайте файлы или редактируйте открытую вкладку.",
+        "Browse files or edit an open tab.",
+    ),
+    (
+        "Открыть локальный терминал в рабочей папке.",
+        "Open a local terminal for this workspace.",
+    ),
+    (
+        "Переносить длинные строки при ревью.",
+        "Wrap long lines in code review.",
+    ),
+    (
+        "Показывать плюсы и минусы рядом с изменёнными строками.",
+        "Show plus and minus signs beside changed lines.",
+    ),
+    ("Веб-страницы", "Web pages"),
+    ("Встроенный браузер", "In-app browser"),
+    (
+        "Открыть страницу рядом с этим чатом.",
+        "Open a page beside this conversation.",
+    ),
+    (
+        "Спрашивать перед сохранением файлов браузера на D. Очистка списка сохраняет файлы на диске.",
+        "Ask before saving browser files to D. Clearing the list leaves your files on disk.",
+    ),
+    ("Управление", "Manage"),
+    ("Открывать ссылки в Codex", "Open links in Codex"),
+    (
+        "Открывать веб-ссылки из чата в панели браузера.",
+        "Open web links from chat in the browser panel.",
+    ),
+    (
+        "Запоминать вкладки после перезапуска",
+        "Remember tabs after restart",
+    ),
+    (
+        "Сохранять адреса и имена вкладок чата на этом компьютере. Страницы загружаются при открытии. Отключение удаляет список вкладок этого аккаунта.",
+        "Save tab URLs and names with each chat on this PC. Pages load when opened. Turning this off removes the saved tab list for this account.",
+    ),
+    (
+        "Войдите, чтобы сохранять вкладки для каждого чата.",
+        "Sign in to save tabs by chat.",
+    ),
+    (
+        "Недавние страницы этого окна.",
+        "Recent pages in this window.",
+    ),
+    ("Закладки", "Bookmarks"),
+    (
+        "Хранятся в локальном профиле браузера.",
+        "Saved in this app’s local browser profile.",
+    ),
+    ("Панель закладок", "Bookmarks bar"),
+    ("Данные сайтов", "Website data"),
+    ("Открытые вкладки", "Open tabs"),
+    ("На этом компьютере", "On this PC"),
+    (
+        "Сохранять черновики на этом компьютере",
+        "Save drafts on this PC",
+    ),
+    (
+        "Защищать неотправленные черновики средствами Windows для текущего аккаунта. При отключении ранее сохранённые черновики сохраняются.",
+        "Protect unsent drafts with Windows for your signed-in account. Existing saved drafts remain available when this is off.",
+    ),
+    (
+        "Открыть неотправленные сообщения. Вложения остаются на месте.",
+        "Reopen unsent messages. Attachments stay in their original locations.",
+    ),
+    (
+        "До входа через ChatGPT хранится только в памяти.",
+        "Only in memory until you sign in with a ChatGPT account.",
+    ),
+    ("Данные приложения", "App data"),
+    ("Новые чаты без проекта", "New chats without a project"),
+    (
+        "Поиск или восстановление архивного чата.",
+        "Find or restore an archived conversation.",
+    ),
+    ("История чатов", "Chat history"),
+    (
+        "Вашим аккаунтом и историей чатов управляет установленный Codex CLI.",
+        "Your installed Codex CLI manages your account and conversation history.",
+    ),
+    (
+        "Восстановите чат, чтобы продолжить его из боковой панели.",
+        "Restore a chat to continue it in your sidebar.",
+    ),
+    ("Архив пуст", "No archived chats"),
+    ("Восстановить", "Restore"),
+    ("Закрыть  Esc", "Close  Esc"),
+    ("Фильтр файлов…", "Filter files…"),
+    ("Поиск по веткам", "Search branches"),
+    ("Имя файла", "File name"),
+    ("Имя папки", "Folder name"),
+    ("Имя вкладки", "Tab name"),
+    ("Имя чата", "Chat name"),
+    (
+        "Какую цель должен выполнить Codex?",
+        "What should Codex accomplish?",
+    ),
+    ("Подпись в боковой панели", "Sidebar label"),
+    ("Отображаемое имя", "Display name"),
+    ("Имя проекта", "Project name"),
+    ("Назовите раздел", "Name your section"),
+    ("Имя раздела", "Section name"),
+    ("Фильтр архивных чатов", "Filter archived chats"),
+    ("Поиск черновиков", "Search drafts"),
+    ("Поиск источников", "Search sources"),
+    ("Поиск по истории", "Search history"),
+    ("Поиск закладок", "Search bookmarks"),
+    ("Поиск навыков", "Search skills"),
+    ("Поиск приложений и плагинов", "Search apps and plugins"),
+    ("Поиск проектов", "Search projects"),
+    (
+        "Номер строки или строка:столбец",
+        "Line number or line:column",
+    ),
+    (
+        "Дождитесь завершения Git перед закрытием.",
+        "Wait for Git to finish before closing.",
+    ),
+    (
+        "Дождитесь окончания сохранения файла.",
+        "Wait for the file to finish saving.",
+    ),
+    ("Отслеживание удалённой ветки", "Remote tracking"),
+    ("Без проекта", "No project"),
+    ("Открыть папку…", "Open a folder…"),
+    ("Выбрать локальный проект", "Choose a local project"),
+    ("Создать проект", "Create project"),
+    (
+        "Добавить локальный проект в Codex",
+        "Add a local project to Codex",
+    ),
+    ("Отменить изменения?", "Undo changes?"),
+    ("Применить изменения повторно?", "Reapply changes?"),
+    ("Перейти к файлу", "Jump to file"),
+    ("Добавить комментарий", "Add a comment"),
+    ("Сравнить с базовой веткой", "Compare with base branch"),
+    ("Создать и открыть ветку", "Create and checkout branch"),
+    ("Переключить ветку?", "Switch branch?"),
+    ("Новый файл", "New file"),
+    ("Новая папка", "New folder"),
+    ("Сохранить копию", "Save a copy"),
+    ("Переименовать вкладку", "Rename tab"),
+    ("Коммит", "Commit"),
+    ("Очистить историю?", "Clear history?"),
+    ("Добавить вкладку в закладки", "Bookmark this tab"),
+    ("Изменить закладку", "Edit bookmark"),
+    ("Удалить черновик?", "Discard this draft?"),
+    ("К строке", "Go to line"),
+    ("Реализовать этот план?", "Implement this plan?"),
+    (
+        "Отменить несохранённые изменения?",
+        "Discard unsaved changes?",
+    ),
+    ("Поставить цель", "Set a goal"),
+    ("Удалить эту цель?", "Remove this goal?"),
+    ("Поиск по чатам", "Search chats"),
+    ("Переименовать чат", "Rename chat"),
+    ("Имя ярлыка Codex", "Codex shortcut name"),
+    ("Новый раздел", "New section"),
+    ("Удалить раздел?", "Remove section?"),
+    (
+        "Добавить выбранный элемент в чат?",
+        "Add selected element to chat?",
+    ),
+    ("Сообщение в очереди", "Queued message"),
+    ("Предпросмотр изображения", "Image preview"),
+    ("Закрыть дополнительный чат?", "Close side chat?"),
+    ("Закрыть временный чат?", "Close temporary chat?"),
+    ("Закрыть Codex Rust?", "Close Codex Rust?"),
+    ("Архивировать чат?", "Archive chat?"),
+    (
+        "Сравнить коммиты с момента расхождения веток по локальной истории Git.",
+        "Compare committed changes since the branches split. Uses local Git history.",
+    ),
+    (
+        "Страницы, файлы и инструменты из загруженных сообщений. Загрузите более ранние сообщения для полного списка.",
+        "Pages, files and tools from the loaded messages. Load earlier messages to see more.",
+    ),
+    (
+        "Страницы, посещённые в этом окне. Временные чаты исключены.",
+        "Pages visited in this window. Temporary chats are excluded.",
+    ),
+    ("Очистить историю", "Clear history"),
+    ("Страниц пока нет", "No pages yet"),
+    ("Файлы не найдены", "No matching files"),
+    ("Других веток нет", "No other branches found"),
+    ("Закладок нет", "No bookmarks"),
+    ("Ничего не найдено", "No results"),
+    ("Удалить из истории", "Remove from history"),
+    ("Удалить черновик", "Discard draft"),
+    ("Добавить в чат", "Add to chat"),
+    (
+        "Ревью запустится в новом чате только для чтения и использует лимит моделей вашего аккаунта.",
+        "This starts a Codex review in a new read-only chat and uses your account’s model allowance.",
+    ),
+    (
+        "Ревью запустится в этом чате и использует лимит моделей вашего аккаунта.",
+        "This starts a Codex review in this chat and uses your account’s model allowance.",
+    ),
+    ("Начать ревью", "Start review"),
+    (
+        "Независимый клиент Windows на Rust и GPUI. Чат и инструменты работают через локальный сервер Codex. WebView2 обслуживает вкладки браузера.",
+        "An independent Windows client built with Rust and GPUI. Chat and tools run through the local Codex app server. WebView2 is used for browser tabs.",
+    ),
+    ("Подключено к Codex", "Connected to Codex"),
+    ("Открыть папку данных", "Open data folder"),
+    (
+        "После запуска цели Codex продолжит работу в этом чате до её завершения или паузы.",
+        "Starting a goal lets Codex continue working in this chat until it finishes or you pause it.",
+    ),
+    (
+        "Удаляет цель и её прогресс. Переписка сохраняется.",
+        "Remove the objective and its progress. This keeps your conversation.",
+    ),
+    (
+        "Список страниц в этом окне будет удалён. Открытые вкладки, закладки и данные сайтов сохранятся.",
+        "Remove the list of pages from this window. Open tabs, saved bookmarks and site data will stay in place.",
+    ),
+    (
+        "Неотправленное сообщение и его сохранённая копия будут удалены. Вложения останутся на диске.",
+        "This removes the unsent message and its saved copy. Attached files stay on disk.",
+    ),
+    (
+        "Чат и черновик будут удалены без возможности восстановления. Созданные файлы останутся на диске.",
+        "This chat and its draft will be gone and can’t be recovered. Files you created will stay on disk.",
+    ),
+    (
+        "Временные и дополнительные чаты будут потеряны.",
+        "Temporary and side chats will be lost.",
+    ),
+    (
+        "Некоторые черновики не сохранились. Закрытие удалит несохранённый текст.",
+        "One or more drafts could not be saved. Closing will discard the unsaved text.",
+    ),
+    (
+        "При закрытии незавершённые загрузки будут отменены.",
+        "Closing now will cancel unfinished downloads.",
+    ),
+    (
+        "Несохранённые изменения файлов будут потеряны при закрытии.",
+        "Closing will discard your unsaved file edits.",
+    ),
+    (
+        "При закрытии запущенные здесь запросы, записи и локальные терминалы остановятся.",
+        "Closing stops turns started here, recordings, and local terminals.",
+    ),
+    (
+        "Раздел будет удалён из Codex. Чаты выйдут из него.",
+        "This removes the section from Codex. Chats in it move out of the section.",
+    ),
+    (
+        "Чат переместится в архив Codex. Его можно восстановить позже.",
+        "This chat will move to Archived chats in Codex. You can restore it later.",
+    ),
+    ("Перейти", "Go"),
+    ("Отбросить", "Discard"),
+    ("Удалить", "Remove"),
+    ("Запустить цель", "Start goal"),
+    ("Закрыть", "Close"),
+    ("Удалить раздел", "Remove section"),
+    ("Создать", "Create"),
+    ("Сохранить", "Save"),
+    ("Копировать детали", "Copy details"),
+    ("Область действия", "Scope"),
+    ("Назад", "Back"),
+    ("Разрешить на сессию", "Allow for session"),
+    ("Сессия…", "Session…"),
+    ("Разрешить на сессию…", "Allow for session…"),
+    (
+        "Для этого запроса разовое разрешение недоступно.",
+        "This request cannot be approved just once.",
+    ),
+    ("Вопрос", "Question"),
+    ("Пропустить", "Skip"),
+    ("Далее", "Next"),
+    ("Ответить", "Answer"),
+    ("Скрытый ответ", "Hidden answer"),
+    ("Введите ответ", "Enter an answer"),
+    (
+        "В боковой панели нет непрочитанных чатов.",
+        "There are no unread chats in the sidebar.",
+    ),
+    (
+        "В боковой панели нет непрочитанных чатов.",
+        "No unread chats in the sidebar.",
+    ),
+    (
+        "Изменившиеся и скрытые из панели чаты пропущены.",
+        "Chats that changed or left the sidebar were skipped.",
+    ),
+    (
+        "Выключить режим активности  Ctrl+Alt+U",
+        "Turn off activity view  Ctrl+Alt+U",
+    ),
+    ("Приоритетные", "Priority"),
+    ("Сегодня", "Today"),
+    ("Вчера", "Yesterday"),
+    ("Последние 7 дней", "Previous 7 days"),
+    ("Последние 30 дней", "Previous 30 days"),
+    ("Ранее", "Older"),
+    ("Проверка непрочитанных чатов…", "Checking unread chats…"),
+    ("Всё прочитано", "Nothing needs attention"),
+    ("Всё", "All"),
+    ("Чаты", "Chats"),
+    ("Действия", "Actions"),
+    ("Поиск действий", "Search actions"),
+    ("Новое окно", "New Window"),
+    ("Открыть в новом окне", "Open in New Window"),
+    ("Новый временный чат", "New Temporary Chat"),
+    ("Поиск по чатам…", "Search chats…"),
+    ("Открыть терминал", "Open terminal"),
+    ("Создать ветку", "Create branch"),
+    ("Полный вид", "Full view"),
+    ("Режим активности", "Activity view"),
+    ("Показать субагентов", "View subagents"),
+    ("Открыть вкладку ревью", "Open review tab"),
+    ("История браузера", "Browser history"),
+    ("Переключить панель навигации", "Toggle navigation panel"),
+    ("Переключить боковую панель", "Toggle sidebar"),
+    ("Новый чат без проекта", "New standalone chat"),
+    ("Изменить модель", "Change model"),
+    ("Изменить скорость", "Change speed"),
+    (
+        "Повысить интенсивность рассуждений",
+        "Increase reasoning effort",
+    ),
+    (
+        "Понизить интенсивность рассуждений",
+        "Decrease reasoning effort",
+    ),
+    ("Переключить режим планирования", "Toggle plan mode"),
+    ("Копировать рабочую папку", "Copy working directory"),
+    ("Копировать последний блок кода", "Copy last code block"),
+    ("Архивировать чат", "Archive chat"),
+    ("Назад", "Go back"),
+    ("Вперёд", "Go forward"),
+    ("Быстрые действия", "Quick actions"),
+    ("Недавние чаты", "Recent chats"),
+    ("Показать все чаты", "Show all chats"),
+    ("Загрузить ещё чаты", "Load more chats"),
+    ("Вкладки браузера", "Browser tabs"),
+    (
+        "Выберите папку для поиска файлов",
+        "Choose a folder to search files",
+    ),
+    ("Показать все файлы", "Show all files"),
+    (
+        "В загруженных сообщениях нет полного блока кода.",
+        "No complete code block in the loaded messages.",
+    ),
+    ("Поиск…", "Searching…"),
+    (
+        "Поиск файлов не удался. Повторите попытку",
+        "Unable to search files. Try again",
+    ),
+    (
+        "Поиск чатов, действий и файлов проекта",
+        "Search chats, actions, and project files",
+    ),
+    ("Tab   Сменить область поиска", "Tab   Switch search"),
+    ("Открыть файлы", "Open Files"),
+    ("Сессия", "Session"),
+    ("сессия", "session"),
+    ("сегодня", "today"),
+    ("Кэш", "Cache"),
+    ("Контекст", "Context"),
+    ("Контекст · Ctrl+I", "Context · Ctrl+I"),
+    ("Прокси", "Proxy"),
+    ("Прокси ON", "Proxy ON"),
+    ("Прокси OFF", "Proxy OFF"),
+    ("дн. на $20", "days on $20"),
+    ("запр.", "req."),
+    ("Сегодня запросов ещё нет", "No requests today"),
+    ("Наведите на сегмент", "Hover over a segment"),
+    ("Без тарифа", "Unknown tariff"),
+    (
+        "Дождитесь завершения активного запроса.",
+        "Wait for the active request to finish.",
+    ),
+    ("Прокси не сменил состояние", "Proxy status did not change"),
+    (
+        "Прокси переключён. Переподключитесь после завершения запроса.",
+        "Proxy status changed. Reconnect after the request finishes.",
+    ),
+    ("Задача", "Task"),
+    ("Команда проверки", "Verification command"),
+    ("Запустить", "Run"),
+    ("Найти или ввести URL", "Search or enter URL"),
+    ("Поиск файлов или ввод URL", "Search files or enter a URL"),
+    ("Только чтение", "Read-only"),
+    ("Стандартный доступ", "Standard access"),
+    ("Полный доступ", "Full access"),
+    ("Минимальное", "Minimal"),
+    ("Низкое", "Low"),
+    ("Среднее", "Medium"),
+    ("Высокое", "High"),
+    ("Максимальное", "Maximum"),
+    ("Макс", "Max"),
+    ("Профили", "Profiles"),
+    ("MCP · Вкл", "MCP · On"),
+    ("MCP · Выкл", "MCP · Off"),
+    ("Добавить профиль", "Add profile"),
+    ("Имя профиля", "Profile name"),
+    ("Идентификатор модели", "Model ID"),
+    ("Уровень рассуждений", "Reasoning effort"),
+    ("Сохранение…", "Saving…"),
+    (
+        "Укажите имя профиля и идентификатор модели.",
+        "Enter a profile name and model ID.",
+    ),
+    (
+        "Не удалось сохранить профиль. Проверьте имя и доступ к папке профилей.",
+        "Could not save the profile. Check the name and access to the profiles folder.",
+    ),
+    ("Модели", "Models"),
+    ("Язык", "Language"),
+    (
+        "Укажите язык интерфейса клиента.",
+        "Choose the language for the client interface.",
+    ),
+    ("мс", "ms"),
+    ("Включить", "Enable"),
+    ("Выключить", "Disable"),
+    ("Готовится", "Preparing"),
+    ("Сменить проект", "Change project"),
+    ("Уточнить сейчас", "Steer now"),
+    ("Поставить уточнение в очередь", "Queue follow-up"),
+    ("Опции сортировки", "Sort options"),
+    ("План подписки", "Plan"),
+    ("Ветка", "Branch"),
+    ("Использовано", "Used"),
+    ("из", "of"),
+    (
+        "Сервер не прислал предварительный просмотр изменений.",
+        "The server did not send a change preview.",
+    ),
+    ("Доступ к сети", "Network access"),
+    ("Запрошен", "Requested"),
+    ("Отключён", "Disabled"),
+    ("Чтение", "Read"),
+    ("Запись", "Write"),
+    ("Запрет", "Deny"),
+    ("Глубина поиска", "Scan depth"),
+    ("Запрошенные разрешения", "Requested permissions"),
+    (
+        "Разрешить Codex выполнить эту команду?",
+        "Allow Codex to run this command?",
+    ),
+    ("Изменение файлов", "File changes"),
+    (
+        "Разрешить эти изменения файлов?",
+        "Allow these file changes?",
+    ),
+    (
+        "Доступ на запись до конца сессии",
+        "Write access for the session",
+    ),
+    ("Изменение файла", "File change"),
+    ("Запрос разрешений", "Permission request"),
+    (
+        "Выдать эти разрешения на один ход?",
+        "Grant these permissions for one turn?",
+    ),
+    (
+        "Разрешить это сетевое подключение?",
+        "Allow this network connection?",
+    ),
+    (
+        "Разрешить Codex подключиться к {}?",
+        "Allow Codex to connect to {}?",
+    ),
+    ("Адрес", "Address"),
+    (
+        "Ожидающие запросы к этому адресу могут использовать это разрешение.",
+        "Pending requests to this address can use this permission.",
+    ),
+    ("Требуется подтверждение", "Confirmation required"),
+    ("Выполнить эту команду?", "Run this command?"),
+    ("Ввод в терминал", "Terminal input"),
+    (
+        "Разрешить отправку этого ввода в терминал?",
+        "Allow sending this input to the terminal?",
+    ),
+    ("Рабочая папка", "Working directory"),
+    ("Окружение", "Environment"),
+    (
+        "Сохранить эти разрешения до конца сессии.",
+        "Keep these permissions for the rest of the session.",
+    ),
+    (
+        "Разрешить изменения этих файлов до конца сессии.",
+        "Allow changes to these files for the rest of the session.",
+    ),
+    (
+        "Разрешить совпадающие команды до конца сессии.",
+        "Allow matching commands for the rest of the session.",
+    ),
+    (
+        "Разрешить подключения к этому адресу до конца сессии.",
+        "Allow connections to this address for the rest of the session.",
+    ),
+    ("Разрешить на этот ход", "Allow for this turn"),
+    ("Выдать запрошенный доступ", "Grant requested access"),
+    ("Разрешить один раз", "Allow once"),
+    ("Отменить ход", "Cancel turn"),
+    ("Отклонить", "Decline"),
+    (
+        "Показаны последние журналы · {}",
+        "Showing latest logs · {}",
+    ),
+    (
+        "Лимит чтения журналов · 64 МиБ за цикл",
+        "Log read limit · 64 MiB per scan",
+    ),
+    (
+        "Лимит памяти для неполных строк · 4 МиБ",
+        "Memory limit for partial lines · 4 MiB",
+    ),
+    ("Осталось {}%", "{}% left"),
+    ("Сброс {}", "Resets {}"),
+    ("Недельный лимит", "Weekly"),
+    ("Суточный лимит", "Daily quota"),
+    ("{} ч", "{}-hour"),
+    ("{} мин", "{}-minute"),
+    ("Отметить чаты прочитанными · {}?", "Mark {} chats as read?"),
+    (
+        "Изменения в {} будут потеряны.",
+        "Your changes to {} will be lost.",
+    ),
+    ("Не найден relay_proxy.py", "relay_proxy.py was not found"),
+    ("Вид · Alt+V", "View · Alt+V"),
+    ("Загрузки · Ожидание", "Downloads · Waiting"),
+    (
+        "Откройте ChatGPT и выберите «Рабочая среда → Облако»",
+        "Open ChatGPT and choose Work in → Cloud",
+    ),
+    (
+        "Временный чат · Переписка и черновик не сохранятся.",
+        "Temporary · Chat and draft won’t be saved to history.",
+    ),
+    (
+        "Перетаскивайте чаты внутри группы, чтобы менять порядок.",
+        "Drag chats within a group to reorder them.",
+    ),
+    ("Работайте в проекте", "Work in a project"),
+    ("Предпросмотр", "Preview"),
+    ("Рассуждение", "Reasoning"),
+    ("Вы", "You"),
+    ("Активно", "Active"),
+    ("Готово", "Done"),
+    ("Выполнена команда {}", "Ran command {}"),
+    ("Выполняется команда {}", "Running command {}"),
+    (
+        "Не удалось выполнить команду {}",
+        "Failed to run command {}",
+    ),
+    ("Выполнено {}", "Ran {} commands"),
+    ("Выполнена {} команда", "Ran {} command"),
+    ("Отредактировано {}", "Edited {} files"),
+    ("Отредактирован {} файл", "Edited {} file"),
+    ("Редактирование {}", "Editing {}"),
+    ("Редактирование {}", "Edited {}"),
+    ("Изменения не применены", "File changes not applied"),
+    ("Просмотрено {}", "Viewed {}"),
+    ("Просмотрено {}", "Viewed {} images"),
+    ("Просмотрено {} изображение", "Viewed {} image"),
+    ("Действия · {}", "{} steps"),
+    ("Действие · {} шаг", "{} step"),
+    ("{} начал работу", "{} started"),
+    ("{} начинает работу", "{} starting"),
+    ("и", "and"),
+    ("{} завершил работу", "{} finished"),
+    ("{} завершили работу", "{} finished working"),
+    ("{} остановлен", "{} interrupted"),
+    ("{} закрыт", "{} closed"),
+    ("{} продолжает работу", "{} resumed"),
+    ("Ожидание · {}", "Waiting for {}"),
+    ("Ожидание завершено · {}", "Waited for {}"),
+    ("Ожидание завершено", "Wait completed"),
+    ("Обновлено", "Updated"),
+    ("Добавить", "Add"),
+    ("Плагины", "Plugins"),
+    (
+        "Прикрепите файлы к сообщению",
+        "Attach files to this message",
+    ),
+    (
+        "Поставьте цель, к которой будете двигаться",
+        "Set a goal to work toward",
+    ),
+    (
+        "Спланируйте изменения перед выполнением",
+        "Plan changes before making them",
+    ),
+    (
+        "Задайте уточнение в боковой панели",
+        "Ask a follow-up in the side panel",
+    ),
+    ("Сообщение отправлено агенту {}", "Message sent to {}"),
+    ("Обновление от 1 агента", "Update from 1 agent"),
+    ("Автоэскалация по тесту", "Escalate automatically based on tests"),
+    ("3 попытки с выбором лучшей", "Choose the best of 3 attempts"),
+    ("Список субагентов · {}", "Listed {}"),
+    ("Обновлено · {}", "Updated {}"),
+    ("Использован инструмент {}", "Used {}"),
+    ("Вызов инструмента {}", "Using {}"),
+    ("Пауза {}", "Waited {}"),
+    ("Поиск · {}", "Searched {}"),
+    ("Поиск в интернете", "Searched the web"),
+    ("Открыто {}", "Opened {}"),
+    ("Прочитано {}", "Read {}"),
+    ("Чтение {}", "Reading {}"),
+    ("Сбой инструмента {}", "Failed to use {}"),
+    ("Код выхода {}", "Exit code {}"),
+    ("Успешно", "Success"),
+    ("Успех", "Success"),
+    ("Завершившие работу · {}", "Completed · {}"),
+    ("Ожидание", "Waiting"),
+    ("Ожидание · {}", "Waiting · {}"),
+    ("Остановлен", "Interrupted"),
+    ("Закрыт", "Closed"),
+    ("Загрузка субагентов…", "Loading subagents…"),
+    ("Нет активных субагентов", "No active subagents"),
+    ("Нет субагентов", "No subagents"),
+    ("Активно · {}", "Active · {}"),
+    ("К списку субагентов", "Back to subagents"),
+    (
+        "Показана часть списка субагентов.",
+        "Showing part of the subagent list.",
+    ),
+    (
+        "Некоторые сведения о субагентах недоступны.",
+        "Some subagent details are unavailable.",
+    ),
+    (
+        "История субагента недоступна.",
+        "The subagent’s conversation is unavailable.",
+    ),
+    (
+        "Показаны последние доступные сообщения.",
+        "Showing the latest available messages.",
+    ),
+    ("Командная строка", "Shell"),
+    ("Копировать команду и вывод", "Copy command and output"),
+    ("Нет вывода", "No output"),
+    (
+        "Ссылка не указывает на файл в текущем проекте.",
+        "This link does not point to a file in the current project.",
+    ),
+    (
+        "Не удалось открыть локальный файл для предпросмотра.",
+        "Could not open the local file for preview.",
+    ),
+    ("Клиент Codex", "Codex app"),
+    (
+        "Открыть установленный Codex",
+        "Open the installed Codex app",
+    ),
+    ("Чтение файлов", "Reading files"),
+    ("Файлы прочитаны", "Read files"),
+    (
+        "Чтение файлов и выполнение команд",
+        "Reading files and running commands",
+    ),
+    (
+        "Прочитаны файлы и выполнена команда",
+        "Read files and ran a command",
+    ),
+    (
+        "Прочитаны файлы и выполнены команды",
+        "Read files and ran commands",
+    ),
+    ("Выполнены команды", "Ran commands"),
+    ("Выполняются команды", "Running commands"),
+    ("Субагент", "Subagent"),
+    ("Открыть изображение", "Open image"),
+    ("Изображение недоступно", "Image unavailable"),
+    ("Создание изображения", "Generating image"),
+    ("Изображение создано", "Generated an image"),
+    ("Не удалось создать изображение", "Image generation failed"),
+    ("Предыдущее изображение", "Previous image"),
+    ("Следующее изображение", "Next image"),
+    ("По размеру окна", "Fit"),
+    ("Копировать изображение  Ctrl+C", "Copy image  Ctrl+C"),
+    (
+        "Сохранить изображение как…  Ctrl+S",
+        "Save image as…  Ctrl+S",
+    ),
+    ("Изображение скопировано", "Image copied"),
+    ("Путь скопирован", "Copied path"),
+    ("Файл не найден", "File not found"),
+    ("Проверка завершена", "Review complete"),
+    (
+        "Контекст автоматически сжат",
+        "Context automatically compacted",
+    ),
+    ("Показать изменения", "View changes"),
+    ("Выполняется", "Running"),
+    ("Ошибка", "Failed"),
+    ("Результат", "Result"),
+    ("Основной", "Primary"),
+    ("Заблокировано", "Blocked"),
+    ("Завершено", "Complete"),
+    ("Цель", "Goal"),
+    ("Приостановить", "Pause"),
+    ("На паузе", "Paused"),
+    ("Продолжить", "Resume"),
+    ("Отправить по Enter", "Send on Enter"),
+    ("Файл проекта", "Project file"),
+    ("Нет подключённых серверов MCP", "No MCP servers connected"),
+    ("Свободно", "Available"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_and_sidebar_time_follow_language() {
+        assert_eq!(UiLanguage::Ru.text("Pinned"), "Закреплённые");
+        assert_eq!(UiLanguage::En.text("Закреплённые"), "Pinned");
+        assert_eq!(UiLanguage::Ru.text("Daily"), "Daily");
+        assert_eq!(
+            UiLanguage::En.diagnostic("Показаны последние журналы · 4096"),
+            "Showing latest logs · 4096"
+        );
+        assert_eq!(
+            UiLanguage::En.diagnostic("Лимит чтения журналов · 64 МиБ за цикл"),
+            "Log read limit · 64 MiB per scan"
+        );
+        for (seconds, ru, en) in [
+            (0, "сейчас", "now"),
+            (240, "4мин", "4m"),
+            (14_400, "4ч", "4h"),
+            (345_600, "4д", "4d"),
+            (2_592_000, "1м", "1mo"),
+        ] {
+            assert_eq!(UiLanguage::Ru.elapsed(seconds), ru);
+            assert_eq!(UiLanguage::En.elapsed(seconds), en);
+        }
+    }
+
+    #[test]
+    fn language_round_trips_and_defaults_for_old_preferences() {
+        use crate::model::Settings;
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.ui_language, UiLanguage::Ru);
+        let english: Settings = serde_json::from_str(r#"{"ui_language":"en"}"#).unwrap();
+        assert_eq!(english.ui_language, UiLanguage::En);
+        assert_eq!(serde_json::to_value(english).unwrap()["ui_language"], "en");
+    }
+}

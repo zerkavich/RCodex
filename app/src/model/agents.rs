@@ -47,12 +47,14 @@ impl Status {
 pub struct Worker {
     pub id: String,
     pub name: String,
+    pub(crate) name_from_path: bool,
     pub role: String,
     pub model: String,
     pub effort: String,
     pub task: String,
     pub answer: String,
     pub status: Status,
+    pub status_unconfirmed: bool,
     pub updated: i64,
 }
 impl Worker {
@@ -84,7 +86,6 @@ impl Worker {
         let name = [
             s(v, "agentNickname"),
             s(spawn, "agent_nickname"),
-            s(spawn, "agent_path"),
             s(v, "name"),
         ]
         .into_iter()
@@ -97,7 +98,12 @@ impl Worker {
         };
         Some(Self {
             id: id.to_owned(),
-            name: one_line(name, 120),
+            name: if name.is_empty() {
+                display_path(s(spawn, "agent_path"))
+            } else {
+                one_line(name, 120)
+            },
+            name_from_path: name.is_empty(),
             role: one_line(role, 120),
             model: s(v, "model").into(),
             effort: s(v, "reasoningEffort").into(),
@@ -109,7 +115,13 @@ impl Worker {
     }
     pub fn extend(&mut self, new: &Self, state: bool) {
         macro_rules! replace{($($key:ident),*)=>{$(if !new.$key.is_empty(){self.$key.clone_from(&new.$key)})*}}
-        replace!(name, role, model, effort, answer);
+        replace!(role, model, effort, answer);
+        if !new.name.is_empty()
+            && (!new.name_from_path || self.name.is_empty() || self.name_from_path)
+        {
+            self.name.clone_from(&new.name);
+            self.name_from_path = new.name_from_path;
+        }
         if self.task.is_empty() {
             self.task.clone_from(&new.task)
         }
@@ -119,25 +131,46 @@ impl Worker {
         self.updated = self.updated.max(new.updated)
     }
 }
+fn display_path(path: &str) -> String {
+    let short = path
+        .rsplit('/')
+        .find(|part| !part.is_empty())
+        .unwrap_or("")
+        .replace('_', " ");
+    let mut chars = short.chars();
+    chars.next().map_or_else(String::new, |first| {
+        one_line(&format!("{}{}", first.to_uppercase(), chars.as_str()), 120)
+    })
+}
+
 impl Message {
     pub(super) fn record_workers(&mut self, v: &Value) {
         let mut ids = vec![];
         let sub = s(v, "type") == "subAgentActivity";
         let tool = s(v, "tool");
         let kind = s(v, "kind");
-        let status = if sub {
-            Status::from_state(kind)
-        } else if self.failed {
-            Status::Failed
-        } else if tool == "closeAgent" {
-            Status::Closed
-        } else if tool == "interruptAgent" {
-            Status::Interrupted
-        } else if tool == "wait" && !self.running {
-            Status::Done
-        } else {
-            Status::Working
-        };
+        let is_message = matches!(
+            tool,
+            "sendInput"
+                | "send_input"
+                | "sendMessage"
+                | "send_message"
+                | "message"
+                | "followupTask"
+                | "followup_task"
+                | "follow_up_task"
+        ) || (sub
+            && matches!(
+                kind,
+                "interacted"
+                    | "message"
+                    | "sendInput"
+                    | "send_input"
+                    | "sendMessage"
+                    | "send_message"
+                    | "updated"
+                    | "progress"
+            ));
         if sub {
             ids.push(s(v, "agentThreadId"))
         } else {
@@ -158,28 +191,61 @@ impl Message {
             .take(100)
         {
             let state = &v["agentsStates"][id];
-            let status = if s(state, "status").is_empty() {
-                status
-            } else {
-                Status::from_state(s(state, "status"))
+            let explicit = s(state, "status");
+            let status = match (sub, tool, self.running, self.failed, explicit) {
+                _ if is_message => None,
+                (true, _, _, _, _) => Some(Status::from_state(kind)),
+                (_, "closeAgent" | "close_agent", false, false, _) => Some(Status::Closed),
+                (_, "interruptAgent" | "interrupt_agent", false, false, _) => {
+                    Some(Status::Interrupted)
+                }
+                (_, "closeAgent" | "close_agent", _, _, "shutdown") => Some(Status::Closed),
+                (_, "closeAgent" | "close_agent", _, _, _) => None,
+                (
+                    _,
+                    _,
+                    _,
+                    _,
+                    "pendingInit" | "running" | "interrupted" | "completed" | "errored"
+                    | "shutdown" | "notFound",
+                ) => Some(Status::from_state(explicit)),
+                (_, "spawnAgent" | "resumeAgent", _, false, _) => Some(Status::Working),
+                _ => None,
             };
-            let name = if sub {
-                s(v, "agentPath").to_owned()
-            } else {
-                String::new()
-            };
+            let label = [
+                s(v, "agentLabel"),
+                s(v, "label"),
+                s(v, "agentNickname"),
+                s(state, "agentNickname"),
+            ]
+            .into_iter()
+            .find(|name| !name.trim().is_empty());
+            let name = label.map_or_else(
+                || {
+                    if sub {
+                        display_path(s(v, "agentPath"))
+                    } else {
+                        String::new()
+                    }
+                },
+                |name| one_line(name, 120),
+            );
             self.workers.push(Worker {
                 id: id.into(),
-                status,
+                status: status.unwrap_or(Status::Done),
+                status_unconfirmed: status.is_none(),
                 model: s(v, "model").into(),
                 effort: s(v, "reasoningEffort").into(),
                 name,
+                name_from_path: sub && label.is_none(),
                 task: prompt.clone(),
                 answer: truncate(s(state, "message"), 16000),
                 ..Default::default()
             })
         }
-        let what = if sub {
+        let what = if is_message {
+            "Sent a message to"
+        } else if sub {
             match kind {
                 "started" => "Started",
                 "interrupted" => "Interrupted",
@@ -206,11 +272,23 @@ impl Message {
                 "resumeAgent" => "Resumed",
                 "interruptAgent" => "Interrupted",
                 "listAgents" => "Listed",
-                "sendInput" | "sendMessage" | "followupTask" => "Sent a message to",
                 _ => "Updated",
             }
         };
         let n = self.workers.len();
+        self.worker_action = Some(match what {
+            "Started" => "{} started",
+            "Starting" => "{} starting",
+            "Finished" => "{} finished",
+            "Interrupted" => "{} interrupted",
+            "Closed" => "{} closed",
+            "Resumed" => "{} resumed",
+            "Waiting for" => "Waiting for {}",
+            "Waited for" => "Waited for {}",
+            "Sent a message to" => super::WORKER_MESSAGE,
+            "Listed" => "Listed {}",
+            _ => "Updated {}",
+        });
         self.text = if n == 1 && !self.workers[0].name.is_empty() {
             format!("{what} {}", self.workers[0].title())
         } else if n == 0 {

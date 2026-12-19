@@ -91,7 +91,8 @@ impl Results {
     fn matches_local(&mut self, chat: &Chat, work: bool) {
         let Some(re) = &self.re else { return };
         for msg in &chat.messages {
-            if (!work && matches!(msg.role, Role::Reasoning | Role::Tool))
+            if crate::model::is_worker_update(msg)
+                || (!work && matches!(msg.role, Role::Reasoning | Role::Tool))
                 || msg.text.trim().is_empty()
             {
                 continue;

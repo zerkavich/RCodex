@@ -11,6 +11,7 @@ use std::{
 };
 
 mod local;
+pub(crate) use local::codex_resources;
 const RECORDS: [(u64, usize, &str); 2] = [
     (
         99_356_687,

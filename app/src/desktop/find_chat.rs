@@ -176,17 +176,21 @@ impl Desktop {
             return;
         };
         if self.chat().messages[ix].command.is_some() {
-            let group = format!("commands/{}", self.chat().messages[ranges[count].start].id);
+            let group = super::activity::work_groups(&self.chat().messages, ranges[count].clone())
+                .into_iter()
+                .find(|items| items.iter().any(|&(i, _)| i == ix))
+                .map(|items| format!("commands/{}", items[0].1.id));
             let id = self.chat().messages[ix].id.clone();
             if self.prefs().compact_tools {
-                self.session.chat_mut().expanded.extend([group, id])
+                self.session.chat_mut().expanded.extend(group.into_iter().chain([id]))
             } else {
-                self.session.chat_mut().expanded.remove(&group);
+                if let Some(group) = group {
+                    self.session.chat_mut().expanded.remove(&group);
+                }
                 self.session.chat_mut().expanded.remove(&id);
             }
         }
-        let head =
-            self.chat().loading || self.chat().older.is_some() || start > 0 || !self.chat().loaded;
+        let head = self.chat().history_error.is_some();
         self.chat_scroll
             .scroll_to_top_of_item(count + usize::from(head))
     }
@@ -243,7 +247,7 @@ impl Desktop {
                                     .appearance(false)
                                     .bordered(false)
                                     .text_size(px(13.))
-                                    .aria_label(if diff { "Find in diff" } else { "Find in chat" }),
+                                    .aria_label(if diff { "Find in diff" } else { tr("Find in chat") }),
                             ),
                         )
                         .child(
@@ -282,9 +286,9 @@ impl Desktop {
             let txt = StyledText::new(hit.excerpt.clone())
                 .with_highlights([(hit.highlight.clone(), mark(true))]);
             let hint = if results.loading_turn {
-                "Loading…"
+                tr("Loading…")
             } else if results.missing {
-                "Preview"
+                tr("Preview")
             } else if results.earlier.is_some() {
                 "Earlier in chat"
             } else if results.local_only {
@@ -336,11 +340,11 @@ impl Desktop {
         for (i, m) in messages.iter().enumerate() {
             let user = m.role == Role::User;
             let name = match m.role {
-                Role::User => "You",
+                Role::User => tr("You"),
                 Role::Agent => "Codex",
-                Role::Plan => "Plan",
-                Role::Reasoning => "Reasoning",
-                _ => "Activity",
+                Role::Plan => tr("Plan"),
+                Role::Reasoning => tr("Reasoning"),
+                _ => tr("Activity"),
             };
             let spans = re
                 .find_iter(&m.text)

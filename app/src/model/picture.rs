@@ -116,15 +116,26 @@ impl Picture {
         match self {
             Self::Inline(img, ..) => Ok(img.clone()),
             Self::Local(p) => {
-                ensure!(previewable(p), "Choose a local image.");
-                let mut bytes = Vec::new();
-                fs::File::open(p)?
-                    .take(MAX_RASTER as u64 + 1)
-                    .read_to_end(&mut bytes)?;
-                Ok(raster(bytes, true)?.0)
+                let (image, ..) = read_local(Path::new(p), true)?;
+                Ok(image)
             }
         }
     }
+    pub fn read_local_preview(path: &Path) -> Result<Self> {
+        let (image, w, h) = read_local(path, true)?;
+        Ok(Self::Inline(image, w, h))
+    }
+}
+fn read_local(path: &Path, allow_animation: bool) -> Result<(Arc<Image>, u32, u32)> {
+    ensure!(
+        previewable(&path.to_string_lossy()),
+        "Choose a local image."
+    );
+    let mut bytes = Vec::new();
+    crate::workspace::links::open_local_preview(path)?
+        .take(MAX_RASTER as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    raster(bytes, allow_animation)
 }
 impl Message {
     pub(super) fn generated(&mut self, item: &Value) {

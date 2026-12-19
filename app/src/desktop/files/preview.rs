@@ -41,7 +41,9 @@ fn embedded(root: &Path, file: &Path, href: &str, nonce: u64) -> ImageSource {
 impl FilePane {
     pub(in crate::desktop) fn mode(&self) -> Option<Mode> {
         self.current()
-            .filter(|tab| tab.doc.is_some() && view::ready(&tab.path))
+            .filter(|tab| {
+                tab.doc.is_some() && tab.path.starts_with(&tab.root) && view::ready(&tab.path)
+            })
             .map(|tab| tab.mode)
     }
     pub(in crate::desktop) fn unsaved_preview(&self) -> bool {

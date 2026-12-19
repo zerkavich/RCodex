@@ -18,7 +18,7 @@ impl Session {
             return;
         }
         if !chat.loaded {
-            if manual {
+            if self.chat().history_error.is_none() {
                 self.history(false)
             }
             return;
