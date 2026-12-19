@@ -19,7 +19,7 @@ pub(super) struct Editor {
 impl Editor {
     pub fn new(window: &mut Win, cx: &mut Cx) -> Self {
         Self {
-            input: cx.new(|c| InputState::new(window, c).placeholder("Search shortcuts")),
+            input: cx.new(|c| InputState::new(window, c).placeholder(tr("Search shortcuts"))),
             mode: Mode::Normal,
             filter: 0,
             query: String::new(),
@@ -207,7 +207,7 @@ impl Desktop {
                 .child(div().text_size(px(13.)).text_color(rgb(c.muted)).child("This restores the defaults for every shortcut, including hidden shortcuts."))
                 .child(row().gap(px(7.)).child(space())
                     .child(pill("key-keep","Cancel",false,c,cx,|t,_,_|t.key_editor.clear()))
-                    .child(pill("key-reset","Reset all",true,c,cx,|t,_,_|{
+                    .child(pill("key-reset",tr("Reset all"),true,c,cx,|t,_,_|{
                         t.session.prefs.shortcuts.clear();t.session.save();t.key_editor.clear()
                     }))));
         }
@@ -263,7 +263,7 @@ impl Desktop {
                     button(
                         "key-listen",
                         "keyboard",
-                        "Search by keystrokes",
+                        tr("Search by keystrokes"),
                         c,
                         cx,
                         move |t, w, cx| {
@@ -282,9 +282,9 @@ impl Desktop {
             search = search.child(pill(
                 "keys-reset-all",
                 if compact {
-                    "Reset all"
+                    tr("Reset all")
                 } else {
-                    "Reset all to defaults"
+                    tr("Reset all to defaults")
                 },
                 false,
                 c,
@@ -414,7 +414,7 @@ impl Desktop {
         }
         if heading.is_empty() {
             list = list.child(
-                label("No matching shortcuts")
+                label(tr("No matching shortcuts"))
                     .w_full()
                     .text_center()
                     .py(px(42.))

@@ -293,27 +293,29 @@ impl Session {
         self.calls.insert(id, action);
     }
     pub fn save(&mut self) {
+        if let Err(e) = self.save_preferences() {
+            self.banner = Some(format!("Cannot save preferences: {e}"));
+        }
+    }
+
+    pub(crate) fn save_preferences(&mut self) -> std::io::Result<bool> {
         if cfg!(test) {
-            return;
+            return Ok(false);
         }
         #[cfg(debug_assertions)]
         if std::env::args().any(|a| a == "--qa") {
-            return;
+            return Ok(false);
         }
         let previous = self.client.settings_revision(false);
-        if let Err(e) = self
-            .prefs
-            .changes(&self.last_settings, Settings::load())
-            .and_then(|v| v.save())
-        {
-            self.banner = Some(format!("Cannot save preferences: {e}"));
-            return;
-        }
+        self.prefs
+            .changes(&self.last_settings, Settings::load())?
+            .save()?;
         self.last_settings = json!(self.prefs);
         let revision = self.client.settings_revision(true);
         if previous == self.settings_version {
-            self.settings_version = revision
+            self.settings_version = revision;
         }
+        Ok(true)
     }
     pub fn settings_changed(&mut self) -> bool {
         let revision = self.client.settings_revision(false);

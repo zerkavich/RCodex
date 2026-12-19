@@ -849,17 +849,7 @@ impl Desktop {
                         .rounded(px(9.))
                         .gap(px(6.))
                         .hover(move |s| s.bg(rgb(c.hover)))
-                        .child(
-                            row()
-                                .size(px(19.))
-                                .flex_shrink_0()
-                                .rounded_full()
-                                .justify_center()
-                                .bg(rgb(0xa43e35))
-                                .text_size(px(8.))
-                                .text_color(rgb(0xffffff))
-                                .child(initials),
-                        )
+                        .child(self.user_avatar(initials, 19.))
                         .child(label(name).text_color(rgb(c.muted))),
                     )
                     .child(self.usage_indicator(c, cx)),

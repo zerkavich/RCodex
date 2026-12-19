@@ -22,6 +22,7 @@ use std::{
 };
 
 mod activity;
+mod avatar;
 mod agents;
 mod animation;
 mod annotations;
@@ -237,6 +238,8 @@ pub struct Desktop {
     inspector: integrations::Inspector,
     key_editor: shortcuts::Editor,
     settings_page: settings::Page,
+    avatar_loading: bool,
+    avatar_error: Option<&'static str>,
     settings_scroll: ScrollHandle,
     menu_keys: menus::MenuKeys,
     menu: Option<Menu>,
@@ -384,6 +387,8 @@ impl Desktop {
             inspector: integrations::Inspector::new(window, cx),
             key_editor: shortcuts::Editor::new(window, cx),
             settings_page: Default::default(),
+            avatar_loading: false,
+            avatar_error: None,
             settings_scroll: ScrollHandle::new(),
             menu_keys: Default::default(),
             menu: None,

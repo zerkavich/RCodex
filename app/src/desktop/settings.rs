@@ -592,6 +592,7 @@ impl Desktop {
             }
             Page::Account => {
                 content = content.child(category(tr("Profile"), c));
+                content = content.child(self.avatar_settings(cx));
                 if self.session.signed_in {
                     let info = if self.session.account.is_empty() {
                         tr("Connected to the local Codex server").to_owned()

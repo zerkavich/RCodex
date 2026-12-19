@@ -132,7 +132,7 @@ pub(super) fn work_groups(
 
 impl Desktop {
     pub(super) fn work_summary(&self, items: &[&Message]) -> (String, &'static str) {
-        let worker_group = crate::model::is_worker_step(&items[0]);
+        let worker_group = crate::model::is_worker_step(items[0]);
         let active = items.iter().rev().find(|m| m.running);
         let files = items
             .iter()

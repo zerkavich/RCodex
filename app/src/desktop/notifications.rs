@@ -309,7 +309,7 @@ impl Desktop {
             .child(category("Notifications", c))
             .child(
                 record(
-                    "Turn completion notifications",
+                    tr("Turn completion notifications"),
                     "Show a notification when Codex finishes a turn.",
                     c,
                 )
@@ -327,7 +327,7 @@ impl Desktop {
             );
         macro_rules! switch {
             ($id:literal,$title:literal,$detail:literal,$field:ident) => {{
-                out = out.child(record($title, $detail, c).child(toggle(
+                out = out.child(record(tr($title), $detail, c).child(toggle(
                     $id,
                     p.$field,
                     c,

@@ -183,7 +183,7 @@ impl Desktop {
                 .child(button(
                     "show-downloads",
                     "folder-open",
-                    "Open Downloads folder",
+                    tr("Open Downloads folder"),
                     c,
                     cx,
                     |t, _, cx| {
@@ -197,7 +197,7 @@ impl Desktop {
                 .when(can_clear, |s| {
                     s.child(pill(
                         "clear-transfers",
-                        "Clear list",
+                        tr("Clear list"),
                         false,
                         c,
                         cx,
@@ -212,7 +212,7 @@ impl Desktop {
                     .items_center()
                     .gap(px(12.))
                     .child(icon("download", 34., c.dim))
-                    .child(label("No downloads yet").text_color(rgb(c.muted))),
+                    .child(label(tr("No downloads yet")).text_color(rgb(c.muted))),
             );
         }
         if self.downloads.pending() || self.downloads.running() {

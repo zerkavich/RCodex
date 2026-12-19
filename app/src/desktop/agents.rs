@@ -100,7 +100,7 @@ impl Desktop {
             .gap(px(8.))
             .text_color(rgb(c.muted))
             .hover(move |s| s.bg(rgb(c.hover)))
-            .child(if m.worker_action.as_deref() == Some("Waited for {}") {
+            .child(if m.worker_action == Some("Waited for {}") {
                 row()
                     .size(px(19.))
                     .justify_center()
@@ -253,7 +253,7 @@ impl Desktop {
                     .items_start()
                     .rounded(px(8.))
                     .hover(move |v| v.bg(rgb(c.hover)))
-                    .child(agent_icon(&self.worker_display_title(&worker), c))
+                    .child(agent_icon(&self.worker_display_title(worker), c))
                     .child(
                         col()
                             .flex_1()
@@ -426,7 +426,7 @@ impl Desktop {
                             continue;
                         }
                         let (title, symbol) = self.work_summary(&items);
-                        let title = if items.len() == 1 && first.worker_action.as_deref() == Some(crate::model::WORKER_MESSAGE) {
+                        let title = if items.len() == 1 && first.worker_action == Some(crate::model::WORKER_MESSAGE) {
                             tr("Update from 1 agent").into()
                         } else {
                             title
@@ -521,7 +521,7 @@ impl Desktop {
                         Self::workers_back,
                     ))
                     .child(
-                        agent_icon(&self.worker_display_title(&worker), c)
+                        agent_icon(&self.worker_display_title(worker), c)
                             .id("worker-header-icon")
                             .tooltip(move |w, cx| Tooltip::new(tr(status.label())).build(w, cx)),
                     )
