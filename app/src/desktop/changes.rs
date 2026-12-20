@@ -4,24 +4,388 @@ use super::*;
 use crate::model::edits::{Edit, Kind, Set};
 use std::ops::Range;
 
+fn strip_diff_sigil(kind: workspace::review::Kind, text: &str) -> &str {
+    use workspace::review::Kind as LineKind;
+    match kind {
+        LineKind::Removed => text.strip_prefix('-').unwrap_or(text),
+        LineKind::Added => text.strip_prefix('+').unwrap_or(text),
+        LineKind::Context => text.strip_prefix(' ').unwrap_or(text),
+        _ => text,
+    }
+}
+
+fn is_keyword(word: &str, ext: &str) -> bool {
+    match ext {
+        "py" => matches!(
+            word,
+            "def"
+                | "class"
+                | "if"
+                | "elif"
+                | "else"
+                | "for"
+                | "while"
+                | "return"
+                | "import"
+                | "from"
+                | "as"
+                | "with"
+                | "try"
+                | "except"
+                | "finally"
+                | "raise"
+                | "pass"
+                | "break"
+                | "continue"
+                | "and"
+                | "or"
+                | "not"
+                | "in"
+                | "is"
+                | "lambda"
+                | "yield"
+                | "async"
+                | "await"
+                | "True"
+                | "False"
+                | "None"
+        ),
+        "js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" => matches!(
+            word,
+            "function"
+                | "const"
+                | "let"
+                | "var"
+                | "return"
+                | "if"
+                | "else"
+                | "for"
+                | "while"
+                | "switch"
+                | "case"
+                | "default"
+                | "break"
+                | "continue"
+                | "import"
+                | "export"
+                | "from"
+                | "class"
+                | "extends"
+                | "new"
+                | "this"
+                | "super"
+                | "async"
+                | "await"
+                | "try"
+                | "catch"
+                | "finally"
+                | "throw"
+                | "type"
+                | "interface"
+                | "enum"
+                | "typeof"
+                | "true"
+                | "false"
+                | "null"
+                | "undefined"
+        ),
+        _ => matches!(
+            word,
+            "fn" | "let"
+                | "mut"
+                | "pub"
+                | "use"
+                | "mod"
+                | "impl"
+                | "struct"
+                | "enum"
+                | "trait"
+                | "type"
+                | "const"
+                | "static"
+                | "where"
+                | "if"
+                | "else"
+                | "match"
+                | "for"
+                | "while"
+                | "loop"
+                | "in"
+                | "return"
+                | "break"
+                | "continue"
+                | "async"
+                | "await"
+                | "move"
+                | "ref"
+                | "as"
+                | "unsafe"
+                | "extern"
+                | "crate"
+                | "super"
+                | "self"
+                | "dyn"
+                | "true"
+                | "false"
+                | "func"
+                | "package"
+                | "defer"
+                | "go"
+                | "chan"
+                | "select"
+                | "void"
+                | "int"
+                | "bool"
+                | "char"
+                | "class"
+                | "namespace"
+                | "template"
+                | "typename"
+                | "virtual"
+                | "override"
+                | "nullptr"
+                | "function"
+                | "param"
+        ),
+    }
+}
+
+fn syntax_runs(text: &str, ext: &str, light: bool) -> Vec<(Range<usize>, u32)> {
+    let kw = if light { 0xcf222e } else { 0xff7b72 };
+    let str_c = if light { 0x116329 } else { 0x7ee787 };
+    let num_c = if light { 0x0550ae } else { 0x79c0ff };
+    let fn_c = if light { 0x8250df } else { 0xd2a8ff };
+    let type_c = if light { 0x0550ae } else { 0x79c0ff };
+    let const_c = if light { 0x953800 } else { 0xffa657 };
+    let comment_c = if light { 0x6e7781 } else { 0x8b949e };
+
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let hash_comment = matches!(ext, "py" | "sh" | "bash" | "ps1" | "toml" | "yaml" | "yml");
+
+    while i < len {
+        let b = bytes[i];
+        // Line comments
+        if (b == b'/' && i + 1 < len && bytes[i + 1] == b'/')
+            || (hash_comment && b == b'#')
+        {
+            out.push((i..len, comment_c));
+            break;
+        }
+        // Rust attribute `#[...]` prefix `#`
+        if b == b'#' && i + 1 < len && bytes[i + 1] == b'[' {
+            out.push((i..i + 1, type_c));
+            i += 1;
+            continue;
+        }
+        // Double-quoted or backtick strings
+        if b == b'"' || b == b'`' {
+            let start = i;
+            let quote = b;
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push((start..i, str_c));
+            continue;
+        }
+        // Single-quoted string (skip Rust lifetimes like `'a` or `'static`)
+        if b == b'\'' {
+            let start = i;
+            let mut j = i + 1;
+            let mut closed = false;
+            while j < len {
+                if bytes[j] == b'\\' && j + 1 < len {
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == b'\'' {
+                    j += 1;
+                    closed = true;
+                    break;
+                }
+                if j - start > 64 && ext == "rs" {
+                    break;
+                }
+                j += 1;
+            }
+            if closed {
+                out.push((start..j, str_c));
+                i = j;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        // Numeric literals
+        if b.is_ascii_digit() {
+            let start = i;
+            i += 1;
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'.')
+            {
+                i += 1;
+            }
+            out.push((start..i, num_c));
+            continue;
+        }
+        // Identifiers / keywords / macros / types / functions
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < len && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let word = &text[start..i];
+            let is_macro = i < len && bytes[i] == b'!';
+            let end = if is_macro { i + 1 } else { i };
+            let next_non_ws = bytes[end..].iter().copied().find(|c| !c.is_ascii_whitespace());
+            let color = if is_macro {
+                i = end;
+                Some(fn_c)
+            } else if is_keyword(word, ext) {
+                Some(kw)
+            } else if next_non_ws == Some(b'(') {
+                Some(fn_c)
+            } else if word.len() > 1
+                && word
+                    .bytes()
+                    .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == b'_')
+                && word.bytes().any(|ch| ch.is_ascii_uppercase())
+            {
+                Some(const_c)
+            } else if word.as_bytes()[0].is_ascii_uppercase()
+                || (next_non_ws == Some(b':') && end + 1 < len && bytes[end + 1] == b':')
+            {
+                Some(type_c)
+            } else {
+                None
+            };
+            if let Some(c) = color {
+                out.push((start..i, c));
+            }
+            continue;
+        }
+        // Advance to next UTF-8 char boundary safely
+        i += text[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    out
+}
+
+fn merge_highlights(
+    len: usize,
+    syntax: &[(Range<usize>, u32)],
+    bg_span: Option<Range<usize>>,
+    bg_color: Rgba,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut cuts = vec![0usize, len];
+    for (r, _) in syntax {
+        if r.start < len {
+            cuts.push(r.start);
+        }
+        if r.end <= len {
+            cuts.push(r.end);
+        }
+    }
+    if let Some(bg) = &bg_span {
+        cuts.push(bg.start.min(len));
+        cuts.push(bg.end.min(len));
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out = Vec::new();
+    for pair in cuts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if a >= b {
+            continue;
+        }
+        let fg = syntax
+            .iter()
+            .find(|(r, _)| r.start <= a && b <= r.end)
+            .map(|(_, c)| rgb(*c).into());
+        let bg = bg_span
+            .as_ref()
+            .filter(|r| r.start <= a && b <= r.end)
+            .map(|_| bg_color.into());
+        if fg.is_some() || bg.is_some() {
+            out.push((
+                a..b,
+                HighlightStyle {
+                    color: fg,
+                    background_color: bg,
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+    out
+}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
 fn diff_span(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
-    let prefix = old
+    let mut prefix = old
         .chars()
         .zip(new.chars())
         .take_while(|(a, b)| a == b)
         .map(|(a, _)| a.len_utf8())
         .sum::<usize>();
+    let mid_word_prefix = old[..prefix].chars().next_back().is_some_and(is_word_char)
+        && (old[prefix..].chars().next().is_some_and(is_word_char)
+            || new[prefix..].chars().next().is_some_and(is_word_char));
+    if mid_word_prefix {
+        while let Some(ch) = old[..prefix].chars().next_back() {
+            if is_word_char(ch) {
+                prefix -= ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
     let old_rem = &old[prefix..];
     let new_rem = &new[prefix..];
-    let suffix = old_rem
+    let mut suffix = old_rem
         .chars()
         .rev()
         .zip(new_rem.chars().rev())
         .take_while(|(a, b)| a == b)
         .map(|(a, _)| a.len_utf8())
         .sum::<usize>();
-    let old_end = old.len().saturating_sub(suffix).max(prefix);
-    let new_end = new.len().saturating_sub(suffix).max(prefix);
+    let mut old_end = old.len().saturating_sub(suffix).max(prefix);
+    let mut new_end = new.len().saturating_sub(suffix).max(prefix);
+    let mid_word_suffix = old[old_end..].chars().next().is_some_and(is_word_char)
+        && (old[prefix..old_end]
+            .chars()
+            .next_back()
+            .is_some_and(is_word_char)
+            || new[prefix..new_end]
+                .chars()
+                .next_back()
+                .is_some_and(is_word_char));
+    if mid_word_suffix {
+        while let Some(ch) = old[old_end..].chars().next() {
+            if is_word_char(ch) {
+                let n = ch.len_utf8();
+                suffix = suffix.saturating_sub(n);
+                old_end = old.len().saturating_sub(suffix).max(prefix);
+                new_end = new.len().saturating_sub(suffix).max(prefix);
+            } else {
+                break;
+            }
+        }
+    }
     (prefix..old_end, prefix..new_end)
 }
 
@@ -108,8 +472,18 @@ impl Desktop {
         for (file_idx, edit) in edits.files.iter().enumerate() {
             let inline_key = format!("inline-edit/{id}/{file_idx}");
             let open = self.chat().expanded.contains(&inline_key);
+            let p = self.motion.ui_disclosure_progress(&inline_key, open);
             let toggle_key = inline_key.clone();
-            let grp = SharedString::from(format!("edit-row-{index}-{file_idx}"));
+            let hover_key = SharedString::from(format!("edit-row-{index}-{file_idx}"));
+            let hover_cb = hover_key.clone();
+            let h = if open {
+                1.
+            } else {
+                self.motion.hover_progress(&hover_key)
+            };
+            let row_fg = animation::lerp_rgb(c.muted, hover_fg, h);
+            let add_fg = animation::lerp_rgb(c.muted, c.good, h);
+            let del_fg = animation::lerp_rgb(c.muted, c.bad, h);
             let action = tr(if message.running {
                 "Editing"
             } else {
@@ -122,45 +496,38 @@ impl Desktop {
                     cx,
                     move |t, _, _| {
                         let set = &mut t.session.chat_mut().expanded;
-                        if !set.remove(&toggle_key) {
+                        let was_open = set.contains(&toggle_key);
+                        if was_open {
+                            set.remove(&toggle_key);
+                        } else {
                             set.insert(toggle_key.clone());
                         }
+                        t.motion.toggle_ui_disclosure(&toggle_key, was_open);
                     },
                 )
-                .group(grp.clone())
+                .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                    t.motion.set_hover(hover_cb.clone(), *inside);
+                    cx.notify();
+                }))
                 .w_full()
                 .h(px(24. * z))
                 .gap(px(7.))
-                .text_color(rgb(if open { hover_fg } else { c.muted }))
-                .hover(move |s| s.text_color(rgb(hover_fg)))
-                .child(icon("pencil", 14., if open { c.subtle } else { c.muted }))
+                .text_color(row_fg)
+                .child(icon("pencil", 14., if h > 0.5 { c.subtle } else { c.muted }))
                 .child(label(action).flex_shrink_0())
-                .child(
-                    dotted_name(name, c.dim)
-                        .text_color(rgb(if open { hover_fg } else { c.muted }))
-                        .group_hover(grp.clone(), move |s| s.text_color(rgb(hover_fg))),
-                )
+                .child(dotted_name(name, c.dim).text_color(row_fg))
                 .child(
                     row()
                         .flex_shrink_0()
                         .gap(px(4.))
                         .text_size(px(12.8 * z))
-                        .child(
-                            label(format!("+{}", edit.added))
-                                .text_color(rgb(if open { c.good } else { c.muted }))
-                                .group_hover(grp.clone(), move |s| s.text_color(rgb(c.good))),
-                        )
-                        .child(
-                            label(format!("−{}", edit.removed))
-                                .text_color(rgb(if open { c.bad } else { c.muted }))
-                                .group_hover(grp.clone(), move |s| s.text_color(rgb(c.bad))),
-                        ),
+                        .child(label(format!("+{}", edit.added)).text_color(add_fg))
+                        .child(label(format!("−{}", edit.removed)).text_color(del_fg)),
                 )
                 .child(
                     div()
-                        .opacity(if open { 1. } else { 0. })
+                        .opacity(h)
                         .flex_shrink_0()
-                        .group_hover(grp, |s| s.opacity(1.))
                         .child(icon(
                             if open { "chevron-down" } else { "chevron-right" },
                             12.,
@@ -168,11 +535,9 @@ impl Desktop {
                         )),
                 ),
             );
-            if open {
-                item = item.child(self.reveal(
-                    self.inline_diff_card(message, edit, file_idx, index, c, cx),
-                    ("edit-diff-open", index * 512 + file_idx),
-                ));
+            if open || p > 0.005 {
+                let card = self.inline_diff_card(message, edit, file_idx, index, c, cx);
+                item = item.child(self.disclose(card, p, 390.));
             }
             rows = rows.child(item);
         }
@@ -193,11 +558,20 @@ impl Desktop {
         let z = self.prefs().zoom;
         let code = z * self.prefs().fonts.scale();
         let name = file_name(edit.file());
+        let ext = Path::new(edit.file())
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
         let open_id = message.id.clone();
         let copy_hunk = edit.hunks();
         let lines = single_edit_lines(&self.cwd(), edit);
+        let stripped: Vec<&str> = lines
+            .iter()
+            .map(|entry| strip_diff_sigil(entry.kind, &entry.text))
+            .collect();
 
-        // Precompute inline word/char highlight ranges for adjacent Removed/Added pairs.
+        // Precompute inline word/char highlight ranges on sigil-stripped code lines.
         let mut spans: Vec<Option<Range<usize>>> = vec![None; lines.len()];
         let mut k = 0;
         while k < lines.len() {
@@ -212,8 +586,8 @@ impl Desktop {
                 }
                 let pairs = (add_start - rem_start).min(k - add_start);
                 for p in 0..pairs {
-                    let old_t = &lines[rem_start + p].text;
-                    let new_t = &lines[add_start + p].text;
+                    let old_t = stripped[rem_start + p];
+                    let new_t = stripped[add_start + p];
                     let (r_span, a_span) = diff_span(old_t, new_t);
                     let full_old = r_span.start == 0 && r_span.end == old_t.len();
                     let full_new = a_span.start == 0 && a_span.end == new_t.len();
@@ -231,21 +605,22 @@ impl Desktop {
             }
         }
 
-        let card_bg = if light { 0xfafafa } else { 0x1d1c1e };
-        let header_bg = if light { 0xf3f3f4 } else { 0x222123 };
-        let rem_bg = rgba(if light { 0xd9383a16 } else { 0xe5484d22 });
-        let add_bg = rgba(if light { 0x1a7f3714 } else { 0x22c55e1e });
-        let rem_bar = rgb(if light { 0xd9383a } else { 0xe5484d });
-        let add_bar = rgb(if light { 0x1a7f37 } else { 0x22c55e });
-        let rem_hi = rgba(if light { 0xd9383a34 } else { 0xf8514954 });
-        let add_hi = rgba(if light { 0x1a7f3730 } else { 0x3fb9504a });
+        let card_bg = if light { 0xfafafa } else { 0x181719 };
+        let header_bg = if light { 0xf3f3f4 } else { 0x201f22 };
+        let hunk_bg = if light { 0xf0f1f3 } else { 0x1e1d20 };
+        let rem_bg = rgba(if light { 0xd9383a14 } else { 0x9e2a2b34 });
+        let add_bg = rgba(if light { 0x1a7f3714 } else { 0x2ea04328 });
+        let rem_bar = rgb(if light { 0xd9383a } else { 0xf85149 });
+        let add_bar = rgb(if light { 0x1a7f37 } else { 0x3fb950 });
+        let rem_hi = rgba(if light { 0xd9383a34 } else { 0xf851495c });
+        let add_hi = rgba(if light { 0x1a7f3730 } else { 0x3fb95052 });
 
         let mut body = col()
             .id(("inline-diff-body", index * 512 + file_idx))
             .w_full()
             .max_h(px(320.))
             .overflow_y_scroll()
-            .py(px(4.))
+            .py(px(3.))
             .font_family(self.prefs().fonts.mono())
             .text_size(px(12.5 * code))
             .line_height(px(20. * code));
@@ -258,9 +633,12 @@ impl Desktop {
                         body = body.child(
                             div()
                                 .w_full()
-                                .h(px(1.))
-                                .my(px(3.))
-                                .bg(c.surface_border()),
+                                .h(px(6.))
+                                .my(px(2.))
+                                .bg(rgb(hunk_bg))
+                                .border_t_1()
+                                .border_b_1()
+                                .border_color(c.surface_border()),
                         );
                     }
                     shown_hunk = true;
@@ -284,46 +662,37 @@ impl Desktop {
                     };
                     let num_text = num.map(|n| n.to_string()).unwrap_or_default();
                     let num_color = if is_rem {
-                        c.bad
+                        if light { c.bad } else { 0xe56b6f }
                     } else if is_add {
-                        c.good
+                        if light { c.good } else { 0x56d364 }
                     } else {
                         c.muted
                     };
-                    let text_color = if is_rem {
-                        if light { 0x991b1b } else { 0xf6b8b6 }
-                    } else if is_add {
-                        if light { 0x14532d } else { 0xc7f0d2 }
-                    } else {
-                        c.fg
-                    };
-                    let display = if entry.text.is_empty() {
+                    let raw_code = stripped[li];
+                    let display = if raw_code.is_empty() {
                         " ".to_owned()
                     } else {
-                        entry.text.clone()
+                        raw_code.to_owned()
                     };
-                    let code_el = if let Some(span) = spans[li].clone() {
-                        StyledText::new(display)
-                            .with_highlights([(
-                                span,
-                                HighlightStyle {
-                                    background_color: Some(
-                                        if is_rem { rem_hi } else { add_hi }.into(),
-                                    ),
-                                    ..Default::default()
-                                },
-                            )])
-                            .into_any_element()
-                    } else {
+                    let syn = syntax_runs(&display, &ext, light);
+                    let hi = merge_highlights(
+                        display.len(),
+                        &syn,
+                        spans[li].clone(),
+                        if is_rem { rem_hi } else { add_hi },
+                    );
+                    let code_el = if hi.is_empty() {
                         div().child(display).into_any_element()
+                    } else {
+                        StyledText::new(display)
+                            .with_highlights(hi)
+                            .into_any_element()
                     };
                     body = body.child(
                         row()
                             .w_full()
                             .min_h(px(20. * code))
                             .items_stretch()
-                            .when(is_rem, |r| r.bg(rem_bg))
-                            .when(is_add, |r| r.bg(add_bg))
                             .child(
                                 div()
                                     .w(px(3.))
@@ -333,10 +702,11 @@ impl Desktop {
                             )
                             .child(
                                 row()
-                                    .w(px(40.))
+                                    .w(px(42.))
                                     .pr(px(10.))
                                     .flex_shrink_0()
                                     .justify_end()
+                                    .bg(rgb(card_bg))
                                     .text_color(rgb(num_color))
                                     .child(num_text),
                             )
@@ -344,8 +714,11 @@ impl Desktop {
                                 div()
                                     .flex_1()
                                     .min_w_0()
+                                    .pl(px(10.))
                                     .pr(px(12.))
-                                    .text_color(rgb(text_color))
+                                    .when(is_rem, |r| r.bg(rem_bg))
+                                    .when(is_add, |r| r.bg(add_bg))
+                                    .text_color(rgb(c.fg))
                                     .child(code_el),
                             ),
                     );
@@ -442,8 +815,20 @@ impl Desktop {
         let single_open = single_inline_key
             .as_ref()
             .is_some_and(|k| self.chat().expanded.contains(k));
+        let single_p = single_inline_key
+            .as_ref()
+            .map_or(0., |k| self.motion.ui_disclosure_progress(k, single_open));
         let header_click_key = single_inline_key.clone();
         let hover_fg = c.strong();
+        let hover_cb = group.clone();
+        let h = if single_open {
+            1.
+        } else {
+            self.motion.hover_progress(&group)
+        };
+        let row_fg = animation::lerp_rgb(tint, hover_fg, h);
+        let add_fg = animation::lerp_rgb(c.muted, c.good, h);
+        let del_fg = animation::lerp_rgb(c.muted, c.bad, h);
         let mut header = row()
             .w_full()
             .h(px(30. * z))
@@ -453,22 +838,29 @@ impl Desktop {
                 tile(("message-edits", index), cx, move |t, w, cx| {
                     if let Some(k) = &header_click_key {
                         let set = &mut t.session.chat_mut().expanded;
-                        if !set.remove(k) {
+                        let was_open = set.contains(k);
+                        if was_open {
+                            set.remove(k);
+                        } else {
                             set.insert(k.clone());
                         }
+                        t.motion.toggle_ui_disclosure(k, was_open);
                     } else {
                         t.inspect_edit(&id, None, w, cx)
                     }
                 })
-                .group(group.clone())
+                .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                    t.motion.set_hover(hover_cb.clone(), *inside);
+                    cx.notify();
+                }))
                 .flex_1()
                 .min_w_0()
                 .h_full()
                 .rounded(px(9.))
                 .gap(px(7.))
                 .px(px(2.))
-                .hover(move |s| s.text_color(rgb(hover_fg)))
-                .child(icon("pencil", 14., if single_open { c.subtle } else { tint }))
+                .text_color(row_fg)
+                .child(icon("pencil", 14., if h > 0.5 { c.subtle } else { tint }))
                 .child(if count == 1 {
                     let edit = &edits.files[0];
                     let action = tr(if message.running {
@@ -480,18 +872,14 @@ impl Desktop {
                         .gap(px(7.))
                         .min_w_0()
                         .text_size(px(14. * z))
-                        .text_color(rgb(if single_open { hover_fg } else { tint }))
+                        .text_color(row_fg)
                         .child(label(action).flex_shrink_0())
-                        .child(
-                            dotted_name(file_name(edit.file()), c.dim)
-                                .text_color(rgb(if single_open { hover_fg } else { tint }))
-                                .group_hover(group.clone(), move |s| s.text_color(rgb(hover_fg))),
-                        )
+                        .child(dotted_name(file_name(edit.file()), c.dim).text_color(row_fg))
                         .into_any_element()
                 } else {
                     label(title)
                         .flex_initial()
-                        .text_color(rgb(tint))
+                        .text_color(row_fg)
                         .text_size(px(14. * z))
                         .into_any_element()
                 })
@@ -501,22 +889,13 @@ impl Desktop {
                             .flex_shrink_0()
                             .gap(px(4.))
                             .text_size(px(12.8 * z))
-                            .child(
-                                label(format!("+{}", edits.added))
-                                    .text_color(rgb(if single_open { c.good } else { c.muted }))
-                                    .group_hover(group.clone(), move |s| s.text_color(rgb(c.good))),
-                            )
-                            .child(
-                                label(format!("−{}", edits.removed))
-                                    .text_color(rgb(if single_open { c.bad } else { c.muted }))
-                                    .group_hover(group.clone(), move |s| s.text_color(rgb(c.bad))),
-                            ),
+                            .child(label(format!("+{}", edits.added)).text_color(add_fg))
+                            .child(label(format!("−{}", edits.removed)).text_color(del_fg)),
                     )
                     .child(
                         div()
-                            .opacity(if single_open { 1. } else { 0. })
+                            .opacity(h)
                             .flex_shrink_0()
-                            .group_hover(group, |s| s.opacity(1.))
                             .child(icon(
                                 if single_open {
                                     "chevron-down"
@@ -592,11 +971,9 @@ impl Desktop {
             .mb(px(11. * z))
             .flex_shrink_0()
             .child(header);
-        if single_open {
-            view = view.child(self.reveal(
-                self.inline_diff_card(message, &edits.files[0], 0, index, c, cx),
-                ("edit-diff-open", index * 512),
-            ));
+        if single_open || single_p > 0.005 {
+            let card = self.inline_diff_card(message, &edits.files[0], 0, index, c, cx);
+            view = view.child(self.disclose(card, single_p, 390.));
         }
         if expanded && count > 1 {
             let folder = self.cwd();
@@ -941,15 +1318,26 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::diff_span;
+    use super::{diff_span, merge_highlights, strip_diff_sigil, syntax_runs};
+    use crate::workspace::review::Kind as LineKind;
 
     #[test]
     fn inline_diff_span_highlights_inner_change_safely() {
-        let old = "    use super::*;";
-        let new = "    use super::encode_avatar;";
+        let old = strip_diff_sigil(LineKind::Removed, "-    use super::{MAX_LINES, sample};");
+        let new = strip_diff_sigil(
+            LineKind::Added,
+            "+    use super::{MAX_CHARS, MAX_LINES, sample};",
+        );
+        assert_eq!(old, "    use super::{MAX_LINES, sample};");
+        assert_eq!(new, "    use super::{MAX_CHARS, MAX_LINES, sample};");
         let (r, a) = diff_span(old, new);
-        assert_eq!(&old[r], "*");
-        assert_eq!(&new[a], "encode_avatar");
+        assert_eq!(&old[r], "");
+        assert_eq!(&new[a.clone()], "MAX_CHARS, ");
+
+        let syn = syntax_runs(new, "rs", false);
+        assert!(!syn.is_empty());
+        let merged = merge_highlights(new.len(), &syn, Some(a), gpui::rgba(0x3fb95052));
+        assert!(merged.windows(2).all(|w| w[0].0.end <= w[1].0.start));
 
         let old_ru = "привет мир!";
         let new_ru = "привет код!";

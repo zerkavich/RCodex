@@ -312,8 +312,9 @@ impl Desktop {
             panel
                 .with_animation(
                     "megabuild-hud-enter",
-                    Animation::new(Duration::from_millis(110)),
-                    |element, delta| element.opacity(0.50 + 0.5 * delta),
+                    Animation::new(Duration::from_millis(150))
+                        .with_easing(crate::motion::bezier_enter),
+                    |element, delta| element.relative().top(px(5. * (1. - delta))).opacity(delta),
                 )
                 .into_any_element()
         };

@@ -34,6 +34,15 @@ impl Desktop {
         let c = self.colors();
         let hover_bg = if self.prefs().light { c.hover } else { 0x474647 };
         let anchor = self.reasoning_picker.button.clone();
+        let open = matches!(self.menu, Some(Menu::Reasoning | Menu::ReasoningModels));
+        let hkey = SharedString::from("reasoning-picker-btn");
+        let hcb = hkey.clone();
+        let h = if open {
+            1.
+        } else {
+            self.motion.hover_progress(&hkey)
+        };
+        let pill_bg = animation::fade_rgba(rgb(hover_bg), h);
         tile("reasoning-picker", cx, |this, _, _| {
             this.reasoning_picker.drag = None;
             this.popup(Menu::Reasoning);
@@ -45,15 +54,12 @@ impl Desktop {
         .gap(px(5.))
         .rounded_full()
         .aria_label(tr("Reasoning effort"))
-        .aria_expanded(matches!(
-            self.menu,
-            Some(Menu::Reasoning | Menu::ReasoningModels)
-        ))
-        .when(
-            matches!(self.menu, Some(Menu::Reasoning | Menu::ReasoningModels)),
-            move |s| s.bg(rgb(hover_bg)),
-        )
-        .hover(move |s| s.bg(rgb(hover_bg)))
+        .aria_expanded(open)
+        .bg(pill_bg)
+        .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+            t.motion.set_hover(hcb.clone(), *inside);
+            cx.notify();
+        }))
         .child(
             canvas(
                 |_, _, _| (),
@@ -170,14 +176,36 @@ impl Desktop {
             .unwrap_or(0)
     }
 
+    pub(super) fn current_effort_ratio(&self) -> (f32, bool) {
+        let dragging = self.reasoning_picker.drag.is_some();
+        let ratio = self
+            .session
+            .model()
+            .filter(|m| !m.efforts.is_empty())
+            .map_or(0., |model| {
+                let count = model.efforts.len();
+                let index = self
+                    .reasoning_picker
+                    .drag
+                    .unwrap_or_else(|| self.effort_step(model))
+                    .min(count - 1);
+                index as f32 / count.saturating_sub(1).max(1) as f32
+            });
+        (ratio, dragging)
+    }
+
     pub(super) fn reasoning_view(&self, menu: Menu, w: &Win, cx: &mut Cx) -> Option<Deferred> {
         let anchor = self.reasoning_picker.button.get()?;
         let locked = self.session.profile().locked_model();
         let model = self.session.model();
         let model_list = menu == Menu::ReasoningModels;
+        let enter = self.motion.menu_opacity;
         let c = Colors::new(false);
         let mut card = col()
             .id("reasoning-card")
+            .relative()
+            .top(px(6. * (1. - enter)))
+            .opacity(enter)
             .w(px(252.))
             .max_h(px((f32::from(w.viewport_size().height) - 55.)
                 .clamp(140., if model_list { 240. } else { 320. })))
@@ -313,7 +341,7 @@ impl Desktop {
                     .drag
                     .unwrap_or_else(|| self.effort_step(model))
                     .min(count - 1);
-                let ratio = index as f32 / count.saturating_sub(1).max(1) as f32;
+                let ratio = self.motion.effort_ratio;
                 card = card.child(
                     div()
                         .id("reasoning-slider")

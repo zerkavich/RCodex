@@ -123,6 +123,17 @@ impl Desktop {
                     .child(icon("plus", 12., c.muted))
                     .child(tr("Добавить профиль")),
             );
+        let menu = if self.motion.reduced {
+            menu.into_any_element()
+        } else {
+            menu.with_animation(
+                "connection-profiles-enter",
+                Animation::new(Duration::from_millis(150))
+                    .with_easing(crate::motion::bezier_enter),
+                |node, t| node.relative().top(px(6. * (1. - t))).opacity(t),
+            )
+            .into_any_element()
+        };
         Some(deferred(anchored().anchor(Anchor::BottomCenter)
             .position(point(anchor.center().x, anchor.top() - px(4.)))
             .snap_to_window_with_margin(px(8.)).child(menu)))

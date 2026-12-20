@@ -1313,9 +1313,18 @@ impl Chat {
     }
     pub fn timeline(
         &self,
+        start: usize,
+        show_work: bool,
+        reveal: Option<usize>,
+    ) -> Vec<TimelineRow<'_>> {
+        self.timeline_with_retaining(start, show_work, reveal, |_| false)
+    }
+    pub fn timeline_with_retaining(
+        &self,
         mut start: usize,
         show_work: bool,
         reveal: Option<usize>,
+        keep_open: impl Fn(&str) -> bool,
     ) -> Vec<TimelineRow<'_>> {
         let messages = &self.messages;
         if let Some(turn) = messages.get(start).and_then(Message::turn_id)
@@ -1355,7 +1364,7 @@ impl Chat {
                             expanded,
                             elapsed,
                         });
-                        if expanded {
+                        if expanded || keep_open(turn) {
                             rows.extend(
                                 steps
                                     .iter()

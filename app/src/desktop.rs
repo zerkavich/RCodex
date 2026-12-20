@@ -240,11 +240,18 @@ pub fn mica_supported() -> bool {
     }
 }
 
-/// Sync Windows DWM immersive dark mode so Mica matches the active app theme
-/// even when the OS theme differs.
+/// Sync Windows DWM immersive dark mode and full-client Mica frame extension so
+/// Windows 11 DWM Mica paints seamlessly behind the entire DirectComposition surface.
 #[cfg(windows)]
-pub(super) fn sync_dwm_dark_mode(window: &Win, dark: bool) {
+pub(super) fn sync_dwm_window(window: &Win, dark: bool, mica: bool) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[repr(C)]
+    struct Margins {
+        left: i32,
+        right: i32,
+        top: i32,
+        bottom: i32,
+    }
     #[link(name = "dwmapi")]
     unsafe extern "system" {
         fn DwmSetWindowAttribute(
@@ -253,20 +260,38 @@ pub(super) fn sync_dwm_dark_mode(window: &Win, dark: bool) {
             value: *const std::ffi::c_void,
             value_size: u32,
         ) -> i32;
+        fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
     }
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
     if let Ok(handle) = HasWindowHandle::window_handle(window)
         && let RawWindowHandle::Win32(win32) = handle.as_raw()
     {
+        let hwnd = win32.hwnd.get();
         let enabled: i32 = i32::from(dark);
-        // SAFETY: `win32.hwnd` is a valid HWND owned by `window`, and `enabled` is a 4-byte BOOL.
+        let margins = if mica {
+            Margins {
+                left: -1,
+                right: -1,
+                top: -1,
+                bottom: -1,
+            }
+        } else {
+            Margins {
+                left: 0,
+                right: 0,
+                top: 0,
+                bottom: 0,
+            }
+        };
+        // SAFETY: `hwnd` is a valid HWND owned by `window`, and both structs match Win32 ABI.
         unsafe {
             let _ = DwmSetWindowAttribute(
-                win32.hwnd.get(),
+                hwnd,
                 DWMWA_USE_IMMERSIVE_DARK_MODE,
                 (&raw const enabled).cast(),
                 std::mem::size_of::<i32>() as u32,
             );
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &raw const margins);
         }
     }
 }

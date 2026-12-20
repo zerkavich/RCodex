@@ -405,10 +405,12 @@ impl Desktop {
         )
     }
     pub(super) fn toggle_activity(&mut self, id: &str) {
+        let was_open = self.open_activity(id);
         let selected = &mut self.session.chat_mut().expanded;
         if !selected.remove(id) {
             selected.insert(id.to_string());
         }
+        self.motion.toggle_ui_disclosure(id, was_open);
     }
     pub(super) fn open_activity(&self, id: &str) -> bool {
         self.chat().expanded.contains(id) == self.prefs().compact_tools
@@ -494,10 +496,12 @@ impl Desktop {
         let worker_group = crate::model::is_worker_step(items[0]);
         let grouped = group.len() > 1 || items[0].role == Role::Reasoning;
         let mut list = col().w_full().flex_shrink_0();
+        let mut group_progress = 1.;
         if grouped {
             let (title, symbol) = self.work_summary(&items, live_phase);
             let key = format!("commands/{}", items[0].id);
             let open = self.open_activity(&key);
+            group_progress = self.motion.ui_disclosure_progress(&key, open);
             let hover_text = c.strong();
             let icon_color = if symbol == "mcp-badge" {
                 MCP_ACCENT
@@ -524,7 +528,7 @@ impl Desktop {
                     c.muted,
                 )),
             );
-            if !open {
+            if !open && group_progress <= 0.005 {
                 return parent;
             }
             list = self.work_group_rows(width, worker_group);
@@ -568,6 +572,7 @@ impl Desktop {
             }
             let key = msg.id.clone();
             let open = self.open_activity(&key);
+            let shell_p = self.motion.ui_disclosure_progress(&key, open);
             let tint = if msg.running && !msg.failed {
                 c.subtle
             } else {
@@ -632,7 +637,7 @@ impl Desktop {
                         )),
                 ),
             );
-            if open {
+            if open || shell_p > 0.005 {
                 let cmd = msg.command.as_deref().unwrap_or("");
                 let copy_id = msg.id.clone();
                 let (status, status_icon) = shell_status(msg);
@@ -792,12 +797,12 @@ impl Desktop {
                             .child(icon(status_icon, 12., c.muted))
                             .child(status),
                     );
-                wrap = wrap.child(self.reveal(block, ("shell-open", i)))
+                wrap = wrap.child(self.disclose(block, shell_p, 260.))
             }
             list = list.child(wrap)
         }
         if grouped {
-            parent.child(self.reveal(list, ("commands-open", start)))
+            parent.child(self.disclose(list, group_progress, 1200.))
         } else {
             parent.child(list)
         }

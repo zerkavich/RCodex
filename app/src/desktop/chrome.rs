@@ -128,13 +128,21 @@ impl Desktop {
         .into_iter()
         .enumerate()
         {
+            let hkey = SharedString::from(format!("title-menu-{i}"));
+            let hcb = hkey.clone();
+            let h = self.motion.hover_progress(&hkey);
             title = title.child(
                 tile(("title-menu", i), cx, move |t, _, _| t.popup(menu))
                     .h(px(28.))
                     .pl(px(10.4))
                     .pr(px(if i == 0 { 11.7 } else { 10.55 }))
                     .rounded_md()
-                    .hover(move |s| s.bg(c.chrome_hover()).text_color(rgb(c.fg)))
+                    .bg(animation::fade_rgba(c.chrome_hover(), h))
+                    .text_color(animation::lerp_rgb(c.muted, c.fg, h))
+                    .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                        t.motion.set_hover(hcb.clone(), *inside);
+                        cx.notify();
+                    }))
                     .aria_label(if menu == Menu::View {
                         tr("Вид · Alt+V")
                     } else {
@@ -158,6 +166,19 @@ impl Desktop {
                 "minus" => 16.,
                 _ => 18.,
             };
+            let hkey = SharedString::from(format!("win-ctrl-{name}"));
+            let hcb = hkey.clone();
+            let h = self.motion.hover_progress(&hkey);
+            let hover_bg = if name == "x" {
+                animation::fade_rgba(rgba(0xbf333cff), h)
+            } else {
+                animation::fade_rgba(c.chrome_hover(), h)
+            };
+            let fg_color = if name == "x" {
+                animation::lerp_rgb(c.fg, 0xffffff, h)
+            } else {
+                rgb(c.fg)
+            };
             title = title.child(
                 row()
                     .id(name)
@@ -165,8 +186,12 @@ impl Desktop {
                     .w(px(45.7))
                     .justify_center()
                     .window_control_area(area)
-                    .text_color(rgb(c.fg))
-                    .hover(move |s| s.bg(rgb(if name == "x" { 0xbf333c } else { c.badge })))
+                    .text_color(fg_color)
+                    .bg(hover_bg)
+                    .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                        t.motion.set_hover(hcb.clone(), *inside);
+                        cx.notify();
+                    }))
                     .child(
                         svg()
                             .path(format!(
@@ -178,7 +203,7 @@ impl Desktop {
                                 }
                             ))
                             .size(px(n))
-                            .text_color(rgb(c.fg)),
+                            .text_color(fg_color),
                     ),
             )
         }
@@ -446,6 +471,20 @@ impl Desktop {
             .w_full()
             .overflow_y_scroll()
             .track_scroll(&self.side_scroll)
+            .on_scroll(cx.listener(|t, e: &ScrollEvent, w, cx| {
+                if let ScrollDelta::Lines(delta) = e.delta
+                    && delta.y.abs() > 0.001
+                {
+                    let jumped = f32::from(e.delta.pixel_delta(w.line_height()).y);
+                    let reduced = t.motion.reduced;
+                    t.motion
+                        .side_wheel
+                        .absorb_wheel(&t.side_scroll, jumped, delta.y * 36., reduced);
+                    cx.notify();
+                } else {
+                    t.motion.side_wheel.cancel();
+                }
+            }))
             .px(px(8.))
             .pr(px(12.))
             .pt(px(5.))

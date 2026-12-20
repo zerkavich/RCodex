@@ -1833,6 +1833,9 @@ impl Desktop {
             .id("popup-menu")
             .track_scroll(&self.menu_keys.scroll)
             .opacity(enter)
+            .when(matches!(menu, Menu::Add | Menu::ComposerAccess), |popup| {
+                popup.relative().top(px(5. * (1. - enter)))
+            })
             .when(!matches!(menu, Menu::Add | Menu::ComposerAccess), |popup| {
                 popup.absolute().left(px(x)).top(px(y + dy * (1. - enter)))
             })

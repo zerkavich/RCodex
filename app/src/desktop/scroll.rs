@@ -92,6 +92,7 @@ impl Scroll {
         self.handle.set_offset(p);
         if let Some(weak) = &self.chat {
             let _ = weak.update(cx, |t0, cx| {
+                t0.motion.chat_wheel.cancel();
                 t0.width_anchor = None;
                 t0.session.chat_mut().auto_scroll = !upward && value + 1. >= t.maximum;
                 if upward {

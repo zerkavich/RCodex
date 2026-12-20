@@ -232,7 +232,7 @@ impl Desktop {
                 .unwrap_or(amount);
             gpui::set_windows_grayscale_contrast(amount);
             let mica = super::mica_supported();
-            super::sync_dwm_dark_mode(w, !self.prefs().light);
+            super::sync_dwm_window(w, !self.prefs().light, mica);
             w.set_background_appearance(if mica {
                 WindowBackgroundAppearance::MicaBackdrop
             } else {

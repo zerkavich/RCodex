@@ -3,6 +3,82 @@ use crate::motion::{self, Track};
 use std::{collections::HashMap, time::Instant};
 
 #[derive(Default)]
+pub(super) struct SmoothScroll {
+    target_y: Option<f32>,
+    last_step: Option<Instant>,
+}
+
+impl SmoothScroll {
+    /// Convert GPUI's instant `ScrollDelta::Lines` jump into a smooth 60fps glide.
+    /// Reverts the immediate `jumped_y` step applied by GPUI's bubble handler and eases
+    /// smoothly toward the accumulated target offset.
+    pub(super) fn absorb_wheel(
+        &mut self,
+        handle: &ScrollHandle,
+        jumped_y: f32,
+        target_delta_y: f32,
+        reduced: bool,
+    ) {
+        let max_y = f32::from(handle.max_offset().y).max(0.);
+        if reduced || max_y <= 0.5 {
+            self.cancel();
+            return;
+        }
+        let after_jump = f32::from(handle.offset().y);
+        let before_jump = (after_jump - jumped_y).clamp(-max_y, 0.);
+        let base = self.target_y.unwrap_or(before_jump);
+        let next = (base + target_delta_y).clamp(-max_y, 0.);
+        handle.set_offset(point(handle.offset().x, px(before_jump)));
+        self.target_y = Some(next);
+        self.last_step.get_or_insert_with(Instant::now);
+    }
+
+    pub(super) fn cancel(&mut self) {
+        self.target_y = None;
+        self.last_step = None;
+    }
+
+    pub(super) fn step(&mut self, now: Instant, handle: &ScrollHandle, reduced: bool) -> bool {
+        let Some(raw_target) = self.target_y else {
+            return false;
+        };
+        let max_y = f32::from(handle.max_offset().y).max(0.);
+        let target = raw_target.clamp(-max_y, 0.);
+        self.target_y = Some(target);
+        let cur = f32::from(handle.offset().y);
+        if reduced || (target - cur).abs() < 0.45 {
+            handle.set_offset(point(handle.offset().x, px(target)));
+            self.cancel();
+            return false;
+        }
+        let dt = self
+            .last_step
+            .map_or(1. / 60., |prev| now.saturating_duration_since(prev).as_secs_f32())
+            .clamp(1. / 240., 0.05);
+        self.last_step = Some(now);
+        let alpha = 1. - (-18. * dt).exp();
+        let next = cur + (target - cur) * alpha;
+        handle.set_offset(point(handle.offset().x, px(next)));
+        true
+    }
+}
+
+pub(super) fn lerp_rgb(a: u32, b: u32, t: f32) -> Rgba {
+    let t = t.clamp(0., 1.);
+    let ch = |shift: u32| {
+        let from = ((a >> shift) & 0xff) as f32;
+        let to = ((b >> shift) & 0xff) as f32;
+        (from + (to - from) * t).round().clamp(0., 255.) as u32
+    };
+    rgb((ch(16) << 16) | (ch(8) << 8) | ch(0))
+}
+
+pub(super) fn fade_rgba(mut color: Rgba, scale: f32) -> Rgba {
+    color.a *= scale.clamp(0., 1.);
+    color
+}
+
+#[derive(Default)]
 pub(super) struct Motion {
     wakeup: Option<Task<()>>,
     #[cfg(debug_assertions)]
@@ -15,7 +91,9 @@ pub(super) struct Motion {
     dialog: Track,
     composer: Track,
     context: Track,
+    effort: Track,
     pub(super) context_percent: f32,
+    pub(super) effort_ratio: f32,
     previous_menu: Option<Menu>,
     previous_dialog: Option<Modal>,
     pub(super) retained_panel: Option<Panel>,
@@ -25,6 +103,10 @@ pub(super) struct Motion {
     pub(super) reduced: bool,
     pub(super) drawer_open: bool,
     pub(super) disclosures: HashMap<String, (Track, f32)>,
+    pub(super) ui_disclosures: HashMap<String, (Track, f32, bool)>,
+    pub(super) hovers: HashMap<SharedString, (Track, f32, bool)>,
+    pub(super) chat_wheel: SmoothScroll,
+    pub(super) side_wheel: SmoothScroll,
 }
 #[derive(Debug, Copy, Clone)]
 pub(super) struct Layout {
@@ -103,12 +185,61 @@ impl Motion {
             .map(|item| item.1)
             .unwrap_or(if open { 1. } else { 0. })
     }
+    pub(super) fn toggle_ui_disclosure(&mut self, key: &str, was_open: bool) {
+        let entry = self
+            .ui_disclosures
+            .entry(key.to_owned())
+            .or_insert_with(|| {
+                let mut track = Track::default();
+                let start = if was_open { 1. } else { 0. };
+                track.snap(start);
+                (track, start, was_open)
+            });
+        entry.2 = !was_open;
+    }
+    pub(super) fn ui_disclosure_progress(&self, key: &str, open: bool) -> f32 {
+        self.ui_disclosures
+            .get(key)
+            .map(|item| item.1)
+            .unwrap_or(if open { 1. } else { 0. })
+    }
+    pub(super) fn set_hover(&mut self, key: SharedString, inside: bool) {
+        if inside {
+            let entry = self.hovers.entry(key).or_insert_with(|| {
+                let mut track = Track::default();
+                track.snap(0.);
+                (track, 0., false)
+            });
+            entry.2 = true;
+        } else if let Some(entry) = self.hovers.get_mut(&key) {
+            entry.2 = false;
+        }
+    }
+    pub(super) fn hover_progress(&self, key: &str) -> f32 {
+        self.hovers.get(key).map_or(0., |item| item.1)
+    }
 }
 impl Desktop {
+    /// Wrap an expandable block so both expanding (`0 -> 1`) and collapsing (`1 -> 0`)
+    /// glide smoothly with opacity, subtle vertical shift, and clipped height.
+    pub(super) fn disclose(&self, content: Div, progress: f32, max_h_hint: f32) -> Div {
+        let p = progress.clamp(0., 1.);
+        if self.motion.reduced || p >= 0.999 {
+            return content;
+        }
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .max_h(px((max_h_hint * p).max(0.)))
+            .opacity(p)
+            .child(content.relative().top(px((p - 1.) * 6.)))
+    }
     pub(super) fn layout(&mut self, width: f32, w: &mut Win, cx: &mut Cx) -> Layout {
         let now = Instant::now();
         let reduced = cx.reduce_motion() || self.prefs().reduce_motion;
         let (used, limit, _) = self.hud_context();
+        let (effort_target, effort_dragging) = self.current_effort_ratio();
         let fx = &mut self.motion;
         let prefs = &self.session.prefs;
         let is_panel = self.panel.is_some();
@@ -168,6 +299,12 @@ impl Desktop {
         fx.context_percent = fx
             .context
             .set(now, percent, motion::CONTEXT, reduced || used == 0);
+        fx.effort_ratio = fx.effort.set(
+            now,
+            effort_target,
+            motion::Curve::Snappy(180),
+            reduced || effort_dragging,
+        );
         self.meter.update(&self.session.usage, reduced);
         fx.disclosures.retain(|key, (track, value)| {
             *value = track.set(
@@ -178,6 +315,17 @@ impl Desktop {
             );
             track.moving()
         });
+        fx.ui_disclosures.retain(|_, (track, value, target)| {
+            *value = track.set(now, *target as u8 as f32, motion::DISCLOSURE, reduced);
+            track.moving()
+        });
+        fx.hovers.retain(|_, (track, value, active)| {
+            *value = track.set(now, *active as u8 as f32, motion::CONTEXT, reduced);
+            track.moving() || *active
+        });
+        let wheel_moving = fx.chat_wheel.step(now, &self.chat_scroll, reduced)
+            | fx.side_wheel.step(now, &self.side_scroll, reduced);
+        let hovers_moving = fx.hovers.values().any(|(track, _, _)| track.moving());
         let moving = [
             &fx.sidebar,
             &fx.panel,
@@ -187,16 +335,21 @@ impl Desktop {
             &fx.dialog,
             &fx.composer,
             &fx.context,
+            &fx.effort,
         ]
         .into_iter()
         .any(Track::moving)
             || !fx.disclosures.is_empty()
+            || !fx.ui_disclosures.is_empty()
+            || hovers_moving
+            || wheel_moving
             || self.meter.moving()
             || (middle > 0. && self.session.chat().messages.is_empty() && self.home.moving(now));
         fx.schedule(moving, w, cx);
         if (fx.composer.moving() || fx.sidebar.moving() || fx.panel.moving() || fx.zoom.moving())
             && self.session.chat().auto_scroll
         {
+            fx.chat_wheel.cancel();
             self.chat_scroll.scroll_to_bottom()
         }
         #[cfg(debug_assertions)]
@@ -236,7 +389,19 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{docked_sidebar, drawer_mode};
+    use super::{docked_sidebar, drawer_mode, fade_rgba, lerp_rgb};
+    use gpui::rgba;
+
+    #[test]
+    fn color_blend_and_alpha_scale_match_endpoints() {
+        let mid = lerp_rgb(0x000000, 0xffffff, 0.5);
+        assert!((mid.r - 0.5).abs() < 0.01);
+        assert!((mid.g - 0.5).abs() < 0.01);
+        assert!((mid.b - 0.5).abs() < 0.01);
+        let faded = fade_rgba(rgba(0xbf333cff), 0.25);
+        assert!((faded.a - 0.25).abs() < 0.01);
+    }
+
     #[test]
     fn docked_sidebar_never_pushes_icons_past_left_edge() {
         for width in 520..1536 {

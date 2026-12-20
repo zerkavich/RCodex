@@ -1072,12 +1072,12 @@ impl Render for Desktop {
             .line_height(px(21. * z))
             .text_color(rgb(c.fg))
             .when(mica, |s| {
-                // Match Codex Desktop Electron `--app-shell-page-window-fill`:
-                // translucent surface veil (~76-82% alpha) over Windows 11 Mica.
+                // Match Codex Desktop Electron `--app-shell-sidebar-docked-background`:
+                // `color-mix(in oklab, var(--color-surface) 65%, transparent)` over Windows 11 Mica.
                 s.bg(rgba(if self.prefs().light {
-                    0xf4f5f6d0
+                    0xf9f9f9b8
                 } else {
-                    0x141317c2
+                    0x181818a6
                 }))
             })
             .when(!mica && !self.prefs().light, |s| s.bg(rgb(c.top)))

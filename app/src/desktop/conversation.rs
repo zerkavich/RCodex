@@ -395,6 +395,17 @@ impl Desktop {
             .on_scroll(cx.listener(|t, e: &ScrollEvent, w, cx| {
                 t.width_anchor = None;
                 let upward = e.delta.pixel_delta(px(20.)).y > px(0.);
+                if let ScrollDelta::Lines(delta) = e.delta
+                    && delta.y.abs() > 0.001
+                {
+                    let jumped = f32::from(e.delta.pixel_delta(w.line_height()).y);
+                    let reduced = t.motion.reduced;
+                    t.motion
+                        .chat_wheel
+                        .absorb_wheel(&t.chat_scroll, jumped, delta.y * 42., reduced);
+                } else {
+                    t.motion.chat_wheel.cancel();
+                }
                 if upward {
                     t.session.chat_mut().auto_scroll = false
                 }
@@ -432,7 +443,11 @@ impl Desktop {
             );
         }
         let reveal = self.timeline_search_hit();
-        let entries = chat.timeline(start, self.prefs().show_work, reveal);
+        let entries = chat.timeline_with_retaining(start, self.prefs().show_work, reveal, |turn| {
+            self.motion
+                .ui_disclosure_progress(&format!("turn-work/{turn}"), false)
+                > 0.005
+        });
         let mut idx = 0;
         while idx < entries.len() {
             match &entries[idx] {
@@ -453,6 +468,7 @@ impl Desktop {
                     elapsed,
                 } => {
                     let key = format!("turn-work/{turn}");
+                    let work_key = key.clone();
                     let seconds = elapsed.unwrap_or_default().as_secs();
                     let title = if seconds >= 60 {
                         crate::i18n::message(
@@ -470,9 +486,13 @@ impl Desktop {
                         col().w(px(body_w - 22.)).flex_shrink_0().mb(px(8.)).child(
                             tile(SharedString::from(key.clone()), cx, move |t, _, _| {
                                 let expanded = &mut t.session.chat_mut().expanded;
-                                if !expanded.remove(&key) {
+                                let was_open = expanded.contains(&key);
+                                if was_open {
+                                    expanded.remove(&key);
+                                } else {
                                     expanded.insert(key.clone());
                                 }
+                                t.motion.toggle_ui_disclosure(&key, was_open);
                             })
                             .self_start()
                             .gap(px(5.))
@@ -492,9 +512,12 @@ impl Desktop {
                             )),
                         ),
                     );
-                    let work_start = idx;
+                    let work_p = self.motion.ui_disclosure_progress(
+                        &work_key,
+                        *expanded,
+                    );
                     idx += 1;
-                    if *expanded {
+                    if *expanded || work_p > 0.005 {
                         let mut group_steps = col().w(px(body_w - 22.)).flex_shrink_0();
                         while let Some(TimelineRow::Message(range, false)) = entries.get(idx) {
                             group_steps = group_steps.child(self.timeline_message(
@@ -507,7 +530,11 @@ impl Desktop {
                             ));
                             idx += 1;
                         }
-                        timeline = timeline.child(self.reveal(group_steps, ("turn-work-open", work_start)));
+                        timeline = timeline.child(self.disclose(group_steps, work_p, 1600.));
+                    } else {
+                        while matches!(entries.get(idx), Some(TimelineRow::Message(_, false))) {
+                            idx += 1;
+                        }
                     }
                 }
             }
@@ -575,6 +602,7 @@ impl Desktop {
                     c,
                     cx,
                     |t, _, _| {
+                        t.motion.chat_wheel.cancel();
                         t.session.chat_mut().auto_scroll = true;
                         t.chat_scroll.scroll_to_bottom()
                     },
