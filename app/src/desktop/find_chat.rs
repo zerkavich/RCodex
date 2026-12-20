@@ -349,7 +349,8 @@ impl Desktop {
             .items_center()
             .track_scroll(&self.finder.earlier)
             .overflow_y_scroll()
-            .py(px(12.))
+            .pt(px(12.))
+            .pb(px(148.))
             .gap(px(18.));
         for (i, m) in messages.iter().enumerate() {
             let user = m.role == Role::User;

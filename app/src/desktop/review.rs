@@ -245,7 +245,20 @@ impl Desktop {
         w: &mut Win,
         cx: &mut Cx,
     ) {
-        let Some(m) = self.chat().messages.iter().find(|m| m.id == id) else {
+        let Some(m) = self
+            .chat()
+            .messages
+            .iter()
+            .find(|m| m.id == id)
+            .or_else(|| {
+                self.session
+                    .workers
+                    .timeline
+                    .messages
+                    .iter()
+                    .find(|m| m.id == id)
+            })
+        else {
             return;
         };
         let Some(set) = m.edits.clone() else { return };

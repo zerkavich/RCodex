@@ -281,10 +281,13 @@ impl Session {
         {
             return;
         }
+        let cwd = self.chat().info.cwd.clone();
         let board = &mut self.workers;
         if !older {
             board.turn_epoch += 1;
             board.timeline = Chat::default();
+            board.timeline.info.id = board.selected.clone();
+            board.timeline.info.cwd = cwd;
             board.history_cursors.clear()
         }
         let cursor = board.timeline.older.clone();
@@ -422,8 +425,12 @@ impl Session {
                         .iter()
                         .any(|m| m.turn_id() == Some(s(turn, "id")) && m.is_answer())
                 {
-                    let interrupted_id = format!("interrupted-{}", s(turn, "id"));
+                    let tid = s(turn, "id");
+                    let interrupted_id = format!("interrupted-{tid}");
                     board.timeline.messages.retain(|m| m.id != interrupted_id);
+                    if !tid.is_empty() {
+                        board.timeline.completed_turns.entry(tid.to_owned()).or_default();
+                    }
                 }
                 if let Some(cursor) = &board.timeline.older
                     && (!board.history_cursors.insert(cursor.clone())

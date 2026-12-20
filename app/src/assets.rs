@@ -1,210 +1,106 @@
 //! Small 24-unit outline drawings used by the Windows frame.
 //! Component-provided Lucide icons use the same stroke widths.
-use gpui::{AssetSource, SharedString};
-use std::borrow::Cow;
+use gpui::{AssetSource, RenderImage, SharedString};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 pub struct Icons;
 
-pub const AGENT_EMBLEM_COUNT: usize = 16;
+include!("emblems.rs");
+include!(concat!(env!("OUT_DIR"), "/emblems_data.rs"));
 
-/// 16 multi-layered stained-glass subagent emblems modeled directly on official
-/// Codex Desktop `yP7T` palettes and layered translucent geometry (dark & light),
-/// rendered as polychrome SVGs via GPUI `img(...)` -> `resvg` (`PolychromeSprite`).
-fn agent_emblem(index: usize, light: bool) -> Option<String> {
-    // Exact official `yP7T` luminous gradient stops:
-    // (top_light, vibrant_mid, specular_tint, dark_stroke, light_stroke)
-    const PALETTES: [(&str, &str, &str, &str, &str); AGENT_EMBLEM_COUNT] = [
-        // 00: Amber Octa-Rosette (be806a0053d6)
-        ("#FFB455", "#FF9C2C", "#FFE5B8", "#CE7D32", "#FFFFFF"),
-        // 01: Rose 4-Petal Blossom (fbade9c51600)
-        ("#F886B7", "#EE569F", "#FFD4E8", "#A92F66", "#FFFFFF"),
-        // 02: Sky-Cobalt Sculpted Clover (be97c010a322)
-        ("#7CB6FF", "#3689EB", "#D4E8FF", "#13194D", "#FFFFFF"),
-        // 03: Coral-Crimson 4-Orb Cluster (9575438397a4)
-        ("#FF6C6F", "#FA6062", "#FFD1D2", "#891919", "#FFFFFF"),
-        // 04: Cyan-Teal Quadrant Pinwheel (cfb2ed7d2387)
-        ("#75D9E9", "#1895AA", "#CCF7FD", "#033F43", "#FFFFFF"),
-        // 05: Lilac Torus Cross-Ring (1000c8981120)
-        ("#CDBDEA", "#9E90BF", "#EFE8FA", "#3E214B", "#FFFFFF"),
-        // 06: Mint-Emerald Concentric Bloom (789d8a305e3d)
-        ("#91E8C7", "#42BA96", "#D9FFF0", "#1A5B40", "#FFFFFF"),
-        // 07: Leaf-Lime Layered Flower (9bd23e610bec)
-        ("#A9E597", "#7DCC60", "#E3FCD8", "#11500A", "#FFFFFF"),
-        // 08: Lemon-Gold 8-Ray Spark (ca2878fb16f6)
-        ("#FFE742", "#FFCD0F", "#FFF8C2", "#A07E20", "#FFFFFF"),
-        // 09: Violet 6-Petal Lotus (4ae14032b3d6)
-        ("#B99EF8", "#A47AF5", "#E8DCFF", "#45105B", "#FFFFFF"),
-        // 10: Gold Layered Diamond Bloom (93aecf69dfcd)
-        ("#FFE742", "#FFCD0F", "#FFF6B8", "#A07E20", "#FFFFFF"),
-        // 11: Tangerine Pinwheel Blossom (81c89f374c47)
-        ("#FFB455", "#FF9C2C", "#FFE4B5", "#CE7D32", "#FFFFFF"),
-        // 12: Crimson Overlapping Trefoil (aa6b4febb20c)
-        ("#FF6C6F", "#FA6062", "#FFD4D5", "#891919", "#FFFFFF"),
-        // 13: Rose 5-Petal Crown (ccf81e82dd70)
-        ("#F886B7", "#EE569F", "#FFD6EA", "#A92F66", "#FFFFFF"),
-        // 14: Lavender Double-Ring Clover (2cca1967738a)
-        ("#B99EF8", "#A47AF5", "#E9DFFF", "#45105B", "#FFFFFF"),
-        // 15: Azure Layered Petal Star (1b6b32da822e)
-        ("#7CB6FF", "#3689EB", "#D6E9FF", "#13194D", "#FFFFFF"),
-    ];
-    let &(c_hi, c_mid, c_glow, s_dark, s_light) = PALETTES.get(index)?;
-    let stroke = if light { s_light } else { s_dark };
-    let gloss = r#"stroke="white" stroke-opacity="0.34" stroke-width="0.36""#;
-    let body = match index {
-        // 00: 8-petal rotated diamond rosette (official amber rosette geometry)
-        0 => format!(
-            r#"<g opacity="0.82"><rect x="8" y="0.9" width="5.25" height="5.25" rx="1.15" transform="rotate(45 8 0.9)" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/></g>
-<g opacity="0.82"><rect x="15.1" y="8" width="5.25" height="5.25" rx="1.15" transform="rotate(135 15.1 8)" fill="url(#g2)" stroke="{stroke}" stroke-width="0.48"/></g>
-<g opacity="0.82"><rect x="8" y="15.1" width="5.25" height="5.25" rx="1.15" transform="rotate(225 8 15.1)" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/></g>
-<g opacity="0.82"><rect x="0.9" y="8" width="5.25" height="5.25" rx="1.15" transform="rotate(-45 0.9 8)" fill="url(#g2)" stroke="{stroke}" stroke-width="0.48"/></g>
-<g opacity="0.74"><rect x="5.4" y="2.35" width="5.2" height="5.2" rx="1.15" fill="url(#g2)" stroke="{stroke}" stroke-width="0.45"/></g>
-<g opacity="0.74"><rect x="8.45" y="5.4" width="5.2" height="5.2" rx="1.15" fill="url(#g1)" stroke="{stroke}" stroke-width="0.45"/></g>
-<g opacity="0.74"><rect x="5.4" y="8.45" width="5.2" height="5.2" rx="1.15" fill="url(#g2)" stroke="{stroke}" stroke-width="0.45"/></g>
-<g opacity="0.74"><rect x="2.35" y="5.4" width="5.2" height="5.2" rx="1.15" fill="url(#g1)" stroke="{stroke}" stroke-width="0.45"/></g>
-<circle cx="8" cy="8" r="2.0" fill="{c_glow}" fill-opacity="0.75" {gloss}/>"#
-        ),
-        // 01: 4-petal translucent blossom clover (official pink clover geometry)
-        1 => format!(
-            r#"<circle cx="8" cy="4.75" r="3.82" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="11.25" cy="8" r="3.82" fill="url(#g2)" opacity="0.54" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="11.25" r="3.82" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="4.75" cy="8" r="3.82" fill="url(#g2)" opacity="0.54" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="4.75" r="3.2" fill="none" {gloss}/>
-<circle cx="8" cy="8" r="1.8" fill="{c_glow}" fill-opacity="0.65"/>"#
-        ),
-        // 02: Sculpted 4-arc sky clover
-        2 => format!(
-            r#"<circle cx="5.35" cy="5.35" r="3.9" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="10.65" cy="5.35" r="3.9" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="5.35" cy="10.65" r="3.9" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="10.65" cy="10.65" r="3.9" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="8" r="2.35" fill="{c_glow}" fill-opacity="0.7" {gloss}/>"#
-        ),
-        // 03: 4-orb floral cluster with concentric rings (official crimson orb geometry)
-        3 => format!(
-            r#"<circle cx="4.65" cy="4.65" r="3.35" fill="url(#g1)" opacity="0.72" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="11.35" cy="11.35" r="3.35" fill="url(#g1)" opacity="0.72" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="4.65" cy="11.35" r="3.35" fill="url(#g2)" opacity="0.94" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="11.35" cy="4.65" r="3.35" fill="url(#g2)" opacity="0.94" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="4.65" cy="4.65" r="1.65" fill="{c_glow}" fill-opacity="0.38" stroke="{stroke}" stroke-width="0.44"/>
-<circle cx="11.35" cy="4.65" r="1.65" fill="{c_glow}" fill-opacity="0.48" stroke="{stroke}" stroke-width="0.44"/>
-<circle cx="4.65" cy="11.35" r="1.65" fill="{c_glow}" fill-opacity="0.48" stroke="{stroke}" stroke-width="0.44"/>
-<circle cx="11.35" cy="11.35" r="1.65" fill="{c_glow}" fill-opacity="0.38" stroke="{stroke}" stroke-width="0.44"/>"#
-        ),
-        // 04: Layered quadrant pinwheel iris (official teal quadrant geometry)
-        4 => format!(
-            r#"<path d="M8 8V1.25A6.75 6.75 0 0 1 14.75 8H8Z" fill="url(#g1)" opacity="0.68" stroke="{stroke}" stroke-width="0.48"/>
-<path d="M8 8V3.6A4.4 4.4 0 0 1 12.4 8H8Z" fill="url(#g2)" opacity="0.95" stroke="{stroke}" stroke-width="0.46"/>
-<path d="M8 8V14.75A6.75 6.75 0 0 1 1.25 8H8Z" fill="url(#g1)" opacity="0.68" stroke="{stroke}" stroke-width="0.48"/>
-<path d="M8 8V12.4A4.4 4.4 0 0 1 3.6 8H8Z" fill="url(#g2)" opacity="0.95" stroke="{stroke}" stroke-width="0.46"/>
-<path d="M8 8H2.25A5.75 5.75 0 0 1 8 2.25V8Z" fill="url(#g2)" opacity="0.54" stroke="{stroke}" stroke-width="0.45"/>
-<path d="M8 8H13.75A5.75 5.75 0 0 1 8 13.75V8Z" fill="url(#g2)" opacity="0.54" stroke="{stroke}" stroke-width="0.45"/>
-<circle cx="8" cy="8" r="1.5" fill="{c_glow}" fill-opacity="0.88" {gloss}/>"#
-        ),
-        // 05: Gradient torus ring with translucent cross-capsules (official lilac ring geometry)
-        5 => format!(
-            r#"<path fill-rule="evenodd" d="M8 1.9A6.1 6.1 0 1 1 8 14.1A6.1 6.1 0 1 1 8 1.9ZM8 5.0A3.0 3.0 0 1 0 8 11.0A3.0 3.0 0 1 0 8 5.0Z" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/>
-<rect x="6.9" y="1" width="2.2" height="14" rx="1.1" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
-<rect x="1" y="6.9" width="14" height="2.2" rx="1.1" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="8" r="1.35" fill="{c_glow}" fill-opacity="0.88" {gloss}/>"#
-        ),
-        // 06: Nested concentric emerald crescent bloom (official mint geometry)
-        6 => format!(
-            r#"<circle cx="8" cy="8" r="6.75" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="9.8" r="4.95" fill="url(#g2)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="11.7" r="3.05" fill="{c_glow}" opacity="0.72" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="6.1" cy="4.2" rx="2.1" ry="0.95" transform="rotate(-24 6.1 4.2)" fill="white" opacity="0.36"/>"#
-        ),
-        // 07: Leaf-lime layered diagonal bloom
-        7 => format!(
-            r#"<rect x="2.75" y="2.75" width="10.5" height="10.5" rx="3.4" fill="url(#g1)" opacity="0.78" stroke="{stroke}" stroke-width="0.48"/>
-<rect x="2.75" y="2.75" width="10.5" height="10.5" rx="3.4" transform="rotate(45 8 8)" fill="url(#g2)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="8" r="3.1" fill="{c_glow}" fill-opacity="0.58" stroke="{stroke}" stroke-width="0.42"/>
-<circle cx="8" cy="8" r="1.45" fill="url(#g1)" {gloss}/>"#
-        ),
-        // 08: 8-ray radiant gold spark
-        8 => format!(
-            r#"<path d="M8 0.9L9.85 6.15L15.1 8L9.85 9.85L8 15.1L6.15 9.85L0.9 8L6.15 6.15Z" fill="url(#g1)" opacity="0.90" stroke="{stroke}" stroke-width="0.48"/>
-<path d="M8 2.05L9.5 6.5L13.95 8L9.5 9.5L8 13.95L6.5 9.5L2.05 8L6.5 6.5Z" transform="rotate(45 8 8)" fill="url(#g2)" opacity="0.70" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="8" r="2.05" fill="{c_glow}" fill-opacity="0.86" {gloss}/>"#
-        ),
-        // 09: 6-petal violet lotus star
-        9 => format!(
-            r#"<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(60 8 8)" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(120 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(180 8 8)" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(240 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(300 8 8)" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="8" r="2.1" fill="{c_glow}" fill-opacity="0.84" {gloss}/>"#
-        ),
-        // 10: Nested gold diamond bloom
-        10 => format!(
-            r#"<rect x="8" y="1.0" width="9.9" height="9.9" rx="2.2" transform="rotate(45 8 1.0)" fill="url(#g1)" opacity="0.80" stroke="{stroke}" stroke-width="0.48"/>
-<rect x="8" y="3.2" width="6.8" height="6.8" rx="1.6" transform="rotate(45 8 3.2)" fill="url(#g2)" opacity="0.78" stroke="{stroke}" stroke-width="0.46"/>
-<rect x="8" y="5.4" width="3.7" height="3.7" rx="0.9" transform="rotate(45 8 5.4)" fill="{c_glow}" fill-opacity="0.90" {gloss}/>"#
-        ),
-        // 11: Tangerine 4-blade pinwheel flower
-        11 => format!(
-            r#"<ellipse cx="8" cy="4.35" rx="3.1" ry="3.75" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.35" rx="3.1" ry="3.75" transform="rotate(90 8 8)" fill="url(#g2)" opacity="0.62" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.35" rx="3.1" ry="3.75" transform="rotate(180 8 8)" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.35" rx="3.1" ry="3.75" transform="rotate(270 8 8)" fill="url(#g2)" opacity="0.62" stroke="{stroke}" stroke-width="0.46"/>
-<rect x="6.2" y="6.2" width="3.6" height="3.6" rx="1.0" transform="rotate(45 8 8)" fill="{c_glow}" fill-opacity="0.84" {gloss}/>"#
-        ),
-        // 12: Overlapping 3-lobe crimson trefoil
-        12 => format!(
-            r#"<circle cx="8" cy="4.95" r="3.95" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="5.05" cy="10.2" r="3.95" fill="url(#g2)" opacity="0.74" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="10.95" cy="10.2" r="3.95" fill="url(#g1)" opacity="0.74" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="8.35" r="2.15" fill="{c_glow}" fill-opacity="0.78" {gloss}/>"#
-        ),
-        // 13: 5-petal rose floral crown
-        13 => format!(
-            r#"<circle cx="8" cy="4.25" r="3.25" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="4.25" r="3.25" transform="rotate(72 8 8)" fill="url(#g2)" opacity="0.70" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="4.25" r="3.25" transform="rotate(144 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="4.25" r="3.25" transform="rotate(216 8 8)" fill="url(#g2)" opacity="0.70" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="4.25" r="3.25" transform="rotate(288 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="8" r="2.1" fill="{c_glow}" fill-opacity="0.86" {gloss}/>"#
-        ),
-        // 14: Diagonal 4-petal double-ring lavender clover
-        14 => format!(
-            r#"<ellipse cx="8" cy="4.35" rx="2.9" ry="3.8" transform="rotate(45 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.35" rx="2.9" ry="3.8" transform="rotate(135 8 8)" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.35" rx="2.9" ry="3.8" transform="rotate(225 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.35" rx="2.9" ry="3.8" transform="rotate(315 8 8)" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="8" r="2.75" fill="none" stroke="{c_glow}" stroke-opacity="0.85" stroke-width="0.6"/>
-<circle cx="8" cy="8" r="1.45" fill="{c_glow}" fill-opacity="0.90"/>"#
-        ),
-        // 15: Azure 6-circle geometric bloom
-        15 => format!(
-            r#"<circle cx="8" cy="4.1" r="2.95" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="4.1" r="2.95" transform="rotate(60 8 8)" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="4.1" r="2.95" transform="rotate(120 8 8)" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="4.1" r="2.95" transform="rotate(180 8 8)" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="4.1" r="2.95" transform="rotate(240 8 8)" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="4.1" r="2.95" transform="rotate(300 8 8)" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="8" r="2.2" fill="{c_glow}" fill-opacity="0.86" {gloss}/>"#
-        ),
-        _ => return None,
+/// Area-averaged premultiplied-alpha downscale from the 4x+ supersampled 96x96 master
+/// to exact device pixels, outputting GPUI's straight BGRA pixel layout with zero edge halos.
+fn downscale_premultiplied_bgra(src: &image::RgbaImage, dst_px: u32) -> image::RgbaImage {
+    let dst_px = dst_px.max(1);
+    let (sw, sh) = src.dimensions();
+    let mut out = image::RgbaImage::new(dst_px, dst_px);
+    let scale_x = sw as f32 / dst_px as f32;
+    let scale_y = sh as f32 / dst_px as f32;
+    for dy in 0..dst_px {
+        let sy0 = dy as f32 * scale_y;
+        let sy1 = (dy + 1) as f32 * scale_y;
+        let iy0 = (sy0.floor() as u32).min(sh.saturating_sub(1));
+        let iy1 = (sy1.ceil() as u32).min(sh);
+        for dx in 0..dst_px {
+            let sx0 = dx as f32 * scale_x;
+            let sx1 = (dx + 1) as f32 * scale_x;
+            let ix0 = (sx0.floor() as u32).min(sw.saturating_sub(1));
+            let ix1 = (sx1.ceil() as u32).min(sw);
+            let mut r_sum = 0.0f32;
+            let mut g_sum = 0.0f32;
+            let mut b_sum = 0.0f32;
+            let mut a_sum = 0.0f32;
+            let mut w_sum = 0.0f32;
+            for sy in iy0..iy1 {
+                let wy = ((sy as f32 + 1.0).min(sy1) - (sy as f32).max(sy0)).max(0.0);
+                if wy <= 0.0 {
+                    continue;
+                }
+                for sx in ix0..ix1 {
+                    let wx = ((sx as f32 + 1.0).min(sx1) - (sx as f32).max(sx0)).max(0.0);
+                    let w = wx * wy;
+                    if w <= 0.0 {
+                        continue;
+                    }
+                    let [r, g, b, a] = src.get_pixel(sx, sy).0;
+                    let af = a as f32 / 255.0;
+                    r_sum += (r as f32 / 255.0) * af * w;
+                    g_sum += (g as f32 / 255.0) * af * w;
+                    b_sum += (b as f32 / 255.0) * af * w;
+                    a_sum += af * w;
+                    w_sum += w;
+                }
+            }
+            if w_sum > 0.0 && a_sum > 1e-5 {
+                let a = (a_sum / w_sum).clamp(0.0, 1.0);
+                let r = (r_sum / a_sum).clamp(0.0, 1.0);
+                let g = (g_sum / a_sum).clamp(0.0, 1.0);
+                let b = (b_sum / a_sum).clamp(0.0, 1.0);
+                // GPUI RenderImage expects straight BGRA byte order.
+                out.put_pixel(
+                    dx,
+                    dy,
+                    image::Rgba([
+                        (b * 255.0).round() as u8,
+                        (g * 255.0).round() as u8,
+                        (r * 255.0).round() as u8,
+                        (a * 255.0).round() as u8,
+                    ]),
+                );
+            }
+        }
+    }
+    out
+}
+
+type EmblemCache = Mutex<HashMap<(usize, bool, u32), Arc<RenderImage>>>;
+
+/// Returns a cached 4x+ supersampled `RenderImage` rasterized to exact device pixels
+/// for crisp, alias-free 14-22 px subagent emblems across all DPI scales.
+pub fn agent_emblem_image(variant: usize, light: bool, device_px: u32) -> Arc<RenderImage> {
+    let idx = variant % AGENT_EMBLEM_COUNT;
+    let px = device_px.clamp(12, 96);
+    static CACHE: LazyLock<EmblemCache> = LazyLock::new(Default::default);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = cache.get(&(idx, light, px)) {
+        return existing.clone();
+    }
+    let bytes = if light {
+        EMBLEM_PNG_LIGHT[idx]
+    } else {
+        EMBLEM_PNG_DARK[idx]
     };
-    Some(format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 16 16" fill="none">
-<defs>
-<linearGradient id="g1" x1="2" y1="1.5" x2="14" y2="14.5" gradientUnits="userSpaceOnUse">
-<stop stop-color="{c_hi}"/>
-<stop offset="1" stop-color="{c_mid}"/>
-</linearGradient>
-<linearGradient id="g2" x1="14" y1="2" x2="2" y2="14" gradientUnits="userSpaceOnUse">
-<stop stop-color="{c_glow}"/>
-<stop offset="0.45" stop-color="{c_hi}"/>
-<stop offset="1" stop-color="{c_mid}"/>
-</linearGradient>
-</defs>
-{body}
-</svg>"#
-    ))
+    let master = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .expect("embedded emblem png")
+        .into_rgba8();
+    let downscaled = downscale_premultiplied_bgra(&master, px);
+    let rendered = Arc::new(RenderImage::new(vec![image::Frame::new(downscaled)]));
+    cache.insert((idx, light, px), rendered.clone());
+    rendered
 }
 
 // Outlined sidebar caption, in logical design units. Keep menu labels in
@@ -331,7 +227,10 @@ impl AssetSource for Icons {
 
 #[cfg(test)]
 mod tests {
-    use super::{AGENT_EMBLEM_COUNT, Icons};
+    use super::{
+        AGENT_EMBLEM_COUNT, EMBLEM_PNG_DARK, Icons, agent_emblem_image,
+        downscale_premultiplied_bgra,
+    };
     use gpui::AssetSource;
 
     #[test]
@@ -349,5 +248,53 @@ mod tests {
                 assert!(svg.contains("width=\"48\""));
             }
         }
+    }
+
+    #[test]
+    fn emblems_have_uniform_optical_diameter_and_smooth_supersampling() {
+        let mut widths = Vec::with_capacity(AGENT_EMBLEM_COUNT);
+        let mut heights = Vec::with_capacity(AGENT_EMBLEM_COUNT);
+        for (index, bytes) in EMBLEM_PNG_DARK.iter().enumerate() {
+            let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+                .expect("valid embedded png")
+                .into_rgba8();
+            assert_eq!(img.dimensions(), (96, 96));
+            let (mut min_x, mut max_x, mut min_y, mut max_y) = (96u32, 0u32, 96u32, 0u32);
+            for (x, y, px) in img.enumerate_pixels() {
+                if px.0[3] >= 24 {
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+            let w = max_x + 1 - min_x;
+            let h = max_y + 1 - min_y;
+            assert!(
+                (80..=92).contains(&w) && (78..=92).contains(&h),
+                "emblem {index} optical box {w}x{h} out of uniform [80..92]x[78..92] range"
+            );
+            widths.push(w);
+            heights.push(h);
+
+            let down = downscale_premultiplied_bgra(&img, 15);
+            assert_eq!(down.dimensions(), (15, 15));
+            let aa_pixels = down
+                .pixels()
+                .filter(|p| p.0[3] > 0 && p.0[3] < 255)
+                .count();
+            assert!(
+                aa_pixels >= 12,
+                "emblem {index} at 15px lacks anti-aliased edge coverage ({aa_pixels})"
+            );
+            let rendered = agent_emblem_image(index, false, 22);
+            assert_eq!(rendered.size(0), gpui::size(gpui::DevicePixels(22), gpui::DevicePixels(22)));
+        }
+        let max_w = *widths.iter().max().unwrap();
+        let min_w = *widths.iter().min().unwrap();
+        assert!(
+            max_w - min_w <= 10,
+            "emblem width spread too wide: min={min_w}, max={max_w}"
+        );
     }
 }

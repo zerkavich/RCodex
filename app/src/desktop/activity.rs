@@ -405,15 +405,22 @@ impl Desktop {
         )
     }
     pub(super) fn toggle_activity(&mut self, id: &str) {
-        let was_open = self.open_activity(id);
-        let selected = &mut self.session.chat_mut().expanded;
+        self.toggle_activity_in(conversation::ChatSource::Main, id)
+    }
+    pub(super) fn open_activity(&self, id: &str) -> bool {
+        self.open_activity_in(conversation::ChatSource::Main, id)
+    }
+    pub(super) fn toggle_activity_in(&mut self, src: conversation::ChatSource, id: &str) {
+        let was_open = self.open_activity_in(src, id);
+        let selected = &mut self.source_chat_mut(src).expanded;
         if !selected.remove(id) {
             selected.insert(id.to_string());
         }
-        self.motion.toggle_ui_disclosure(id, was_open);
+        let motion_key = src.disclosure_key(id);
+        self.motion.toggle_ui_disclosure(&motion_key, was_open);
     }
-    pub(super) fn open_activity(&self, id: &str) -> bool {
-        self.chat().expanded.contains(id) == self.prefs().compact_tools
+    pub(super) fn open_activity_in(&self, src: conversation::ChatSource, id: &str) -> bool {
+        self.source_chat(src).expanded.contains(id) == self.prefs().compact_tools
     }
     pub(super) fn reveal(&self, content: Div, key: (&'static str, usize)) -> AnyElement {
         if self.motion.reduced {
@@ -440,20 +447,27 @@ impl Desktop {
             .gap(px(8. * self.prefs().zoom))
     }
 
-    pub(super) fn commands(&self, range: Range<usize>, width: f32, w: &Win, cx: &mut Cx) -> Div {
-        let groups = work_groups(&self.chat().messages, range.clone());
+    pub(super) fn commands_in(
+        &self,
+        src: conversation::ChatSource,
+        range: Range<usize>,
+        width: f32,
+        w: &Win,
+        cx: &mut Cx,
+    ) -> Div {
+        let chat = self.source_chat(src);
+        let groups = work_groups(&chat.messages, range.clone());
         if groups.is_empty() {
             return div();
         }
-        let last_non_worker = (self.chat().turn.is_some() && range.end == self.chat().messages.len())
+        let last_non_worker = (chat.turn.is_some() && range.end == chat.messages.len())
             .then(|| {
                 groups
                     .iter()
                     .rposition(|g| !crate::model::is_worker_step(g[0].1))
             })
             .flatten();
-        let before_user = self
-            .chat()
+        let before_user = chat
             .messages
             .get(range.end)
             .is_some_and(|m| m.role == Role::User);
@@ -468,14 +482,15 @@ impl Desktop {
             }))
             .children(groups.iter().enumerate().map(|(gi, group)| {
                 let phase = (last_non_worker == Some(gi))
-                    .then_some(self.chat().live_phase.as_deref())
+                    .then_some(chat.live_phase.as_deref())
                     .flatten();
-                self.command_group(group, width, phase, w, cx)
+                self.command_group_in(src, group, width, phase, w, cx)
             }))
     }
 
-    fn command_group(
+    fn command_group_in(
         &self,
+        src: conversation::ChatSource,
         group: &[(usize, &Message)],
         width: f32,
         live_phase: Option<&str>,
@@ -483,6 +498,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Div {
         let start = group[0].0;
+        let start_ix = start + src.id_offset();
         let c = self.colors();
         let z = self.prefs().zoom;
         let code = z * self.prefs().fonts.scale();
@@ -500,10 +516,12 @@ impl Desktop {
         if grouped {
             let (title, symbol) = self.work_summary(&items, live_phase);
             let key = format!("commands/{}", items[0].id);
-            let open = self.open_activity(&key);
-            group_progress = self.motion.ui_disclosure_progress(&key, open);
+            let open = self.open_activity_in(src, &key);
+            group_progress = self
+                .motion
+                .ui_disclosure_progress(&src.disclosure_key(&key), open);
             let hover_text = c.strong();
-            let hkey = SharedString::from(format!("cmd-grp-{start}"));
+            let hkey = SharedString::from(format!("{}-cmd-grp-{start}", src.prefix()));
             let hcb = hkey.clone();
             let h = self.motion.hover_progress(&hkey);
             let row_fg = animation::lerp_rgb(c.muted, hover_text, h);
@@ -514,8 +532,8 @@ impl Desktop {
                 c.muted
             };
             parent = parent.child(
-                tile(("commands", start), cx, move |t, _, _| {
-                    t.toggle_activity(&key)
+                tile(("commands", start_ix), cx, move |t, _, _| {
+                    t.toggle_activity_in(src, &key)
                 })
                 .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
                     t.motion.set_hover(hcb.clone(), *inside);
@@ -552,6 +570,7 @@ impl Desktop {
             .all(|m| m.role == Role::Reasoning)
             .then_some(start);
         for &(i, msg) in group {
+            let id_ix = i + src.id_offset();
             if msg.command.is_none() {
                 let row_width = if grouped {
                     (width - 20.).max(0.)
@@ -569,37 +588,39 @@ impl Desktop {
                         .map(|m| m.text.as_str())
                         .collect::<Vec<_>>()
                         .join("\n\n");
-                    self.message(&summary, i, row_width, w, cx)
+                    self.message_in(src, &summary, i, row_width, w, cx)
                 } else if crate::model::is_worker_step(msg) {
-                    self.worker_message(msg, i, row_width, cx)
+                    self.worker_message(msg, id_ix, row_width, cx)
                 } else if let Some(edits) = msg.edits.as_deref() {
                     if grouped {
-                        self.compact_edit_message(msg, edits, i, cx)
+                        self.compact_edit_message_in(src, msg, edits, i, cx)
                     } else {
-                        self.edit_message(msg, edits, i, row_width, cx)
+                        self.edit_message_in(src, msg, edits, i, row_width, cx)
                     }
                 } else {
-                    self.message(msg, i, row_width, w, cx)
+                    self.message_in(src, msg, i, row_width, w, cx)
                 };
                 list = list.child(row.mb_0());
                 continue;
             }
             let key = msg.id.clone();
-            let open = self.open_activity(&key);
-            let shell_p = self.motion.ui_disclosure_progress(&key, open);
+            let open = self.open_activity_in(src, &key);
+            let shell_p = self
+                .motion
+                .ui_disclosure_progress(&src.disclosure_key(&key), open);
             let tint = if msg.running && !msg.failed {
                 c.subtle
             } else {
                 c.muted
             };
-            let name = SharedString::from(format!("command-{i}"));
+            let name = SharedString::from(format!("{}-command-{i}", src.prefix()));
             let hover_cb = name.clone();
             let h = self.motion.hover_progress(&name);
             let row_fg = animation::lerp_rgb(tint, c.strong(), h);
             let chev_opacity = if open { 1. } else { h };
             let mut wrap = col().w_full().flex_shrink_0().child(
-                tile(("command-label", i), cx, move |t, _, _| {
-                    t.toggle_activity(&key)
+                tile(("command-label", id_ix), cx, move |t, _, _| {
+                    t.toggle_activity_in(src, &key)
                 })
                 .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
                     t.motion.set_hover(hover_cb.clone(), *inside);
@@ -627,7 +648,7 @@ impl Desktop {
                     let target = path.to_owned();
                     let tip = target.clone();
                     v.child(
-                        tile(("activity-open", i), cx, move |t, w, cx| {
+                        tile(("activity-open", id_ix), cx, move |t, w, cx| {
                             if let Some((path, _)) =
                                 workspace::links::target(Path::new(&t.cwd()), &target)
                             {
@@ -665,19 +686,20 @@ impl Desktop {
                 let cmd = msg.command.as_deref().unwrap_or("");
                 let copy_id = msg.id.clone();
                 let (status, status_icon) = shell_status(msg);
-                let scroll = self.shell_scroll.get(&self.session.active, msg);
+                let scroll = self.shell_scroll.get(self.source_thread(src), msg);
                 let surface = c.shell;
                 let (lines, columns) = shell_text(&msg.detail);
                 let scroll_wheel_handle = scroll.clone();
-                let scroll_wheel_key = SharedString::from(format!("shell-wheel/{}", msg.id));
+                let scroll_wheel_key =
+                    SharedString::from(format!("{}-shell-wheel/{}", src.prefix(), msg.id));
                 let output = col()
-                    .id(("shell-output", i))
+                    .id(("shell-output", id_ix))
                     .w_full()
                     .max_h(px(138. * z))
                     .track_scroll(&scroll)
                     .overflow_y_scroll()
                     .overflow_x_scroll()
-                    .on_scroll(cx.listener(move |t, e: &ScrollEvent, w, cx| {
+                    .on_scroll(cx.listener(move |t, e: &ScrollEvent, _, cx| {
                         if scroll_wheel_handle.max_offset().y > px(0.5)
                             || scroll_wheel_handle.max_offset().x > px(0.5)
                         {
@@ -686,16 +708,17 @@ impl Desktop {
                                 && delta.y.abs() > 0.001
                                 && scroll_wheel_handle.max_offset().y > px(0.5)
                             {
-                                let jumped = f32::from(e.delta.pixel_delta(w.line_height()).y);
+                                let jumped = f32::from(e.delta.pixel_delta(px(19.5 * code)).y);
                                 let reduced = t.motion.reduced;
-                                t.motion.absorb_nested_wheel(
+                                if t.motion.absorb_nested_wheel(
                                     scroll_wheel_key.clone(),
                                     &scroll_wheel_handle,
                                     jumped,
                                     delta.y * 34.,
                                     reduced,
-                                );
-                                cx.notify();
+                                ) {
+                                    cx.notify();
+                                }
                             } else {
                                 t.motion.cancel_nested_wheel();
                             }
@@ -710,7 +733,7 @@ impl Desktop {
                             .min_w(px(columns as f32 * (self.code_width(cx) * 1.036) * z))
                             .whitespace_nowrap()
                             .flex_shrink_0()
-                            .child(gpui_base::SelectableText::new(("output-text", i), lines)),
+                            .child(gpui_base::SelectableText::new(("output-text", id_ix), lines)),
                     );
                 let output = col()
                     .relative()
@@ -727,21 +750,22 @@ impl Desktop {
                         ))
                     })
                     .child(scroll::rail(
-                        ("output-vbar", i),
+                        ("output-vbar", id_ix),
                         &scroll,
                         true,
                         self.prefs().light,
                         None,
                     ))
                     .child(scroll::rail(
-                        ("output-hbar", i),
+                        ("output-hbar", id_ix),
                         &scroll,
                         false,
                         self.prefs().light,
                         None,
                     ));
+                let shell_group = SharedString::from(format!("{}-shell-{i}", src.prefix()));
                 let block = col()
-                    .group(SharedString::from(format!("shell-{i}")))
+                    .group(shell_group.clone())
                     .w_full()
                     .mt(px(8. * z))
                     .pt(px(4.))
@@ -766,9 +790,12 @@ impl Desktop {
                             )
                             .child(space())
                             .child(
-                                tile(("copy-shell", i), cx, move |t, _, cx| {
-                                    if let Some(msg) =
-                                        t.chat().messages.get(i).filter(|m| m.id == copy_id)
+                                tile(("copy-shell", id_ix), cx, move |t, _, cx| {
+                                    if let Some(msg) = t
+                                        .source_chat(src)
+                                        .messages
+                                        .get(i)
+                                        .filter(|m| m.id == copy_id)
                                     {
                                         clipboard(
                                             format!(
@@ -784,9 +811,7 @@ impl Desktop {
                                 .rounded_md()
                                 .justify_center()
                                 .opacity(0.)
-                                .group_hover(SharedString::from(format!("shell-{i}")), |s| {
-                                    s.opacity(1.)
-                                })
+                                .group_hover(shell_group.clone(), |s| s.opacity(1.))
                                 .hover(move |s| s.bg(rgb(c.badge)))
                                 .child(icon("copy", 13., c.muted))
                                 .tooltip(|w, cx| {
@@ -797,7 +822,7 @@ impl Desktop {
                     .child(
                         div().w_full().px(px(10.)).py(px(8. * z)).child(
                             div()
-                                .id(("full-command", i))
+                                .id(("full-command", id_ix))
                                 .w_full()
                                 .max_h(px(39. * z))
                                 .overflow_y_scroll()
@@ -805,7 +830,7 @@ impl Desktop {
                                 .text_size(px(13. * code))
                                 .line_height(px(19.5 * code))
                                 .child(gpui_base::SelectableText::new(
-                                    ("cmd-text", i),
+                                    ("cmd-text", id_ix),
                                     format!("$ {cmd}"),
                                 )),
                         ),
@@ -837,9 +862,7 @@ impl Desktop {
                                     .text_size(px(12.))
                                     .text_color(rgb(c.muted))
                                     .opacity(0.)
-                                    .group_hover(SharedString::from(format!("shell-{i}")), |s| {
-                                        s.opacity(1.)
-                                    }),
+                                    .group_hover(shell_group.clone(), |s| s.opacity(1.)),
                                 )
                                 .child(space())
                             })
@@ -847,18 +870,12 @@ impl Desktop {
                             .child(icon(status_icon, 12., c.muted))
                             .child(status),
                     );
-                let shell_h = if msg.detail.is_empty() {
-                    116. * z
-                } else {
-                    (msg.detail.lines().count().min(7) as f32 * 20. * code + 96. * z).min(248. * z)
-                };
-                wrap = wrap.child(self.disclose(block, shell_p, shell_h))
+                wrap = wrap.child(self.disclose(block, shell_p))
             }
             list = list.child(wrap)
         }
         if grouped {
-            let grp_h = (group.len() as f32 * 36. * z + 20.).min(520. * z);
-            parent.child(self.disclose(list, group_progress, grp_h))
+            parent.child(self.disclose(list, group_progress))
         } else {
             parent.child(list)
         }

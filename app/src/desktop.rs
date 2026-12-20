@@ -608,6 +608,7 @@ pub struct Desktop {
     profile_picker: profile_picker::Picker,
     reasoning_picker: reasoning_picker::Picker,
     composer_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    composer_footer_height: std::rc::Rc<std::cell::Cell<f32>>,
     composer_add_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     composer_access_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     motion: animation::Motion,
@@ -646,6 +647,7 @@ pub struct Desktop {
     panel: Option<Panel>,
     hidden_panel: Option<Panel>,
     drag: Option<Drag>,
+    right_drag_width: Option<f32>,
     saved: bookmarks::SavedPages,
     launcher: new_tab::Launcher,
     launch_scroll: ScrollHandle,
@@ -677,6 +679,7 @@ pub struct Desktop {
     attention: attention::Attention,
     chat_scroll: ScrollHandle,
     side_scroll: ScrollHandle,
+    agent_scroll: ScrollHandle,
     results_scroll: ScrollHandle,
     prev_view: (f32, f32),
     width_anchor: Option<(usize, Pixels)>,
@@ -690,6 +693,7 @@ pub struct Desktop {
     timestamp: u64,
     click_xy: (f32, f32),
     last_bounds: (f32, f32),
+    last_scale: f32,
     visible_messages: usize,
     selected_index: usize,
     login_waiting: bool,
@@ -759,6 +763,7 @@ impl Desktop {
             profile_picker: profile_picker::Picker::new(window, cx),
             reasoning_picker: Default::default(),
             composer_bounds: Default::default(),
+            composer_footer_height: std::rc::Rc::new(std::cell::Cell::new(118.)),
             composer_add_bounds: Default::default(),
             composer_access_bounds: Default::default(),
             motion: Default::default(),
@@ -797,6 +802,7 @@ impl Desktop {
             panel: None,
             hidden_panel: None,
             drag: None,
+            right_drag_width: None,
             saved: bookmarks::SavedPages::new(window, cx),
             launcher: Default::default(),
             launch_scroll: ScrollHandle::new(),
@@ -824,6 +830,7 @@ impl Desktop {
             attention: Default::default(),
             chat_scroll: ScrollHandle::new(),
             side_scroll: ScrollHandle::new(),
+            agent_scroll: ScrollHandle::new(),
             results_scroll: ScrollHandle::new(),
             prev_view: (0., 0.),
             width_anchor: None,
@@ -837,6 +844,7 @@ impl Desktop {
             timestamp: 0,
             click_xy: (0., 0.),
             last_bounds: (0., 0.),
+            last_scale: 1.,
             visible_messages: 80,
             selected_index: 0,
             login_waiting: false,
@@ -1012,7 +1020,10 @@ impl Desktop {
                         this.project_events(window, cx);
                         this.collect_notifications(window, cx);
                         let chat = this.session.chat();
-                        if (at_end || count == 0) && chat.auto_scroll {
+                        if (at_end || count == 0)
+                            && chat.auto_scroll
+                            && !this.motion.chat_wheel.is_active()
+                        {
                             this.chat_scroll.scroll_to_bottom()
                         }
                         if this.session.signed_in {
@@ -1082,7 +1093,7 @@ impl Desktop {
                     }
                     this.session.chat_mut().draft.text = value;
                     this.update_completions(w, cx);
-                    if this.chat().auto_scroll {
+                    if this.chat().auto_scroll && !this.motion.chat_wheel.is_active() {
                         this.chat_scroll.scroll_to_bottom()
                     }
                     cx.notify()
@@ -1651,6 +1662,7 @@ impl Desktop {
             self.browser.hide()
         }
         self.chat_scroll = ScrollHandle::new();
+        self.agent_scroll = ScrollHandle::new();
         self.motion.chat_wheel.cancel();
         self.earlier_anchor = None;
         self.earlier_debounce = None;
@@ -1697,8 +1709,12 @@ impl Desktop {
                     if growth > px(0.5) {
                         let cur = handle.offset().y;
                         let shifted = (cur - growth).clamp(-new_max, px(0.));
-                        handle.set_offset(point(px(0.), shifted));
-                        this.motion.chat_wheel.shift(-f32::from(growth));
+                        if (shifted - cur).abs() >= px(0.25) {
+                            handle.set_offset(point(px(0.), shifted));
+                        }
+                        this.motion
+                            .chat_wheel
+                            .shift(-f32::from(growth), f32::from(new_max));
                     }
                     anchor.prev_max = new_max;
                     anchor.scheduled = false;
@@ -1712,7 +1728,7 @@ impl Desktop {
             (self.prev_view.0 - mid).abs() > 0.05 || (self.prev_view.1 - height).abs() > 0.05;
         let was_visible = self.prev_view.0 > 1.;
         self.prev_view = (mid, height);
-        if changed && mid > 1. && self.chat().auto_scroll {
+        if changed && mid > 1. && self.chat().auto_scroll && !self.motion.chat_wheel.is_active() {
             self.chat_scroll.scroll_to_bottom()
         }
         if changed
@@ -2088,6 +2104,7 @@ impl Desktop {
         if let Some(old) = self.panel.take() {
             self.hidden_panel = Some(old)
         }
+        self.right_drag_width = None;
         self.web_zoom = false;
         self.focus_editor(w, cx);
         cx.notify()
@@ -2100,6 +2117,12 @@ impl Desktop {
         }
     }
     fn open_panel(&mut self, panel: Panel, w: &mut Win, cx: &mut Cx) {
+        self.session.prefs.right = self
+            .session
+            .prefs
+            .right
+            .clamp(animation::RIGHT_RESTORE_MIN, animation::RIGHT_MAX);
+        self.right_drag_width = None;
         self.prefer_full_view(panel);
         self.motion.drawer_open = false;
         self.menu = None;

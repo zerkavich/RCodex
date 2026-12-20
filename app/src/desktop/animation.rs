@@ -2,74 +2,178 @@ use super::*;
 use crate::motion::{self, Track};
 use std::{collections::HashMap, time::Instant};
 
+const SCROLL_EPS: f32 = 0.25;
+pub(super) const RIGHT_COLLAPSE_FEEDBACK: f32 = 180.;
+pub(super) const RIGHT_COLLAPSE_INSTANT: f32 = 120.;
+pub(super) const RIGHT_RESTORE_MIN: f32 = 320.;
+pub(super) const RIGHT_MAX: f32 = 1400.;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum RightDragAction {
+    Resize {
+        live_width: f32,
+        saved_width: f32,
+        collapsing: bool,
+    },
+    Collapse {
+        saved_width: f32,
+    },
+}
+
+pub(super) fn resolve_right_drag(
+    raw_width: f32,
+    prev_saved: f32,
+    released: bool,
+) -> RightDragAction {
+    let restored = prev_saved.clamp(RIGHT_RESTORE_MIN, RIGHT_MAX);
+    if raw_width <= RIGHT_COLLAPSE_INSTANT || (released && raw_width < RIGHT_COLLAPSE_FEEDBACK) {
+        return RightDragAction::Collapse {
+            saved_width: restored,
+        };
+    }
+    if released {
+        let final_width = raw_width.clamp(RIGHT_RESTORE_MIN, RIGHT_MAX);
+        return RightDragAction::Resize {
+            live_width: final_width,
+            saved_width: final_width,
+            collapsing: false,
+        };
+    }
+    let live_width = raw_width.clamp(RIGHT_COLLAPSE_INSTANT, RIGHT_MAX);
+    let saved_width = if raw_width >= RIGHT_RESTORE_MIN {
+        raw_width.clamp(RIGHT_RESTORE_MIN, RIGHT_MAX)
+    } else {
+        restored
+    };
+    RightDragAction::Resize {
+        live_width,
+        saved_width,
+        collapsing: raw_width < RIGHT_COLLAPSE_FEEDBACK,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SmoothScroll {
-    target_y: Option<f32>,
+    /// Target scroll position in positive `[0.0, max_offset]` coordinates (`0.0` = top).
+    target_pos: Option<f32>,
     last_step: Option<Instant>,
 }
 
 impl SmoothScroll {
     /// Convert GPUI's instant `ScrollDelta::Lines` jump into a smooth 60fps glide.
-    /// Reverts the immediate `jumped_y` step applied by GPUI's bubble handler and eases
-    /// smoothly toward the accumulated target offset.
+    /// Strictly clamps `current` and `target` into `[0.0, max_offset]`, cancels immediately
+    /// when pushing past either boundary, and skips sub-`0.25px` offset writes.
     pub(super) fn absorb_wheel(
         &mut self,
         handle: &ScrollHandle,
         jumped_y: f32,
         target_delta_y: f32,
         reduced: bool,
-    ) {
+    ) -> bool {
         let max_y = f32::from(handle.max_offset().y).max(0.);
+        let raw_after_y = f32::from(handle.offset().y);
         if reduced || max_y <= 0.5 {
+            let clamped_y = raw_after_y.clamp(-max_y, 0.);
+            if (raw_after_y - clamped_y).abs() >= SCROLL_EPS {
+                handle.set_offset(point(handle.offset().x, px(clamped_y)));
+            }
             self.cancel();
-            return;
+            return false;
         }
-        let after_jump = f32::from(handle.offset().y);
-        let before_jump = (after_jump - jumped_y).clamp(-max_y, 0.);
-        let base = self.target_y.unwrap_or(before_jump);
-        let next = (base + target_delta_y).clamp(-max_y, 0.);
-        handle.set_offset(point(handle.offset().x, px(before_jump)));
-        self.target_y = Some(next);
+        let current = (-(raw_after_y - jumped_y)).clamp(0., max_y);
+        let at_top = current <= SCROLL_EPS && target_delta_y > 0.;
+        let at_bottom = current >= max_y - SCROLL_EPS && target_delta_y < 0.;
+        if at_top || at_bottom {
+            let clamped_y = if at_top { 0. } else { -max_y };
+            if (raw_after_y - clamped_y).abs() >= SCROLL_EPS {
+                handle.set_offset(point(handle.offset().x, px(clamped_y)));
+            }
+            self.cancel();
+            return false;
+        }
+        let base = self.target_pos.map_or(current, |t| t.clamp(0., max_y));
+        let next_target = (base - target_delta_y).clamp(0., max_y);
+        if (next_target - current).abs() < SCROLL_EPS {
+            let clamped_y = -next_target;
+            if (raw_after_y - clamped_y).abs() >= SCROLL_EPS {
+                handle.set_offset(point(handle.offset().x, px(clamped_y)));
+            }
+            self.cancel();
+            return false;
+        }
+        let revert_y = -current;
+        if (raw_after_y - revert_y).abs() >= SCROLL_EPS {
+            handle.set_offset(point(handle.offset().x, px(revert_y)));
+        }
+        self.target_pos = Some(next_target);
         self.last_step.get_or_insert_with(Instant::now);
+        true
     }
 
     pub(super) fn cancel(&mut self) {
-        self.target_y = None;
+        self.target_pos = None;
         self.last_step = None;
     }
 
-    pub(super) fn shift(&mut self, delta_y: f32) {
-        if let Some(target) = &mut self.target_y {
-            *target += delta_y;
+    pub(super) fn is_active(&self) -> bool {
+        self.target_pos.is_some()
+    }
+
+    pub(super) fn shift(&mut self, delta_y: f32, max_y: f32) {
+        let max_y = max_y.max(0.);
+        if let Some(target) = &mut self.target_pos {
+            *target = (*target - delta_y).clamp(0., max_y);
         }
     }
 
     pub(super) fn target_y(&self) -> Option<f32> {
-        self.target_y
+        self.target_pos.map(|pos| -pos)
+    }
+
+    fn advance_pos(current: f32, target: f32, max_y: f32, dt: f32, reduced: bool) -> (f32, bool) {
+        let max_y = max_y.max(0.);
+        let cur = current.clamp(0., max_y);
+        let tgt = target.clamp(0., max_y);
+        let remaining = tgt - cur;
+        if max_y <= 0.5 || reduced || remaining.abs() < SCROLL_EPS {
+            return (tgt, false);
+        }
+        let alpha = 1. - (-18. * dt.clamp(1. / 240., 0.05)).exp();
+        let next = (cur + remaining * alpha).clamp(0., max_y);
+        if (next - cur).abs() < SCROLL_EPS {
+            return (tgt, false);
+        }
+        let active = (tgt - next).abs() >= SCROLL_EPS;
+        (next, active)
     }
 
     pub(super) fn step(&mut self, now: Instant, handle: &ScrollHandle, reduced: bool) -> bool {
-        let Some(raw_target) = self.target_y else {
+        let Some(raw_target) = self.target_pos else {
             return false;
         };
         let max_y = f32::from(handle.max_offset().y).max(0.);
-        let target = raw_target.clamp(-max_y, 0.);
-        self.target_y = Some(target);
-        let cur = f32::from(handle.offset().y);
-        if reduced || (target - cur).abs() < 0.45 {
-            handle.set_offset(point(handle.offset().x, px(target)));
+        if max_y <= 0.5 {
             self.cancel();
             return false;
         }
+        let target = raw_target.clamp(0., max_y);
+        self.target_pos = Some(target);
+        let raw_cur_y = f32::from(handle.offset().y);
+        let cur = (-raw_cur_y).clamp(0., max_y);
         let dt = self
             .last_step
             .map_or(1. / 60., |prev| now.saturating_duration_since(prev).as_secs_f32())
             .clamp(1. / 240., 0.05);
         self.last_step = Some(now);
-        let alpha = 1. - (-18. * dt).exp();
-        let next = cur + (target - cur) * alpha;
-        handle.set_offset(point(handle.offset().x, px(next)));
-        true
+        let (next_pos, active) = Self::advance_pos(cur, target, max_y, dt, reduced);
+        let next_y = -next_pos;
+        if (next_y - raw_cur_y).abs() >= SCROLL_EPS {
+            handle.set_offset(point(handle.offset().x, px(next_y)));
+        }
+        if !active {
+            self.cancel();
+        }
+        active
     }
 }
 
@@ -236,7 +340,7 @@ impl Motion {
         jumped_y: f32,
         target_delta_y: f32,
         reduced: bool,
-    ) {
+    ) -> bool {
         let same = self
             .nested_wheel
             .as_ref()
@@ -246,7 +350,13 @@ impl Motion {
         }
         if let Some((_, h, scroll)) = &mut self.nested_wheel {
             *h = handle.clone();
-            scroll.absorb_wheel(handle, jumped_y, target_delta_y, reduced);
+            let active = scroll.absorb_wheel(handle, jumped_y, target_delta_y, reduced);
+            if !active {
+                self.nested_wheel = None;
+            }
+            active
+        } else {
+            false
         }
     }
     pub(super) fn cancel_nested_wheel(&mut self) {
@@ -254,20 +364,15 @@ impl Motion {
     }
 }
 impl Desktop {
-    /// Wrap an expandable block so both expanding (`0 -> 1`) and collapsing (`1 -> 0`)
-    /// glide smoothly with opacity, subtle vertical shift, and clipped height.
-    pub(super) fn disclose(&self, content: Div, progress: f32, max_h_hint: f32) -> Div {
+    /// Apply a clean opacity + subtle vertical glide directly to an expandable block
+    /// without wrapping in a full-width container or clipping with a guessed height,
+    /// preserving the child's exact width, centering, and natural layout height.
+    pub(super) fn disclose(&self, content: Div, progress: f32) -> Div {
         let p = progress.clamp(0., 1.);
         if self.motion.reduced || p >= 0.999 {
             return content;
         }
-        div()
-            .w_full()
-            .flex_shrink_0()
-            .overflow_hidden()
-            .max_h(px((max_h_hint * p).max(0.)))
-            .opacity(p)
-            .child(content.relative().top(px((p - 1.) * 6.)))
+        content.opacity(p).relative().top(px((p - 1.) * 4.))
     }
     pub(super) fn layout(&mut self, width: f32, w: &mut Win, cx: &mut Cx) -> Layout {
         let now = Instant::now();
@@ -304,9 +409,16 @@ impl Desktop {
         }
         let docked = docked_sidebar(width, side_width);
         let left = side * docked * (1. - zoom);
-        let target = prefs.right.min((width - left - 355.).max(280.)).max(280.);
-        let right = target * panel * (1. - zoom) + width * zoom;
-        let panel_width = (target * (1. - zoom) + width * zoom).max(right);
+        let max_right = (width - left - 355.).max(280.);
+        let base_target = prefs.right.min(max_right).max(280.);
+        let (right_target, panel_inner) = if let Some(drag_w) = self.right_drag_width {
+            let live = drag_w.clamp(RIGHT_COLLAPSE_INSTANT, max_right);
+            (live, live.max(280.))
+        } else {
+            (base_target, base_target)
+        };
+        let right = right_target * panel * (1. - zoom) + width * zoom;
+        let panel_width = (panel_inner * (1. - zoom) + width * zoom).max(right);
         let middle = (width - left - right).max(0.);
         if fx.previous_menu != self.menu {
             fx.menu.snap(0.);
@@ -366,7 +478,10 @@ impl Desktop {
         } else {
             false
         };
-        let wheel_moving = fx.chat_wheel.step(now, &self.chat_scroll, reduced)
+        let chat_was_active = fx.chat_wheel.is_active();
+        let chat_moving = fx.chat_wheel.step(now, &self.chat_scroll, reduced);
+        let chat_finished = chat_was_active && !chat_moving;
+        let wheel_moving = chat_moving
             | fx.side_wheel.step(now, &self.side_scroll, reduced)
             | nested_moving;
         let hovers_moving = fx.hovers.values().any(|(track, _, _)| track.moving());
@@ -390,15 +505,27 @@ impl Desktop {
             || self.meter.moving()
             || (middle > 0. && self.session.chat().messages.is_empty() && self.home.moving(now));
         fx.schedule(moving, w, cx);
-        if (fx.composer.moving() || fx.sidebar.moving() || fx.panel.moving() || fx.zoom.moving())
-            && self.session.chat().auto_scroll
-        {
-            fx.chat_wheel.cancel();
-            self.chat_scroll.scroll_to_bottom()
-        }
+        let layout_anim = fx.composer.moving()
+            || fx.sidebar.moving()
+            || fx.panel.moving()
+            || fx.zoom.moving();
         #[cfg(debug_assertions)]
         if let Some(log) = &mut fx.frames {
             log.sample(now, left, right, fx.menu_opacity, fx.composer_offset);
+        }
+        if chat_finished {
+            if self.at_end() {
+                self.session.chat_mut().auto_scroll = true;
+            } else if self.chat_scroll.offset().y >= px(-140.) {
+                self.queue_earlier(cx);
+            }
+        }
+        if layout_anim && self.session.chat().auto_scroll && !self.motion.chat_wheel.is_active() {
+            let max_y = f32::from(self.chat_scroll.max_offset().y).max(0.);
+            let cur_y = f32::from(self.chat_scroll.offset().y);
+            if (cur_y + max_y).abs() >= SCROLL_EPS {
+                self.chat_scroll.scroll_to_bottom();
+            }
         }
         Layout {
             left,
@@ -433,8 +560,82 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{docked_sidebar, drawer_mode, fade_rgba, lerp_rgb};
+    use super::{
+        RIGHT_COLLAPSE_FEEDBACK, RIGHT_COLLAPSE_INSTANT, RIGHT_RESTORE_MIN, RightDragAction,
+        SCROLL_EPS, SmoothScroll, docked_sidebar, drawer_mode, fade_rgba, lerp_rgb,
+        resolve_right_drag,
+    };
     use gpui::rgba;
+
+    #[test]
+    fn right_panel_drag_collapses_below_thresholds_and_preserves_width() {
+        assert_eq!(
+            resolve_right_drag(480., 649., false),
+            RightDragAction::Resize {
+                live_width: 480.,
+                saved_width: 480.,
+                collapsing: false,
+            }
+        );
+        // Below 180px triggers visual feedback while keeping last normal width >= 320px
+        assert_eq!(
+            resolve_right_drag(RIGHT_COLLAPSE_FEEDBACK - 20., 480., false),
+            RightDragAction::Resize {
+                live_width: 160.,
+                saved_width: 480.,
+                collapsing: true,
+            }
+        );
+        // Releasing below 180px collapses and keeps saved width 480px
+        assert_eq!(
+            resolve_right_drag(160., 480., true),
+            RightDragAction::Collapse { saved_width: 480. }
+        );
+        // Dragging to <= 120px collapses immediately and enforces >= 320px restore floor
+        assert_eq!(
+            resolve_right_drag(RIGHT_COLLAPSE_INSTANT, 280., false),
+            RightDragAction::Collapse {
+                saved_width: RIGHT_RESTORE_MIN,
+            }
+        );
+        // Releasing between 180px and 320px keeps panel open at comfortable >= 320px
+        assert_eq!(
+            resolve_right_drag(240., 480., true),
+            RightDragAction::Resize {
+                live_width: RIGHT_RESTORE_MIN,
+                saved_width: RIGHT_RESTORE_MIN,
+                collapsing: false,
+            }
+        );
+    }
+
+    #[test]
+    fn smooth_scroll_clamps_and_respects_threshold() {
+        // Out-of-bounds current/target clamp strictly into [0.0, max_y]
+        let (next, active) = SmoothScroll::advance_pos(-40., -10., 500., 1. / 60., false);
+        assert_eq!(next, 0.);
+        assert!(!active);
+        let (next, active) = SmoothScroll::advance_pos(540., 600., 500., 1. / 60., false);
+        assert_eq!(next, 500.);
+        assert!(!active);
+        // Sub-0.25px remaining stops cleanly without animating
+        let (next, active) = SmoothScroll::advance_pos(100., 100.2, 500., 1. / 60., false);
+        assert!((next - 100.2).abs() < 1e-4);
+        assert!(!active);
+        // Mid-range glide advances >= 0.25px and stays active
+        let (next, active) = SmoothScroll::advance_pos(100., 220., 500., 1. / 60., false);
+        assert!(next - 100. >= SCROLL_EPS && next < 220.);
+        assert!(active);
+        // Shift clamps target strictly inside [0.0, max_y]
+        let mut s = SmoothScroll {
+            target_pos: Some(120.),
+            last_step: None,
+        };
+        s.shift(500., 300.);
+        assert_eq!(s.target_y(), Some(0.));
+        s.shift(-900., 300.);
+        assert_eq!(s.target_y(), Some(-300.));
+    }
 
     #[test]
     fn color_blend_and_alpha_scale_match_endpoints() {

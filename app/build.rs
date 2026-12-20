@@ -2,6 +2,8 @@
 use resvg::{tiny_skia, usvg};
 use std::{env, fs, path::PathBuf};
 
+include!("src/emblems.rs");
+
 fn raster(art: &usvg::Tree, size: u32) -> Vec<u8> {
     let mut image = tiny_skia::Pixmap::new(size, size).unwrap();
     let scale = size as f32 / art.size().width();
@@ -13,9 +15,42 @@ fn raster(art: &usvg::Tree, size: u32) -> Vec<u8> {
     image.encode_png().expect("encode PNG")
 }
 
+fn build_emblem_masters(out: &std::path::Path) {
+    println!("cargo:rerun-if-changed=src/emblems.rs");
+    let dir = out.join("emblems");
+    fs::create_dir_all(&dir).unwrap();
+    let mut dark_entries = Vec::with_capacity(AGENT_EMBLEM_COUNT);
+    let mut light_entries = Vec::with_capacity(AGENT_EMBLEM_COUNT);
+    for index in 0..AGENT_EMBLEM_COUNT {
+        for (light, mode) in [(false, "dark"), (true, "light")] {
+            let svg = agent_emblem(index, light).expect("emblem svg");
+            let tree = usvg::Tree::from_data(svg.as_bytes(), &usvg::Options::default())
+                .expect("valid emblem svg");
+            // 96x96 master provides >= 4x supersampling for all 14-22 px UI icons.
+            let png = raster(&tree, 96);
+            let file = dir.join(format!("emblem_{index}_{mode}.png"));
+            fs::write(&file, png).unwrap();
+            let path = file.to_str().unwrap().replace('\\', "/");
+            let expr = format!("include_bytes!(\"{path}\")");
+            if light {
+                light_entries.push(expr);
+            } else {
+                dark_entries.push(expr);
+            }
+        }
+    }
+    let generated = format!(
+        "const EMBLEM_PNG_DARK: [&[u8]; AGENT_EMBLEM_COUNT] = [\n    {},\n];\nconst EMBLEM_PNG_LIGHT: [&[u8]; AGENT_EMBLEM_COUNT] = [\n    {},\n];\n",
+        dark_entries.join(",\n    "),
+        light_entries.join(",\n    "),
+    );
+    fs::write(out.join("emblems_data.rs"), generated).unwrap();
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    build_emblem_masters(&out);
     let read = |path: &str| {
         println!("cargo:rerun-if-changed={path}");
         usvg::Tree::from_data(&fs::read(path).unwrap(), &usvg::Options::default()).unwrap()

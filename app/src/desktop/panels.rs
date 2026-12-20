@@ -475,6 +475,59 @@ impl Desktop {
                 .child(space());
         } else if panel == Panel::Side {
             header = header.child(self.side_header(c, cx))
+        } else if panel == Panel::Agents
+            && self.session.workers.parent == self.session.active
+            && let Some(worker) = self.session.workers.current()
+        {
+            let status = worker.status;
+            let details = super::agents::subtitle(worker);
+            let details = if details.is_empty() {
+                worker.role.clone()
+            } else {
+                details
+            };
+            let title = self.worker_display_title(worker);
+            header = header
+                .child(button(
+                    "agent-back",
+                    "arrow-left",
+                    tr("Back to subagents"),
+                    c,
+                    cx,
+                    Self::workers_back,
+                ))
+                .child(
+                    super::agents::agent_icon(&title, 16., self.prefs().light, self.last_scale)
+                        .id("worker-header-icon")
+                        .ml(px(2.))
+                        .tooltip(move |w, cx| Tooltip::new(tr(status.label())).build(w, cx)),
+                )
+                .child(
+                    label(title)
+                        .ml(px(4.))
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(if self.prefs().light { c.fg } else { 0xecebec }))
+                        .min_w_0()
+                        .flex_1(),
+                )
+                .when(width >= 380. && !details.is_empty(), |s| {
+                    s.child(
+                        label(details)
+                            .text_color(rgb(c.muted))
+                            .max_w(px(width * 0.36))
+                            .text_size(px(12.))
+                            .mr(px(4.)),
+                    )
+                })
+                .child(button(
+                    "refresh-agents",
+                    "refresh-cw",
+                    "Refresh subagents",
+                    c,
+                    cx,
+                    |t, _, _| t.session.agent_history(false),
+                ));
         } else {
             header = header
                 .when(matches!(panel, Panel::Agents | Panel::Sources), |s| {
@@ -674,7 +727,7 @@ impl Desktop {
             Panel::Sources => out = out.child(self.sources_panel(c, cx)),
             Panel::Browser => out = out.child(self.browser_toolbar(width, w, cx)),
             Panel::Review => out = out.child(self.review_view(width, cx)),
-            Panel::Agents => out = out.child(self.agents_panel(width, c, cx)),
+            Panel::Agents => out = out.child(self.agents_panel(width, c, w, cx)),
             Panel::Side => out = out.child(self.side_view(width, c, w, cx)),
             Panel::Files => out = out.child(self.files_view(width, cx)),
             Panel::Terminal => {

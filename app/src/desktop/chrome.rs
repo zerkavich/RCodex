@@ -466,16 +466,18 @@ impl Desktop {
             .w_full()
             .overflow_y_scroll()
             .track_scroll(&self.side_scroll)
-            .on_scroll(cx.listener(|t, e: &ScrollEvent, w, cx| {
+            .on_scroll(cx.listener(|t, e: &ScrollEvent, _, cx| {
                 if let ScrollDelta::Lines(delta) = e.delta
                     && delta.y.abs() > 0.001
                 {
-                    let jumped = f32::from(e.delta.pixel_delta(w.line_height()).y);
+                    let jumped = f32::from(e.delta.pixel_delta(px(21. * t.prefs().zoom)).y);
                     let reduced = t.motion.reduced;
-                    t.motion
+                    if t.motion
                         .side_wheel
-                        .absorb_wheel(&t.side_scroll, jumped, delta.y * 36., reduced);
-                    cx.notify();
+                        .absorb_wheel(&t.side_scroll, jumped, delta.y * 36., reduced)
+                    {
+                        cx.notify();
+                    }
                 } else {
                     t.motion.side_wheel.cancel();
                 }

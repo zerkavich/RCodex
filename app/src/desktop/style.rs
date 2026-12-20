@@ -941,6 +941,10 @@ impl Desktop {
         } else {
             "resize-panel"
         };
+        let collapsing = which == Drag::Right
+            && self
+                .right_drag_width
+                .is_some_and(|w| w < animation::RIGHT_COLLAPSE_FEEDBACK);
         div()
             .id(id)
             .absolute()
@@ -949,11 +953,15 @@ impl Desktop {
             .left(px(x - 3.))
             .w(px(6.))
             .cursor(CursorStyle::ResizeLeftRight)
-            .hover(|d| d.bg(rgba(0x93979c40)))
+            .when(collapsing, |d| d.bg(rgba(0xef444488)))
+            .when(!collapsing, |d| d.hover(|d| d.bg(rgba(0x93979c40))))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, w, cx| {
                     this.drag = Some(which);
+                    if which == Drag::Right {
+                        this.right_drag_width = Some(this.session.prefs.right);
+                    }
                     w.prevent_default();
                     cx.stop_propagation()
                 }),
@@ -963,7 +971,8 @@ impl Desktop {
                     if which == Drag::Sidebar {
                         this.session.prefs.sidebar = 405.
                     } else {
-                        this.session.prefs.right = 649.
+                        this.session.prefs.right = 649.;
+                        this.right_drag_width = None;
                     }
                     this.session.save();
                     cx.notify()
@@ -978,6 +987,7 @@ impl Render for Desktop {
         let width = f32::from(w.viewport_size().width);
         let height = f32::from(w.viewport_size().height);
         self.last_bounds = (width, height);
+        self.last_scale = w.scale_factor();
         self.track_checkout(cx);
         let animation::Layout {
             left,
@@ -1022,7 +1032,13 @@ impl Render for Desktop {
         let bounds = page_visible.then_some([
             (width - right + 1.).round() as i32,
             web_top as i32,
-            (panel_width - 1.).round() as i32,
+            (if self.right_drag_width.is_some() {
+                right
+            } else {
+                panel_width
+            } - 1.)
+                .max(1.)
+                .round() as i32,
             (height - web_top).round() as i32,
         ]);
         if cover && self.browser.compositing() {
@@ -1057,12 +1073,19 @@ impl Render for Desktop {
         }
         if right > 0.01 && self.motion.retained_panel.is_some() {
             let panel = self.render_panel(panel_width, height - 36., w, cx);
+            let collapse_opacity = self.right_drag_width.and_then(|drag_w| {
+                (drag_w < animation::RIGHT_COLLAPSE_FEEDBACK).then(|| {
+                    let span = animation::RIGHT_COLLAPSE_FEEDBACK - animation::RIGHT_COLLAPSE_INSTANT;
+                    ((drag_w - animation::RIGHT_COLLAPSE_INSTANT) / span).clamp(0.42, 1.)
+                })
+            });
             body = body.child(
                 col()
                     .w(px(right))
                     .h_full()
                     .flex_shrink_0()
                     .overflow_hidden()
+                    .when_some(collapse_opacity, |s, alpha| s.opacity(alpha))
                     .child(panel),
             )
         }
@@ -1113,24 +1136,80 @@ impl Render for Desktop {
                 this.focus_editor(w, cx);
                 cx.notify()
             }))
-            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {
                 let Some(drag) = this.drag else { return };
                 if e.pressed_button != Some(MouseButton::Left) {
                     this.drag = None;
+                    if drag == Drag::Right
+                        && let Some(raw_w) = this.right_drag_width.take()
+                    {
+                        match animation::resolve_right_drag(raw_w, this.session.prefs.right, true) {
+                            animation::RightDragAction::Collapse { saved_width } => {
+                                this.session.prefs.right = saved_width;
+                                this.close_panel(w, cx);
+                            }
+                            animation::RightDragAction::Resize { saved_width, .. } => {
+                                this.session.prefs.right = saved_width;
+                            }
+                        }
+                    } else {
+                        this.right_drag_width = None;
+                    }
                     this.session.save();
+                    cx.notify();
                     return;
                 }
                 let x: f32 = e.position.x.into();
                 match drag {
                     Drag::Sidebar => this.session.prefs.sidebar = x.clamp(240., 520.),
-                    Drag::Right => this.session.prefs.right = (width - x).clamp(280., 1400.),
+                    Drag::Right => {
+                        let raw_w = width - x;
+                        match animation::resolve_right_drag(raw_w, this.session.prefs.right, false)
+                        {
+                            animation::RightDragAction::Collapse { saved_width } => {
+                                this.session.prefs.right = saved_width;
+                                this.drag = None;
+                                this.right_drag_width = None;
+                                this.close_panel(w, cx);
+                                this.session.save();
+                                return;
+                            }
+                            animation::RightDragAction::Resize {
+                                live_width,
+                                saved_width,
+                                ..
+                            } => {
+                                this.right_drag_width = Some(live_width);
+                                this.session.prefs.right = saved_width;
+                            }
+                        }
+                    }
                 }
                 cx.notify()
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    if this.drag.take().is_some() {
+                cx.listener(|this, _, w, cx| {
+                    if let Some(drag) = this.drag.take() {
+                        if drag == Drag::Right
+                            && let Some(raw_w) = this.right_drag_width.take()
+                        {
+                            match animation::resolve_right_drag(
+                                raw_w,
+                                this.session.prefs.right,
+                                true,
+                            ) {
+                                animation::RightDragAction::Collapse { saved_width } => {
+                                    this.session.prefs.right = saved_width;
+                                    this.close_panel(w, cx);
+                                }
+                                animation::RightDragAction::Resize { saved_width, .. } => {
+                                    this.session.prefs.right = saved_width;
+                                }
+                            }
+                        } else {
+                            this.right_drag_width = None;
+                        }
                         this.session.save();
                         cx.notify()
                     }

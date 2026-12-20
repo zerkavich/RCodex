@@ -127,7 +127,192 @@ impl<F: Fn(String) + Clone + Send + Sync + 'static> MarkdownPlugin for LocalFile
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ChatSource {
+    Main,
+    Subagent,
+}
+
+impl ChatSource {
+    pub(super) fn prefix(self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Subagent => "sub",
+        }
+    }
+
+    pub(super) fn disclosure_key(self, raw: &str) -> String {
+        match self {
+            Self::Main => raw.to_owned(),
+            Self::Subagent => format!("sub/{raw}"),
+        }
+    }
+
+    pub(super) fn id_offset(self) -> usize {
+        match self {
+            Self::Main => 0,
+            Self::Subagent => 1_000_000,
+        }
+    }
+}
+
 impl Desktop {
+    pub(super) fn source_chat(&self, src: ChatSource) -> &Chat {
+        match src {
+            ChatSource::Main => self.chat(),
+            ChatSource::Subagent => &self.session.workers.timeline,
+        }
+    }
+
+    pub(super) fn source_chat_mut(&mut self, src: ChatSource) -> &mut Chat {
+        match src {
+            ChatSource::Main => self.session.chat_mut(),
+            ChatSource::Subagent => &mut self.session.workers.timeline,
+        }
+    }
+
+    pub(super) fn source_thread(&self, src: ChatSource) -> &str {
+        match src {
+            ChatSource::Main => &self.session.active,
+            ChatSource::Subagent => &self.session.workers.selected,
+        }
+    }
+
+    pub(super) fn render_timeline_rows(
+        &self,
+        src: ChatSource,
+        start: usize,
+        reveal: Option<usize>,
+        width: f32,
+        w: &Win,
+        cx: &mut Cx,
+    ) -> Vec<Div> {
+        let c = self.colors();
+        let z = self.prefs().zoom;
+        let chat = self.source_chat(src);
+        let entries = chat.timeline_with_retaining(start, self.prefs().show_work, reveal, |turn| {
+            self.motion
+                .ui_disclosure_progress(&src.disclosure_key(&format!("turn-work/{turn}")), false)
+                > 0.005
+        });
+        let mut out = Vec::new();
+        let mut idx = 0;
+        while idx < entries.len() {
+            match &entries[idx] {
+                TimelineRow::Message(range, final_answer) => {
+                    out.push(self.timeline_message_in(
+                        (src, *final_answer),
+                        range.clone(),
+                        reveal,
+                        width,
+                        w,
+                        cx,
+                    ));
+                    idx += 1;
+                }
+                TimelineRow::Work {
+                    turn,
+                    expanded,
+                    elapsed,
+                } => {
+                    let raw_key = format!("turn-work/{turn}");
+                    let motion_key = src.disclosure_key(&raw_key);
+                    let work_key = motion_key.clone();
+                    let seconds = elapsed.unwrap_or_default().as_secs();
+                    let title = if seconds >= 60 {
+                        crate::i18n::message(
+                            "Worked for {}",
+                            crate::i18n::message("{}m", seconds / 60)
+                                + " "
+                                + &crate::i18n::message("{}s", seconds % 60),
+                        )
+                    } else if seconds != 0 {
+                        crate::i18n::message("Worked for {}", crate::i18n::message("{}s", seconds))
+                    } else {
+                        tr("Work log").to_owned()
+                    };
+                    let work_hover = SharedString::from(format!("{}-work-row/{turn}", src.prefix()));
+                    let work_hover_cb = work_hover.clone();
+                    let work_h = self.motion.hover_progress(&work_hover);
+                    let work_fg = animation::lerp_rgb(c.muted, c.fg, work_h);
+                    let tile_id = SharedString::from(motion_key.clone());
+                    let raw_toggle = raw_key.clone();
+                    let motion_toggle = motion_key.clone();
+                    out.push(
+                        col()
+                            .w(px(width))
+                            .max_w(px(width))
+                            .mx_auto()
+                            .flex_shrink_0()
+                            .mb(px(8.))
+                            .child(
+                                tile(tile_id, cx, move |t, _, _| {
+                                    let expanded = &mut t.source_chat_mut(src).expanded;
+                                    let was_open = expanded.contains(&raw_toggle);
+                                    if was_open {
+                                        expanded.remove(&raw_toggle);
+                                    } else {
+                                        expanded.insert(raw_toggle.clone());
+                                    }
+                                    t.motion.toggle_ui_disclosure(&motion_toggle, was_open);
+                                })
+                                .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                                    t.motion.set_hover(work_hover_cb.clone(), *inside);
+                                    cx.notify();
+                                }))
+                                .self_start()
+                                .gap(px(5.))
+                                .h(px(27.))
+                                .text_size(px(14. * z))
+                                .text_color(work_fg)
+                                .child(title)
+                                .child(
+                                    svg()
+                                        .path(format!(
+                                            "icons/{}.svg",
+                                            if *expanded {
+                                                "chevron-down"
+                                            } else {
+                                                "chevron-right"
+                                            }
+                                        ))
+                                        .size(px(13.))
+                                        .flex_shrink_0()
+                                        .text_color(work_fg),
+                                ),
+                            ),
+                    );
+                    let work_p = self.motion.ui_disclosure_progress(&work_key, *expanded);
+                    idx += 1;
+                    if *expanded || work_p > 0.005 {
+                        let mut group_steps = col()
+                            .w(px(width))
+                            .max_w(px(width))
+                            .mx_auto()
+                            .flex_shrink_0();
+                        while let Some(TimelineRow::Message(range, false)) = entries.get(idx) {
+                            group_steps = group_steps.child(self.timeline_message_in(
+                                (src, false),
+                                range.clone(),
+                                reveal,
+                                width,
+                                w,
+                                cx,
+                            ));
+                            idx += 1;
+                        }
+                        out.push(self.disclose(group_steps, work_p));
+                    } else {
+                        while matches!(entries.get(idx), Some(TimelineRow::Message(_, false))) {
+                            idx += 1;
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     pub(super) fn conversation(&self, width: f32, rounded: bool, w: &Win, cx: &mut Cx) -> Div {
         let c = self.colors();
         let z = self.prefs().zoom;
@@ -383,6 +568,7 @@ impl Desktop {
                         .child(self.composer(body_w, w, cx)),
                 );
         }
+        let footer_h = self.composer_footer_height.get().clamp(96., 460.);
         let mut timeline = col()
             .id("timeline")
             .w_full()
@@ -392,34 +578,60 @@ impl Desktop {
             .track_scroll(&self.chat_scroll)
             .on_scroll(cx.listener(|t, e: &ScrollEvent, w, cx| {
                 t.width_anchor = None;
-                let upward = e.delta.pixel_delta(px(20.)).y > px(0.);
+                let line_h = px(21. * t.prefs().zoom);
+                let delta_px = f32::from(e.delta.pixel_delta(line_h).y);
+                let upward = delta_px > 0.;
+                let was_auto = t.chat().auto_scroll;
+                let mut should_notify = false;
                 if let ScrollDelta::Lines(delta) = e.delta
                     && delta.y.abs() > 0.001
                 {
-                    let jumped = f32::from(e.delta.pixel_delta(w.line_height()).y);
                     let reduced = t.motion.reduced;
-                    t.motion
-                        .chat_wheel
-                        .absorb_wheel(&t.chat_scroll, jumped, delta.y * 42., reduced);
+                    let active = t.motion.chat_wheel.absorb_wheel(
+                        &t.chat_scroll,
+                        delta_px,
+                        delta.y * 42.,
+                        reduced,
+                    );
+                    if upward {
+                        t.session.chat_mut().auto_scroll = false;
+                        t.queue_earlier(cx);
+                    } else if !active && t.at_end() {
+                        t.session.chat_mut().auto_scroll = true;
+                    } else if active {
+                        t.session.chat_mut().auto_scroll = false;
+                    }
+                    should_notify = active || t.chat().auto_scroll != was_auto;
                 } else {
                     t.motion.chat_wheel.cancel();
-                }
-                if upward {
-                    t.session.chat_mut().auto_scroll = false
-                }
-                let weak = cx.weak_entity();
-                w.on_next_frame(move |_, cx| {
-                    let _ = weak.update(cx, |t, cx| {
-                        t.session.chat_mut().auto_scroll = !upward && t.at_end();
-                        if upward {
-                            t.queue_earlier(cx);
-                        }
-                        cx.notify()
+                    let max_y = f32::from(t.chat_scroll.max_offset().y).max(0.);
+                    let cur_y = f32::from(t.chat_scroll.offset().y);
+                    let clamped_y = cur_y.clamp(-max_y, 0.);
+                    if (cur_y - clamped_y).abs() >= 0.25 {
+                        t.chat_scroll.set_offset(point(t.chat_scroll.offset().x, px(clamped_y)));
+                    }
+                    if upward {
+                        t.session.chat_mut().auto_scroll = false;
+                    }
+                    let weak = cx.weak_entity();
+                    w.on_next_frame(move |_, cx| {
+                        let _ = weak.update(cx, |t, cx| {
+                            if !t.motion.chat_wheel.is_active() {
+                                t.session.chat_mut().auto_scroll = !upward && t.at_end();
+                            }
+                            if upward {
+                                t.queue_earlier(cx);
+                            }
+                            cx.notify()
+                        });
                     });
-                });
+                }
+                if should_notify {
+                    cx.notify();
+                }
             }))
             .pt(px(14.))
-            .pb(px(18.));
+            .pb(px(footer_h + 18.));
         let start = chat.messages.len().saturating_sub(self.visible_messages);
         if let Some(older) = chat.history_error {
             timeline = timeline.child(
@@ -441,117 +653,14 @@ impl Desktop {
             );
         }
         let reveal = self.timeline_search_hit();
-        let entries = chat.timeline_with_retaining(start, self.prefs().show_work, reveal, |turn| {
-            self.motion
-                .ui_disclosure_progress(&format!("turn-work/{turn}"), false)
-                > 0.005
-        });
-        let mut idx = 0;
-        while idx < entries.len() {
-            match &entries[idx] {
-                TimelineRow::Message(range, final_answer) => {
-                    timeline = timeline.child(self.timeline_message(
-                        range.clone(),
-                        *final_answer,
-                        reveal,
-                        body_w - 22.,
-                        w,
-                        cx,
-                    ));
-                    idx += 1;
-                }
-                TimelineRow::Work {
-                    turn,
-                    expanded,
-                    elapsed,
-                } => {
-                    let key = format!("turn-work/{turn}");
-                    let work_key = key.clone();
-                    let seconds = elapsed.unwrap_or_default().as_secs();
-                    let title = if seconds >= 60 {
-                        crate::i18n::message(
-                            "Worked for {}",
-                            crate::i18n::message("{}m", seconds / 60)
-                                + " "
-                                + &crate::i18n::message("{}s", seconds % 60),
-                        )
-                    } else if seconds != 0 {
-                        crate::i18n::message("Worked for {}", crate::i18n::message("{}s", seconds))
-                    } else {
-                        tr("Work log").to_owned()
-                    };
-                    let work_hover = SharedString::from(format!("work-row/{turn}"));
-                    let work_hover_cb = work_hover.clone();
-                    let work_h = self.motion.hover_progress(&work_hover);
-                    let work_fg = animation::lerp_rgb(c.muted, c.fg, work_h);
-                    timeline = timeline.child(
-                        col().w(px(body_w - 22.)).flex_shrink_0().mb(px(8.)).child(
-                            tile(SharedString::from(key.clone()), cx, move |t, _, _| {
-                                let expanded = &mut t.session.chat_mut().expanded;
-                                let was_open = expanded.contains(&key);
-                                if was_open {
-                                    expanded.remove(&key);
-                                } else {
-                                    expanded.insert(key.clone());
-                                }
-                                t.motion.toggle_ui_disclosure(&key, was_open);
-                            })
-                            .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
-                                t.motion.set_hover(work_hover_cb.clone(), *inside);
-                                cx.notify();
-                            }))
-                            .self_start()
-                            .gap(px(5.))
-                            .h(px(27.))
-                            .text_size(px(14. * z))
-                            .text_color(work_fg)
-                            .child(title)
-                            .child(
-                                svg()
-                                    .path(format!(
-                                        "icons/{}.svg",
-                                        if *expanded {
-                                            "chevron-down"
-                                        } else {
-                                            "chevron-right"
-                                        }
-                                    ))
-                                    .size(px(13.))
-                                    .flex_shrink_0()
-                                    .text_color(work_fg),
-                            ),
-                        ),
-                    );
-                    let work_p = self.motion.ui_disclosure_progress(
-                        &work_key,
-                        *expanded,
-                    );
-                    idx += 1;
-                    if *expanded || work_p > 0.005 {
-                        let mut group_steps = col().w(px(body_w - 22.)).flex_shrink_0();
-                        let mut step_count = 0usize;
-                        while let Some(TimelineRow::Message(range, false)) = entries.get(idx) {
-                            group_steps = group_steps.child(self.timeline_message(
-                                range.clone(),
-                                false,
-                                reveal,
-                                body_w - 22.,
-                                w,
-                                cx,
-                            ));
-                            step_count += 1;
-                            idx += 1;
-                        }
-                        let work_h_hint = (step_count as f32 * 44. * z + 24.).min(680. * z);
-                        timeline = timeline.child(self.disclose(group_steps, work_p, work_h_hint));
-                    } else {
-                        while matches!(entries.get(idx), Some(TimelineRow::Message(_, false))) {
-                            idx += 1;
-                        }
-                    }
-                }
-            }
-        }
+        timeline = timeline.children(self.render_timeline_rows(
+            ChatSource::Main,
+            start,
+            reveal,
+            body_w - 22.,
+            w,
+            cx,
+        ));
         if chat.turn.is_some()
             && chat.requests.is_empty()
             && chat.messages.last().is_none_or(|m| m.role == Role::User)
@@ -570,6 +679,7 @@ impl Desktop {
             .flex_1()
             .w_full()
             .relative()
+            .overflow_hidden()
             .child(earlier.unwrap_or_else(|| {
                 col()
                     .flex_1()
@@ -589,24 +699,9 @@ impl Desktop {
                     })
             }));
         let view = cx.weak_entity();
-        let finish = |bottom: Div| {
-            pane.child(surface.child(bottom).when(rail, |s| {
-                s.child(scroll::rail(
-                    "main-scrollbar",
-                    &self.chat_scroll,
-                    true,
-                    self.prefs().light,
-                    Some(view),
-                ))
-            }))
-        };
+        let footer_cell = self.composer_footer_height.clone();
         let lift = self.motion.composer_offset * ((self.last_bounds.1 - 81.) * 0.5 - 55.).max(0.);
-        let mut bottom = col()
-            .flex_shrink_0()
-            .w_full()
-            .items_center()
-            .pb(px(15. + lift));
-        if !chat.auto_scroll && chat.requests.is_empty() {
+        let jump_button = (!chat.auto_scroll && chat.requests.is_empty()).then(|| {
             let jump = div().child(
                 button(
                     "to-bottom",
@@ -624,9 +719,10 @@ impl Desktop {
                 .border_1()
                 .border_color(c.surface_border())
                 .rounded_full()
-                .mb(px(6.)),
+                .shadow_sm()
+                .mb(px(8.)),
             );
-            bottom = bottom.child(if self.motion.reduced {
+            if self.motion.reduced {
                 jump.into_any_element()
             } else {
                 jump.with_animation(
@@ -635,8 +731,75 @@ impl Desktop {
                     |node, t| node.relative().top(px((1. - t) * 6.)).opacity(t),
                 )
                 .into_any_element()
-            })
-        }
+            }
+        });
+        let finish = move |footer_body: Div| {
+            let measure_view = view.clone();
+            let measure_cell = footer_cell.clone();
+            let measured_body = col()
+                .relative()
+                .w_full()
+                .items_center()
+                .child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom(px(-(15. + lift)))
+                        .h(px(62. + lift))
+                        .bg(linear_gradient(
+                            180.,
+                            linear_color_stop(rgba(c.bg << 8), 0.),
+                            linear_color_stop(rgb(c.bg), 0.72),
+                        )),
+                )
+                .child(footer_body)
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, w, _| {
+                            let next = (f32::from(bounds.size.height) + 15.).clamp(96., 460.);
+                            let prev = measure_cell.get();
+                            if (next - prev).abs() > 2. {
+                                measure_cell.set(next);
+                                let entity = measure_view.clone();
+                                w.on_next_frame(move |_, cx| {
+                                    let _ = entity.update(cx, |t, cx| {
+                                        if t.chat().auto_scroll && !t.motion.chat_wheel.is_active() {
+                                            t.chat_scroll.scroll_to_bottom();
+                                        }
+                                        cx.notify();
+                                    });
+                                });
+                            }
+                        },
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                );
+            let bottom = col()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .w_full()
+                .items_center()
+                .pb(px(15. + lift))
+                .children(jump_button)
+                .child(measured_body);
+            pane.child(surface.child(bottom).when(rail, |s| {
+                s.child(scroll::rail(
+                    "main-scrollbar",
+                    &self.chat_scroll,
+                    true,
+                    self.prefs().light,
+                    Some(view),
+                ))
+            }))
+        };
+        let mut bottom = col().relative().w_full().items_center();
         if chat.requests.is_empty()
             && let Some(status) = self.goal_indicator(body_w, cx)
         {
@@ -739,26 +902,28 @@ impl Desktop {
         self.chat().messages.iter().position(|m| m.id == hit.id)
     }
 
-    fn timeline_message(
+    fn timeline_message_in(
         &self,
+        (src, final_answer): (ChatSource, bool),
         range: std::ops::Range<usize>,
-        final_answer: bool,
         reveal: Option<usize>,
         width: f32,
         w: &Win,
         cx: &mut Cx,
     ) -> Div {
-        let message = &self.chat().messages[range.start];
+        let message = &self.source_chat(src).messages[range.start];
         let ix = range.start;
         let found = reveal.is_some_and(|i| range.contains(&i));
-        let row = if !message.questions.is_empty() || !message.replies.is_empty() {
+        let row = if src == ChatSource::Main
+            && (!message.questions.is_empty() || !message.replies.is_empty())
+        {
             self.question_message(message, ix, width, cx)
-        } else if message.viewed_image {
+        } else if src == ChatSource::Main && message.viewed_image {
             self.viewed_images(range, width, cx)
         } else if crate::model::is_work_step(message) {
-            self.commands(range, width, w, cx)
+            self.commands_in(src, range, width, w, cx)
         } else {
-            self.message_with_footer(message, ix, width, w, cx, final_answer)
+            self.message_with_footer_in((src, final_answer), message, ix, width, w, cx)
         };
         row.when(found, |s| {
             s.relative().child(
@@ -775,24 +940,40 @@ impl Desktop {
     }
 
     pub(super) fn message(&self, m: &Message, i: usize, width: f32, w: &Win, cx: &mut Cx) -> Div {
-        self.message_with_footer(m, i, width, w, cx, false)
+        self.message_with_footer_in((ChatSource::Main, false), m, i, width, w, cx)
     }
 
-    fn message_with_footer(
+    pub(super) fn message_in(
         &self,
+        src: ChatSource,
         m: &Message,
         i: usize,
         width: f32,
         w: &Win,
         cx: &mut Cx,
-        final_answer: bool,
+    ) -> Div {
+        self.message_with_footer_in((src, false), m, i, width, w, cx)
+    }
+
+    pub(super) fn message_with_footer_in(
+        &self,
+        (src, final_answer): (ChatSource, bool),
+        m: &Message,
+        i: usize,
+        width: f32,
+        w: &Win,
+        cx: &mut Cx,
     ) -> Div {
         let c = self.colors();
         let z = self.prefs().zoom;
-        if let Some(view) = self.revision_view(m, width, cx) {
+        let chat = self.source_chat(src);
+        let id_ix = i + src.id_offset();
+        if src == ChatSource::Main
+            && let Some(view) = self.revision_view(m, width, cx)
+        {
             return view;
         }
-        let group = SharedString::from(format!("bubble-{i}"));
+        let group = SharedString::from(format!("{}-bubble-{i}", src.prefix()));
         let inner = col()
             .w(px(width))
             .flex_shrink_0()
@@ -810,7 +991,7 @@ impl Desktop {
             }
             inner = inner.child(self.media_strip(
                 &m.images,
-                i,
+                id_ix,
                 if is_user { width * 0.7 } else { width },
                 is_user,
                 cx,
@@ -818,7 +999,7 @@ impl Desktop {
         }
         let txt = m.text.clone();
         let id = m.id.clone();
-        let open = self.chat().expanded.contains(&id);
+        let open = chat.expanded.contains(&id);
         match m.role {
             Role::User => {
                 let key = format!("user-expanded/{id}");
@@ -829,8 +1010,9 @@ impl Desktop {
                     self.prefs().fonts.body(),
                     w,
                 );
-                let expanded = self.chat().expanded.contains(&key)
-                    || (self.finder.place == Some(find_chat::Where::Chat)
+                let expanded = chat.expanded.contains(&key)
+                    || (src == ChatSource::Main
+                        && self.finder.place == Some(find_chat::Where::Chat)
                         && self
                             .session
                             .found
@@ -842,16 +1024,16 @@ impl Desktop {
                         .gap(px(7.))
                         .child(if let Some(part) = excerpt.filter(|_| !expanded) {
                             div().child(typography::user_message(
-                                ("user-text", i),
+                                ("user-text", id_ix),
                                 &format!("{part}…"),
                             ))
                         } else {
-                            div().child(typography::user_message(("user-text", i), &txt))
+                            div().child(typography::user_message(("user-text", id_ix), &txt))
                         });
                 if excerpt.is_some() {
                     shown = shown.child(
-                        tile(("show-user", i), cx, move |t, _, _| {
-                            let expanded = &mut t.session.chat_mut().expanded;
+                        tile(("show-user", id_ix), cx, move |t, _, _| {
+                            let expanded = &mut t.source_chat_mut(src).expanded;
                             if !expanded.remove(&key) {
                                 expanded.insert(key.clone());
                             }
@@ -894,9 +1076,10 @@ impl Desktop {
             Role::Agent | Role::Plan => {
                 let tx = self.browser.events.clone();
                 let source_key = self.session.active.clone();
+                let thread_key = self.source_thread(src);
                 let source = chat_markdown_style(
                     TextView::markdown(
-                        SharedString::from(format!("answer-{}-{i}", self.session.active)),
+                        SharedString::from(format!("answer-{}-{thread_key}-{i}", src.prefix())),
                         txt.clone(),
                     )
                     .selectable(true)
@@ -908,7 +1091,7 @@ impl Desktop {
                 .code_block_actions(move |block, _, _| {
                     let text = block.code();
                     row()
-                        .id(("copy-code", i))
+                        .id(("copy-code", id_ix))
                         .cursor_pointer()
                         .size(px(26.))
                         .rounded_md()
@@ -950,10 +1133,11 @@ impl Desktop {
                 });
                 if m.role == Role::Plan {
                     let id = m.id.clone();
-                    let can_apply = self.session.stored()
-                        && !self.chat().busy()
-                        && !self.chat().loading
-                        && !self.chat().info.archived
+                    let can_apply = src == ChatSource::Main
+                        && self.session.stored()
+                        && !chat.busy()
+                        && !chat.loading
+                        && !chat.info.archived
                         && self.session.ready
                         && !m.running;
                     let mut card = col()
@@ -977,7 +1161,7 @@ impl Desktop {
                     if can_apply {
                         card = card.child(
                             row().justify_end().child(
-                                tile(("approve-plan", i), cx, move |t, w, cx| {
+                                tile(("approve-plan", id_ix), cx, move |t, w, cx| {
                                     t.show_plan(id.clone(), w, cx)
                                 })
                                 .rounded_full()
@@ -995,7 +1179,9 @@ impl Desktop {
                     inner = inner.child(card)
                 } else {
                     inner = inner.child(div().w_full().child(source));
-                    if let Some(files) = self.outputs(m, i, width, cx) {
+                    if src == ChatSource::Main
+                        && let Some(files) = self.outputs(m, i, width, cx)
+                    {
                         inner = inner.child(files)
                     }
                 }
@@ -1052,8 +1238,8 @@ impl Desktop {
                     tint
                 };
                 let mut wrap = inner.px(px(1.)).mb(px(14. * z)).child(
-                    tile(("tool", i), cx, move |t, _, _| {
-                        let set = &mut t.session.chat_mut().expanded;
+                    tile(("tool", id_ix), cx, move |t, _, _| {
+                        let set = &mut t.source_chat_mut(src).expanded;
                         if !set.remove(&id) {
                             set.insert(id.clone());
                         }
@@ -1101,7 +1287,7 @@ impl Desktop {
                                     )
                                     .child(space())
                                     .child(
-                                        tile(("copy-tool", i), cx, move |_, _, cx| {
+                                        tile(("copy-tool", id_ix), cx, move |_, _, cx| {
                                             clipboard(copy.clone(), cx)
                                         })
                                         .child(icon("copy", 13., c.muted)),
@@ -1109,7 +1295,7 @@ impl Desktop {
                             )
                             .child(
                                 div()
-                                    .id(("tool-body", i))
+                                    .id(("tool-body", id_ix))
                                     .max_h(px(295.))
                                     .overflow_y_scroll()
                                     .px(px(10.))
@@ -1118,14 +1304,14 @@ impl Desktop {
                                     .text_size(px(12.5 * z * self.prefs().fonts.scale()))
                                     .line_height(px(18. * z * self.prefs().fonts.scale()))
                                     .child(gpui_base::SelectableText::new(
-                                        ("tool-detail", i),
+                                        ("tool-detail", id_ix),
                                         detail,
                                     )),
                             ),
                     )
                 }
                 if open == compact
-                    && let Some(links) = self.page_results(m, i, c, cx)
+                    && let Some(links) = self.page_results(m, id_ix, c, cx)
                 {
                     wrap = wrap.child(links)
                 }
@@ -1168,7 +1354,7 @@ impl Desktop {
         }
         let copy = txt.clone();
         actions = actions.child(
-            tile(("copy-msg", i), cx, move |_, _, cx| {
+            tile(("copy-msg", id_ix), cx, move |_, _, cx| {
                 clipboard(copy.clone(), cx)
             })
             .size(px(24.))
@@ -1179,9 +1365,9 @@ impl Desktop {
             .tooltip(|w, cx| Tooltip::new(tr("Copy message")).build(w, cx)),
         );
         if final_answer {
-            actions = actions
-                .child(
-                    tile(("answer-menu", i), cx, move |t, _, _| {
+            if src == ChatSource::Main {
+                actions = actions.child(
+                    tile(("answer-menu", id_ix), cx, move |t, _, _| {
                         t.target = id.clone();
                         t.popup(Menu::Message);
                     })
@@ -1191,23 +1377,39 @@ impl Desktop {
                     .hover(move |s| s.bg(rgb(c.raised)))
                     .child(icon("ellipsis", 14., c.muted))
                     .tooltip(|w, cx| Tooltip::new(tr("More actions")).build(w, cx)),
+                );
+            } else {
+                let target = self.session.workers.selected.clone();
+                let item_id = (!id.starts_with("worker-result/")).then(|| id.clone());
+                actions = actions.child(
+                    tile(("worker-add", id_ix), cx, move |t, w, cx| {
+                        t.add_worker_response(&target, item_id.as_deref(), w, cx)
+                    })
+                    .size(px(24.))
+                    .justify_center()
+                    .rounded_md()
+                    .hover(move |s| s.bg(rgb(c.raised)))
+                    .child(icon("corner-up-left", 13., c.muted))
+                    .tooltip(|w, cx| Tooltip::new(tr("Add to chat")).build(w, cx)),
+                );
+            }
+            actions = actions.when(!meta_text.is_empty(), |s| {
+                s.child(
+                    label(meta_text)
+                        .ml(px(6.))
+                        .text_size(px(12. * z))
+                        .text_color(rgb(c.muted))
+                        .opacity(0.)
+                        .group_hover(group, |v| v.opacity(1.)),
                 )
-                .when(!meta_text.is_empty(), |s| {
-                    s.child(
-                        label(meta_text)
-                            .ml(px(6.))
-                            .text_size(px(12. * z))
-                            .text_color(rgb(c.muted))
-                            .opacity(0.)
-                            .group_hover(group, |v| v.opacity(1.)),
-                    )
-                });
-        } else if !m.running
-            && !self.chat().info.archived
+            });
+        } else if src == ChatSource::Main
+            && !m.running
+            && !chat.info.archived
             && self.session.stored()
             && m.id
                 .split_once('/')
-                .is_some_and(|(turn, _)| Some(turn) != self.chat().turn.as_deref())
+                .is_some_and(|(turn, _)| Some(turn) != chat.turn.as_deref())
         {
             let branch = m.id.clone();
             let tip = if is_user {
@@ -1216,7 +1418,7 @@ impl Desktop {
                 tr("Branch in new chat")
             };
             actions = actions.child(
-                tile(("branch-msg", i), cx, move |t, _, _| {
+                tile(("branch-msg", id_ix), cx, move |t, _, _| {
                     t.session.branch(Some(&branch))
                 })
                 .size(px(24.))
@@ -1227,10 +1429,10 @@ impl Desktop {
                 .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx)),
             )
         }
-        if is_user && self.session.editable_message(m) && !self.revision.visible() {
+        if src == ChatSource::Main && is_user && self.session.editable_message(m) && !self.revision.visible() {
             let mid = m.id.clone();
             actions = actions.child(
-                tile(("revise-msg", i), cx, move |t, w, cx| {
+                tile(("revise-msg", id_ix), cx, move |t, w, cx| {
                     t.begin_revision(&mid, w, cx)
                 })
                 .size(px(24.))
@@ -1240,9 +1442,9 @@ impl Desktop {
                 .child(icon("pencil", 13., c.muted))
                 .tooltip(|w, cx| Tooltip::new(tr("Edit message")).build(w, cx)),
             )
-        } else if is_user {
+        } else if src == ChatSource::Main && is_user {
             actions = actions.child(
-                tile(("reuse-msg", i), cx, move |t, w, cx| {
+                tile(("reuse-msg", id_ix), cx, move |t, w, cx| {
                     t.insert_text(txt.clone(), w, cx)
                 })
                 .size(px(24.))
@@ -1277,6 +1479,7 @@ impl Desktop {
             .pt(px(11.))
             .pb(px(6.))
             .px(px(8.))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(self.prefs().light, |s| s.shadow_sm());
         if chat.planning == Some(true) {
             compose = compose.child(

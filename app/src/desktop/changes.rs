@@ -475,8 +475,9 @@ fn arrow(
         .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
 }
 impl Desktop {
-    pub(super) fn compact_edit_message(
+    pub(super) fn compact_edit_message_in(
         &self,
+        src: conversation::ChatSource,
         message: &Message,
         edits: &Set,
         index: usize,
@@ -485,9 +486,10 @@ impl Desktop {
         let c = self.colors();
         let z = self.prefs().zoom;
         let id = message.id.clone();
+        let id_ix = index + src.id_offset();
         if edits.files.is_empty() {
             return row().w_full().child(
-                tile(("message-edits", index), cx, move |t, w, cx| {
+                tile(("message-edits", id_ix), cx, move |t, w, cx| {
                     t.inspect_edit(&id, None, w, cx)
                 })
                 .w_full()
@@ -503,10 +505,12 @@ impl Desktop {
         let mut rows = col().w_full().gap(px(6. * z));
         for (file_idx, edit) in edits.files.iter().enumerate() {
             let inline_key = format!("inline-edit/{id}/{file_idx}");
-            let open = self.chat().expanded.contains(&inline_key);
-            let p = self.motion.ui_disclosure_progress(&inline_key, open);
+            let motion_key = src.disclosure_key(&inline_key);
+            let open = self.source_chat(src).expanded.contains(&inline_key);
+            let p = self.motion.ui_disclosure_progress(&motion_key, open);
             let toggle_key = inline_key.clone();
-            let hover_key = SharedString::from(format!("edit-row-{index}-{file_idx}"));
+            let toggle_motion = motion_key.clone();
+            let hover_key = SharedString::from(format!("{}-edit-row-{index}-{file_idx}", src.prefix()));
             let hover_cb = hover_key.clone();
             let h = if open {
                 1.
@@ -524,17 +528,17 @@ impl Desktop {
             let name = file_name(edit.file());
             let mut item = col().w_full().flex_shrink_0().child(
                 tile(
-                    ("message-edits", index * 512 + file_idx),
+                    ("message-edits", id_ix * 512 + file_idx),
                     cx,
                     move |t, _, _| {
-                        let set = &mut t.session.chat_mut().expanded;
+                        let set = &mut t.source_chat_mut(src).expanded;
                         let was_open = set.contains(&toggle_key);
                         if was_open {
                             set.remove(&toggle_key);
                         } else {
                             set.insert(toggle_key.clone());
                         }
-                        t.motion.toggle_ui_disclosure(&toggle_key, was_open);
+                        t.motion.toggle_ui_disclosure(&toggle_motion, was_open);
                     },
                 )
                 .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
@@ -568,26 +572,25 @@ impl Desktop {
                 ),
             );
             if open || p > 0.005 {
-                let est = edit.hunks().lines().count().min(16) as f32;
-                let hint = (est * 20. * z + 52.).min(372.);
-                let card = self.inline_diff_card(message, edit, file_idx, index, c, cx);
-                item = item.child(self.disclose(card, p, hint));
+                let card = self.inline_diff_card_in(src, message, edit, file_idx, index, cx);
+                item = item.child(self.disclose(card, p));
             }
             rows = rows.child(item);
         }
         rows
     }
 
-    fn inline_diff_card(
+    fn inline_diff_card_in(
         &self,
+        src: conversation::ChatSource,
         message: &Message,
         edit: &Edit,
         file_idx: usize,
         index: usize,
-        c: Colors,
         cx: &mut Cx,
     ) -> Div {
         use workspace::review::Kind as LineKind;
+        let c = self.colors();
         let light = self.prefs().light;
         let z = self.prefs().zoom;
         let code = z * self.prefs().fonts.scale();
@@ -653,7 +656,8 @@ impl Desktop {
         let rem_hi = rgba(if light { 0xd9383a34 } else { 0x612621ff });
         let add_hi = rgba(if light { 0x1a7f3730 } else { 0x2c5637ff });
 
-        let scroll_key = format!("{}/{}/{file_idx}", self.session.active, message.id);
+        let id_ix = index + src.id_offset();
+        let scroll_key = format!("{}/{}/{file_idx}", self.source_thread(src), message.id);
         let scroll = self.diff_scroll.get(&scroll_key);
         let wheel_handle = scroll.clone();
         let wheel_key = SharedString::from(format!("diff-wheel/{scroll_key}"));
@@ -785,13 +789,13 @@ impl Desktop {
         }
 
         let body = col()
-            .id(("inline-diff-body", index * 512 + file_idx))
+            .id(("inline-diff-body", id_ix * 512 + file_idx))
             .w_full()
             .max_h(px(320.))
             .track_scroll(&scroll)
             .overflow_y_scroll()
             .overflow_x_scroll()
-            .on_scroll(cx.listener(move |t, e: &ScrollEvent, w, cx| {
+            .on_scroll(cx.listener(move |t, e: &ScrollEvent, _, cx| {
                 let can_y = wheel_handle.max_offset().y > px(0.5);
                 let can_x = wheel_handle.max_offset().x > px(0.5);
                 if can_y || can_x {
@@ -800,16 +804,17 @@ impl Desktop {
                         && delta.y.abs() > 0.001
                         && can_y
                     {
-                        let jumped = f32::from(e.delta.pixel_delta(w.line_height()).y);
+                        let jumped = f32::from(e.delta.pixel_delta(px(21. * code)).y);
                         let reduced = t.motion.reduced;
-                        t.motion.absorb_nested_wheel(
+                        if t.motion.absorb_nested_wheel(
                             wheel_key.clone(),
                             &wheel_handle,
                             jumped,
                             delta.y * 36.,
                             reduced,
-                        );
-                        cx.notify();
+                        ) {
+                            cx.notify();
+                        }
                     } else {
                         t.motion.cancel_nested_wheel();
                     }
@@ -837,14 +842,14 @@ impl Desktop {
                 )
             })
             .child(scroll::rail(
-                ("inline-diff-vbar", index * 512 + file_idx),
+                ("inline-diff-vbar", id_ix * 512 + file_idx),
                 &scroll,
                 true,
                 light,
                 None,
             ))
             .child(scroll::rail(
-                ("inline-diff-hbar", index * 512 + file_idx),
+                ("inline-diff-hbar", id_ix * 512 + file_idx),
                 &scroll,
                 false,
                 light,
@@ -871,7 +876,7 @@ impl Desktop {
                     .border_color(c.surface_border())
                     .child(
                         tile(
-                            ("inline-diff-open-panel", index * 512 + file_idx),
+                            ("inline-diff-open-panel", id_ix * 512 + file_idx),
                             cx,
                             move |t, w, cx| t.inspect_edit(&open_id, Some(file_idx), w, cx),
                         )
@@ -886,7 +891,7 @@ impl Desktop {
                     .child(space())
                     .child(
                         tile(
-                            ("inline-diff-copy", index * 512 + file_idx),
+                            ("inline-diff-copy", id_ix * 512 + file_idx),
                             cx,
                             move |_, _, cx| clipboard(copy_hunk.clone(), cx),
                         )
@@ -901,8 +906,9 @@ impl Desktop {
             .child(body_wrap)
     }
 
-    pub(super) fn edit_message(
+    pub(super) fn edit_message_in(
         &self,
+        src: conversation::ChatSource,
         message: &Message,
         edits: &Set,
         index: usize,
@@ -911,11 +917,13 @@ impl Desktop {
     ) -> Div {
         let c = self.colors();
         let z = self.prefs().zoom;
-        let group = SharedString::from(format!("edits-{}", message.id));
+        let chat = self.source_chat(src);
+        let id_ix = index + src.id_offset();
+        let group = SharedString::from(format!("{}-edits-{}", src.prefix(), message.id));
         let key = format!("edit/{}", message.id);
-        let expanded = self.chat().expanded.contains(&key) == self.prefs().compact_tools;
+        let expanded = chat.expanded.contains(&key) == self.prefs().compact_tools;
         let all_key = format!("all-edits/{}", message.id);
-        let all = self.chat().expanded.contains(&all_key);
+        let all = chat.expanded.contains(&all_key);
         let id = message.id.clone();
         let focus = id.clone();
         let title = crate::i18n::activity_title(message);
@@ -928,13 +936,15 @@ impl Desktop {
         };
         let count = edits.files.len();
         let single_inline_key = (count == 1).then(|| format!("inline-edit/{}/0", message.id));
+        let single_motion_key = single_inline_key.as_ref().map(|k| src.disclosure_key(k));
         let single_open = single_inline_key
             .as_ref()
-            .is_some_and(|k| self.chat().expanded.contains(k));
-        let single_p = single_inline_key
+            .is_some_and(|k| chat.expanded.contains(k));
+        let single_p = single_motion_key
             .as_ref()
             .map_or(0., |k| self.motion.ui_disclosure_progress(k, single_open));
         let header_click_key = single_inline_key.clone();
+        let header_motion_key = single_motion_key.clone();
         let hover_fg = c.strong();
         let hover_cb = group.clone();
         let h = if single_open {
@@ -951,16 +961,16 @@ impl Desktop {
             .gap(px(5.))
             .flex_shrink_0()
             .child(
-                tile(("message-edits", index), cx, move |t, w, cx| {
-                    if let Some(k) = &header_click_key {
-                        let set = &mut t.session.chat_mut().expanded;
+                tile(("message-edits", id_ix), cx, move |t, w, cx| {
+                    if let (Some(k), Some(mk)) = (&header_click_key, &header_motion_key) {
+                        let set = &mut t.source_chat_mut(src).expanded;
                         let was_open = set.contains(k);
                         if was_open {
                             set.remove(k);
                         } else {
                             set.insert(k.clone());
                         }
-                        t.motion.toggle_ui_disclosure(k, was_open);
+                        t.motion.toggle_ui_disclosure(mk, was_open);
                     } else {
                         t.inspect_edit(&id, None, w, cx)
                     }
@@ -1028,19 +1038,20 @@ impl Desktop {
         if count == 0 {
             return col().w(px(width)).mb(px(11.)).child(header);
         }
-        if !message.running
+        if src == conversation::ChatSource::Main
+            && !message.running
             && !message.failed
-            && !self.chat().busy()
+            && !chat.busy()
             && !edits
                 .files
                 .iter()
                 .any(|f| !f.complete || matches!(f.kind, Kind::Unknown | Kind::Move))
         {
-            let slot = self.chat().draft_id.clone();
+            let slot = chat.draft_id.clone();
             let item = message.id.clone();
             let undo = !self.changes.reversed.contains(&(slot, item.clone()));
             header = header.child(arrow(
-                index,
+                id_ix,
                 0,
                 tr(if undo { "Undo" } else { "Reapply" }),
                 if undo { "undo-2" } else { "redo-2" },
@@ -1050,7 +1061,7 @@ impl Desktop {
             ))
         }
         header = header.child(arrow(
-            index,
+            id_ix,
             1,
             tr("View changed files"),
             "panel-right-open",
@@ -1060,7 +1071,7 @@ impl Desktop {
         ));
         if count > 1 {
             header = header.child(arrow(
-                index,
+                id_ix,
                 2,
                 tr(if expanded {
                     "Collapse files"
@@ -1075,7 +1086,7 @@ impl Desktop {
                 c,
                 cx,
                 move |t, _, _| {
-                    let set = &mut t.session.chat_mut().expanded;
+                    let set = &mut t.source_chat_mut(src).expanded;
                     if !set.remove(&key) {
                         set.insert(key.clone());
                     }
@@ -1088,10 +1099,8 @@ impl Desktop {
             .flex_shrink_0()
             .child(header);
         if single_open || single_p > 0.005 {
-            let est = edits.files[0].hunks().lines().count().min(16) as f32;
-            let hint = (est * 20. * z + 52.).min(372.);
-            let card = self.inline_diff_card(message, &edits.files[0], 0, index, c, cx);
-            view = view.child(self.disclose(card, single_p, hint));
+            let card = self.inline_diff_card_in(src, message, &edits.files[0], 0, index, cx);
+            view = view.child(self.disclose(card, single_p));
         }
         if expanded && count > 1 {
             let folder = self.cwd();
@@ -1131,7 +1140,7 @@ impl Desktop {
                     body = body.child(line(c))
                 }
                 body = body.child(
-                    tile(("edit-file", index * 512 + i), cx, move |t, w, cx| {
+                    tile(("edit-file", id_ix * 512 + i), cx, move |t, w, cx| {
                         t.inspect_edit(&source, Some(i), w, cx)
                     })
                     .px(px(11.))
@@ -1161,8 +1170,8 @@ impl Desktop {
             }
             if count > 5 {
                 body = body.child(line(c)).child(
-                    tile(("more-edits", index), cx, move |t, _, _| {
-                        let set = &mut t.session.chat_mut().expanded;
+                    tile(("more-edits", id_ix), cx, move |t, _, _| {
+                        let set = &mut t.source_chat_mut(src).expanded;
                         if !set.remove(&all_key) {
                             set.insert(all_key.clone());
                         }
@@ -1188,7 +1197,7 @@ impl Desktop {
                         .text_color(rgb(c.muted)),
                 )
             }
-            view = view.child(self.reveal(body, ("edit-list-open", index)))
+            view = view.child(self.reveal(body, ("edit-list-open", id_ix)))
         }
         view
     }

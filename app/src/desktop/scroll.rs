@@ -81,8 +81,12 @@ impl Scroll {
         -f32::from(if self.vertical { p.y } else { p.x })
     }
     fn set(&self, t: Track, offset: f32, cx: &mut App) {
-        let mut p = self.handle.offset();
+        let current = self.read();
         let value = offset.clamp(0., t.maximum);
+        if (value - current).abs() < 0.25 {
+            return;
+        }
+        let mut p = self.handle.offset();
         if self.vertical {
             p.y = px(-value)
         } else {
