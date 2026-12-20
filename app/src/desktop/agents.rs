@@ -84,17 +84,19 @@ impl Desktop {
         .w_full()
         .gap(px(7.))
         .h(px(32.))
-        .px(px(5.))
+        .px(px(6.))
         .rounded_md()
         .hover(move |s| s.bg(rgb(c.hover)))
-        .child(
-            row().flex_shrink_0().gap(px(2.)).children(
-                agents
-                    .iter()
-                    .take(5)
-                    .map(|worker| agent_icon(&crate::i18n::worker_title(worker), c)),
-            ),
-        )
+        .when(!agents.is_empty(), |s| {
+            s.child(
+                row().flex_shrink_0().gap(px(2.)).children(
+                    agents
+                        .iter()
+                        .take(5)
+                        .map(|worker| agent_icon(&crate::i18n::worker_title(worker), c)),
+                ),
+            )
+        })
         .child(
             label(status)
                 .flex_1()

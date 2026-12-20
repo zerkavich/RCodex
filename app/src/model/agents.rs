@@ -96,6 +96,18 @@ impl Worker {
         } else {
             s(v, "agentRole")
         };
+        let answer = [
+            s(v, "lastAgentMessage"),
+            s(v, "lastMessage"),
+            s(v, "latestMessage"),
+            s(v, "summary"),
+            s(&v["lastAgentMessage"], "text"),
+            s(&v["lastMessage"], "text"),
+            s(&v["latestMessage"], "text"),
+        ]
+        .into_iter()
+        .find(|text| !text.trim().is_empty())
+        .unwrap_or("");
         Some(Self {
             id: id.to_owned(),
             name: if name.is_empty() {
@@ -108,6 +120,7 @@ impl Worker {
             model: s(v, "model").into(),
             effort: s(v, "reasoningEffort").into(),
             task: truncate(s(v, "preview"), 2400),
+            answer: truncate(answer, 2400),
             status: Status::from_thread(&v["status"]),
             updated: v["updatedAt"].as_i64().unwrap_or_default(),
             ..Default::default()

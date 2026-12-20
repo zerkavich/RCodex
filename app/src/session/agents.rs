@@ -10,12 +10,39 @@ pub(super) enum Read {
         parent: String,
         version: u64,
     },
+    Preview {
+        parent: String,
+        id: String,
+        version: u64,
+    },
     Turns {
         parent: String,
         id: String,
         version: u64,
         older: bool,
     },
+}
+fn latest_answer_from_turns(response: &Value) -> Option<String> {
+    let mut fallback = None;
+    for turn in list(response, "data") {
+        for item in list(turn, "items").iter().rev() {
+            let kind = s(item, "type");
+            if !matches!(kind, "agentMessage" | "plan") {
+                continue;
+            }
+            let text = s(item, "text").trim();
+            if text.is_empty() {
+                continue;
+            }
+            if kind == "agentMessage" && s(item, "phase") != "commentary" {
+                return Some(truncate(text, 2400));
+            }
+            if fallback.is_none() {
+                fallback = Some(truncate(text, 2400));
+            }
+        }
+    }
+    fallback
 }
 #[derive(Default)]
 pub struct Board {
@@ -30,6 +57,7 @@ pub struct Board {
     turn_epoch: u64,
     cursors: HashSet<String>,
     history_cursors: HashSet<String>,
+    previewed: HashSet<String>,
     live: HashSet<String>,
     child_turns: HashMap<String, String>,
     origin_turns: HashMap<String, String>,
@@ -205,6 +233,38 @@ impl Session {
             "sourceKinds":["subAgent","subAgentThreadSpawn","subAgentReview","subAgentOther"],"limit":100,
             "modelProviders":[],"cursor":cursor,"sortKey":"updated_at"}))
     }
+    fn request_agent_previews(&mut self) {
+        if !self.ready || self.active != self.workers.parent {
+            return;
+        }
+        let parent = self.workers.parent.clone();
+        let version = self.workers.list_epoch;
+        let ids: Vec<String> = self
+            .workers
+            .agents
+            .iter()
+            .filter(|w| {
+                !w.status.active()
+                    && w.answer.trim().is_empty()
+                    && !self.workers.previewed.contains(&w.id)
+            })
+            .take(12)
+            .map(|w| w.id.clone())
+            .collect();
+        for id in ids {
+            self.workers.previewed.insert(id.clone());
+            let read = Read::Preview {
+                parent: parent.clone(),
+                id: id.clone(),
+                version,
+            };
+            self.ask(
+                Request::Workers(read),
+                "thread/turns/list",
+                json!({"threadId":id,"sortDirection":"desc","limit":1,"itemsView":"full","cursor":null}),
+            );
+        }
+    }
     pub fn inspect_agent(&mut self, id: &str) {
         if self.active != self.workers.parent || !self.workers.agents.iter().any(|a| a.id == id) {
             return;
@@ -276,12 +336,30 @@ impl Session {
                 }
                 let cursor = s(r, "nextCursor");
                 if cursor.is_empty() {
-                    board.loading = false
+                    board.loading = false;
+                    self.request_agent_previews();
                 } else if board.cursors.len() >= 8 || !board.cursors.insert(cursor.into()) {
                     board.loading = false;
-                    board.error = Some("Showing part of the subagent list.".into())
+                    board.error = Some("Showing part of the subagent list.".into());
+                    self.request_agent_previews();
                 } else {
                     self.worker_page(Some(cursor.into()))
+                }
+            }
+            Read::Preview {
+                parent,
+                id,
+                version,
+            } if parent == self.active
+                && parent == board.parent
+                && version == board.list_epoch =>
+            {
+                if let Some(response) = result
+                    && let Some(text) = latest_answer_from_turns(response)
+                    && let Some(worker) = board.agents.iter_mut().find(|w| w.id == id)
+                    && worker.answer.trim().is_empty()
+                {
+                    worker.answer = text;
                 }
             }
             Read::Turns {
@@ -326,6 +404,13 @@ impl Session {
                     if !keep_status {
                         worker.status = Status::from_state(status);
                     }
+                }
+                if !older
+                    && let Some(text) = latest_answer_from_turns(response)
+                    && let Some(worker) = board.agents.iter_mut().find(|w| w.id == id)
+                    && worker.answer.trim().is_empty()
+                {
+                    worker.answer = text;
                 }
                 board.timeline.merge_older(response);
                 if board.agents.iter().any(|w| w.id == id && w.status == Status::Done)

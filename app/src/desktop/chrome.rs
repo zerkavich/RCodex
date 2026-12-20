@@ -437,7 +437,7 @@ impl Desktop {
             .overflow_y_scroll()
             .track_scroll(&self.side_scroll)
             .px(px(8.))
-            .pr(px(18.))
+            .pr(px(12.))
             .pt(px(5.))
             .pb(px(15.));
         let mut ix = 0;
@@ -839,13 +839,7 @@ impl Desktop {
                             )
                         },
                     )
-                    .child(scroll::rail(
-                        "sidebar-scrollbar",
-                        &self.side_scroll,
-                        true,
-                        self.prefs().light,
-                        None,
-                    )),
+                    .child(typography::scrollbar(&self.side_scroll, self.prefs().light)),
             )
             .child(
                 row()

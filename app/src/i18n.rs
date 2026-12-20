@@ -1583,6 +1583,9 @@ const TEXT: &[(&str, &str)] = &[
     ("Пропущено файлов: {}", "{} files omitted"),
     ("Показать все источники", "View all sources"),
     ("Проверка изменений…", "Checking changes…"),
+    ("Что будем создавать?", "What will we build?"),
+    ("Поручите что угодно", "Ask anything"),
+    ("Этот компьютер", "This computer"),
 ];
 
 #[cfg(test)]

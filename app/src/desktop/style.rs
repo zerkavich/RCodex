@@ -64,7 +64,7 @@ impl Colors {
                 shell_border: 0x444344,
                 top: 0x1c1a20,
                 bottom: 0x1c1a20,
-                fg: 0xdfdfdf,
+                fg: 0xd8d7d8,
                 subtle: 0x9b989b,
                 muted: 0x8d8a8d,
                 dim: 0x696869,

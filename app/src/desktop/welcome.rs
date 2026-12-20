@@ -128,9 +128,9 @@ impl Desktop {
         let z = self.prefs().zoom;
         let reduced = self.motion.reduced;
         let state = self.home;
-        let size = (32. * z)
+        let size = (29. * z)
             .min(width / 11.65)
-            .min(if self.last_bounds.1 < 520. { 24. } else { 48. })
+            .min(if self.last_bounds.1 < 520. { 22. } else { 42. })
             .max(16.);
         let short = self.last_bounds.1 < 490.
             || self.chat().draft.text.lines().count() > 5 && self.last_bounds.1 < 670.;
@@ -138,7 +138,7 @@ impl Desktop {
             .items_center()
             .w(px(width))
             .flex_shrink_0()
-            .mb(px(if short { 12. } else { 24. }))
+            .mb(px(if short { 12. } else { 20. }))
             .text_size(px(size))
             .line_height(px(size * 1.2))
             .font_weight(FontWeight::NORMAL)
@@ -147,8 +147,8 @@ impl Desktop {
             headline = headline.child(
                 div()
                     .id("home-mark")
-                    .mb(px(24.))
-                    .size(px(56.))
+                    .mb(px(18.))
+                    .size(px(46.))
                     .flex_shrink_0()
                     .cursor_pointer()
                     .on_hover(cx.listener(|t, h: &bool, _, cx| {
@@ -174,53 +174,8 @@ impl Desktop {
         if self.chat().temporary.is_some() {
             return headline.child(label(self.chat().info.title.clone()));
         }
-        if let Some(name) = project {
-            let stacked = (13.05 + name.chars().count() as f32 * 0.58) * size > width;
-            let available = if stacked {
-                width
-            } else {
-                (width - size * 11.75).max(size)
-            };
-            let link = tile("hero-project", cx, |t, w, cx| {
-                t.show_modal(Modal::Project, w, cx)
-            })
-            .relative()
-            .max_w(px(available))
-            .hover(move |s| s.text_color(rgb(c.subtle)))
-            .child(label(format!("{name}?")))
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |b, _, w, _| {
-                        let mut x = b.left();
-                        while x < b.right() {
-                            w.paint_quad(fill(
-                                Bounds::new(
-                                    point(x, b.bottom() - px(1.)),
-                                    gpui::size(px(1.1), px(1.1)),
-                                ),
-                                rgb(c.dim),
-                            ));
-                            x += px(3.)
-                        }
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            );
-            headline.child(
-                (if stacked {
-                    col().items_center()
-                } else {
-                    row().gap(px(size * 0.26))
-                })
-                .max_w_full()
-                .child(label(tr("Работайте в проекте")))
-                .child(link),
-            )
-        } else {
-            headline.child(label(tr("Работайте с Codex")))
-        }
+        let _ = project;
+        headline.child(label(tr("Что будем создавать?")))
     }
 }
 #[cfg(test)]

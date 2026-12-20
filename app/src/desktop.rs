@@ -324,7 +324,7 @@ impl Desktop {
         let send_enter = session.prefs.send_enter;
         let editor = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .placeholder(tr("Работайте с Codex"))
+                .placeholder(tr("Поручите что угодно"))
                 .auto_grow(1, 9)
                 .submit_on_enter(send_enter)
         });
@@ -1100,8 +1100,14 @@ impl Desktop {
             self.pending_editor = key;
             let text = self.chat().draft.text.clone();
             let submit = self.prefs().enter_submits(&text);
+            let placeholder = tr(if self.session.is_new() && !self.chat().busy() {
+                "Поручите что угодно"
+            } else {
+                "Работайте с Codex"
+            });
             self.editor.update(cx, |s, c| {
                 let end = text.len();
+                s.set_placeholder(placeholder, w, c);
                 s.set_submit_on_enter(submit, c);
                 s.set_value(text, w, c);
                 s.set_selected_range(end..end, c)

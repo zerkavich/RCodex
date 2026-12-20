@@ -42,7 +42,7 @@ impl<F: Fn(String) + Clone + Send + Sync + 'static> MarkdownPlugin for LocalFile
                 .map(str::to_ascii_lowercase)
                 .as_deref()
             {
-                Some("json" | "jsonl") => "{}",
+                Some("json" | "jsonl") => "braces",
                 Some(
                     "rs" | "py" | "ps1" | "js" | "ts" | "c" | "h" | "cpp" | "hpp" | "toml" | "yaml"
                     | "yml",
@@ -91,11 +91,7 @@ impl<F: Fn(String) + Clone + Send + Sync + 'static> MarkdownPlugin for LocalFile
                     cx.stop_propagation();
                     open(href.clone());
                 })
-                .child(if link.glyph == "{}" {
-                    div().text_size(px(10.)).child("{}").into_any_element()
-                } else {
-                    icon(link.glyph, 12., color).into_any_element()
-                })
+                .child(icon(link.glyph, 12., color))
                 .child(label(title).id("label").min_w_0().hover(|s| s.underline())),
         ))
     }
@@ -131,68 +127,74 @@ impl Desktop {
             .pl(px(9.))
             .pr(px(10.))
             .gap(px(4.));
-        top = top
-            .child(
-                tile("conversation-title", cx, |t, _, _| {
-                    t.target = t.session.active.clone();
-                    t.popup(Menu::Title)
-                })
-                .h(px(29.))
-                .min_w_0()
-                .flex_initial()
-                .rounded_md()
-                .px(px(8.))
-                .gap(px(8.))
-                .hover(move |s| s.bg(rgb(c.hover)))
+        if new && chat.temporary.is_none() {
+            top = top.child(space()).when(self.panel.is_none(), |s| {
+                s.child(self.right_panel_toggle("right-panel-toggle", c, cx))
+            });
+        } else {
+            top = top
                 .child(
-                    label(title.to_string())
-                        .min_w_0()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(13.5 * z)),
+                    tile("conversation-title", cx, |t, _, _| {
+                        t.target = t.session.active.clone();
+                        t.popup(Menu::Title)
+                    })
+                    .h(px(29.))
+                    .min_w_0()
+                    .flex_initial()
+                    .rounded_md()
+                    .px(px(8.))
+                    .gap(px(8.))
+                    .hover(move |s| s.bg(rgb(c.hover)))
+                    .child(
+                        label(title.to_string())
+                            .min_w_0()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.5 * z)),
+                    )
+                    .child(icon("chevron-down", 12., c.subtle).flex_shrink_0()),
                 )
-                .child(icon("chevron-down", 12., c.subtle).flex_shrink_0()),
-            )
-            .child(space());
-        if width > 660. && self.panel.is_none() {
+                .child(space());
+            if width > 660. && self.panel.is_none() {
+                top = top
+                    .child(button(
+                        "git",
+                        "git-branch",
+                        self.hint(tr("Review changes  Ctrl+Shift+G")),
+                        c,
+                        cx,
+                        |t, w, cx| t.open_panel(Panel::Review, w, cx),
+                    ))
+                    .child(button(
+                        "shell",
+                        "square-terminal",
+                        self.hint(tr("Terminal  Ctrl+J")),
+                        c,
+                        cx,
+                        |t, w, cx| t.open_panel(Panel::Terminal, w, cx),
+                    ))
+                    .child(button(
+                        "browse",
+                        "globe",
+                        self.hint(tr("Browser  Ctrl+Shift+B")),
+                        c,
+                        cx,
+                        |t, w, cx| t.open_panel(Panel::Browser, w, cx),
+                    ));
+            }
             top = top
                 .child(button(
-                    "git",
-                    "git-branch",
-                    self.hint(tr("Review changes  Ctrl+Shift+G")),
+                    "share",
+                    "upload",
+                    tr("Share or copy"),
                     c,
                     cx,
-                    |t, w, cx| t.open_panel(Panel::Review, w, cx),
+                    |t, _, _| t.popup(Menu::Share),
                 ))
-                .child(button(
-                    "shell",
-                    "square-terminal",
-                    self.hint(tr("Terminal  Ctrl+J")),
-                    c,
-                    cx,
-                    |t, w, cx| t.open_panel(Panel::Terminal, w, cx),
-                ))
-                .child(button(
-                    "browse",
-                    "globe",
-                    self.hint(tr("Browser  Ctrl+Shift+B")),
-                    c,
-                    cx,
-                    |t, w, cx| t.open_panel(Panel::Browser, w, cx),
-                ));
+                .when(self.panel.is_none(), |s| {
+                    s.child(self.panel_menu_button("panels", c, cx))
+                        .child(self.right_panel_toggle("right-panel-toggle", c, cx))
+                });
         }
-        top = top
-            .child(button(
-                "share",
-                "upload",
-                tr("Share or copy"),
-                c,
-                cx,
-                |t, _, _| t.popup(Menu::Share),
-            ))
-            .when(self.panel.is_none(), |s| {
-                s.child(self.panel_menu_button("panels", c, cx))
-                    .child(self.right_panel_toggle("right-panel-toggle", c, cx))
-            });
         pane = pane.child(top);
         if !new {
             pane = pane.child(line(c))
@@ -279,68 +281,79 @@ impl Desktop {
             let occupied = chat.draft.text.lines().count() > 5
                 || chat.draft.text.len() > 320
                 || !chat.draft.files.is_empty();
-            return pane.child(
-                col()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .pb(px(if h < 530. { 5. } else { 38. }))
-                    .overflow_hidden()
-                    .when(h > 475. || !occupied, |v| {
-                        v.child(self.welcome(
-                            body_w,
-                            (!project.is_empty()).then_some(project_name.clone()),
-                            cx,
-                        ))
-                    })
-                    .child(self.composer(body_w, w, cx))
-                    .child(
-                        row()
-                            .mt(px(8.))
-                            .w(px(body_w))
-                            .gap(px(5.))
-                            .pl(px(3.))
-                            .child(
-                                tile("project-picker", cx, |t, w, cx| {
-                                    t.show_modal(Modal::Project, w, cx)
-                                })
-                                .h(px(30.))
-                                .max_w(px(project_max))
-                                .px(px(7.))
-                                .rounded_md()
-                                .gap(px(7.))
-                                .text_color(rgb(c.muted))
-                                .hover(move |s| s.bg(rgb(c.hover)))
-                                .child(icon("folder", 14., c.muted))
-                                .child(label(project_name).text_size(px(13. * z)))
-                                .child(icon(
-                                    "chevron-down",
-                                    12.,
-                                    c.muted,
-                                )),
-                            )
-                            .child(space())
-                            .children(checkout)
-                            .child(
-                                tile("where", cx, |t, _, _| t.popup(Menu::Location))
-                                    .tooltip(|w, cx| {
-                                        Tooltip::new(tr("Choose where to run this chat"))
-                                            .build(w, cx)
+            let strip_w = (body_w - 28.).max(180.);
+            return pane
+                .child(
+                    col()
+                        .flex_1()
+                        .w_full()
+                        .items_center()
+                        .justify_center()
+                        .overflow_hidden()
+                        .when(h > 475. || !occupied, |v| {
+                            v.child(self.welcome(
+                                body_w,
+                                (!project.is_empty()).then_some(project_name.clone()),
+                                cx,
+                            ))
+                        }),
+                )
+                .child(
+                    col()
+                        .flex_shrink_0()
+                        .w_full()
+                        .items_center()
+                        .pb(px(15.))
+                        .child(
+                            row()
+                                .w(px(strip_w))
+                                .h(px(36.))
+                                .px(px(10.))
+                                .gap(px(10.))
+                                .bg(rgb(c.raised))
+                                .border_t_1()
+                                .border_l_1()
+                                .border_r_1()
+                                .border_color(rgb(c.border))
+                                .rounded_t(px(14.))
+                                .mb(px(-1.))
+                                .child(
+                                    tile("where", cx, |t, _, _| t.popup(Menu::Location))
+                                        .tooltip(|w, cx| {
+                                            Tooltip::new(tr("Choose where to run this chat"))
+                                                .build(w, cx)
+                                        })
+                                        .gap(px(6.))
+                                        .h(px(26.))
+                                        .rounded_md()
+                                        .px(px(6.))
+                                        .hover(move |s| s.bg(rgb(c.hover)))
+                                        .child(icon("monitor", 14., c.fg))
+                                        .child(
+                                            label(tr("Этот компьютер"))
+                                                .text_size(px(12.5 * z))
+                                                .text_color(rgb(c.fg)),
+                                        ),
+                                )
+                                .child(
+                                    tile("project-picker", cx, |t, w, cx| {
+                                        t.show_modal(Modal::Project, w, cx)
                                     })
-                                    .gap(px(6.))
-                                    .h(px(28.))
-                                    .rounded_md()
+                                    .h(px(26.))
+                                    .max_w(px(project_max))
                                     .px(px(6.))
+                                    .rounded_md()
+                                    .gap(px(6.))
+                                    .text_color(rgb(c.muted))
                                     .hover(move |s| s.bg(rgb(c.hover)))
-                                    .child(icon("monitor", 14., c.muted))
-                                    .child(
-                                        label(tr("Локально"))
-                                            .text_size(px(13. * z))
-                                            .text_color(rgb(c.muted)),
-                                    ),
-                            ),
-                    ),
-            );
+                                    .child(icon("folder", 14., c.muted))
+                                    .child(label(project_name).text_size(px(12.5 * z))),
+                                )
+                                .child(space())
+                                .children(checkout),
+                        )
+                        .child(self.composer(body_w, w, cx)),
+                );
         }
         let mut timeline = col()
             .id("timeline")
@@ -1222,7 +1235,11 @@ impl Desktop {
                     self.with_file_paste(Textarea::new(&self.editor).xsmall(), cx)
                         .appearance(false)
                         .bordered(false)
-                        .aria_label(tr("Работайте с Codex"))
+                        .aria_label(tr(if self.session.is_new() && !chat.busy() {
+                            "Поручите что угодно"
+                        } else {
+                            "Работайте с Codex"
+                        }))
                         .text_size(px(13.96 * z))
                         .line_height(px(22. * z))
                         .pl(px(0.3))

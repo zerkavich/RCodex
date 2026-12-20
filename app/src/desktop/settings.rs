@@ -127,8 +127,17 @@ impl Desktop {
 
     pub(super) fn refresh_language(&mut self, w: &mut Win, cx: &mut Cx) {
         crate::i18n::set(self.prefs().ui_language);
+        let new_chat = self.session.is_new() && !self.chat().busy();
         self.editor.update(cx, |s, cx| {
-            s.set_placeholder(tr("Работайте с Codex"), w, cx)
+            s.set_placeholder(
+                tr(if new_chat {
+                    "Поручите что угодно"
+                } else {
+                    "Работайте с Codex"
+                }),
+                w,
+                cx,
+            )
         });
         self.address.update(cx, |s, cx| {
             s.set_placeholder(tr("Search or enter URL"), w, cx)
@@ -212,7 +221,7 @@ impl Desktop {
         Theme::sync_base(cx);
         #[cfg(windows)]
         {
-            let amount = if self.prefs().light { 24 } else { 98 };
+            let amount = if self.prefs().light { 24 } else { 42 };
             #[cfg(debug_assertions)]
             let amount = std::env::args()
                 .skip_while(|s| s != "--qa-contrast")

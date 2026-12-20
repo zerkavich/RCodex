@@ -4,6 +4,8 @@ use gpui_base::SelectableText;
 use std::ops::Range;
 
 fn readable_mentions(source: &str) -> (String, Vec<Range<usize>>) {
+    let unescaped = source.replace("\\`", "`");
+    let source = unescaped.as_str();
     let mut text = String::with_capacity(source.len());
     let mut ranges = Vec::new();
     let mut rest = source;
@@ -57,9 +59,9 @@ pub(super) fn user_message(id: impl Into<ElementId>, source: &str) -> Selectable
 }
 
 pub(super) fn scrollbar(handle: &ScrollHandle, light: bool) -> impl IntoElement {
-    let base = if light { 0x00000023 } else { 0xffffff16 };
-    let hover = if light { 0x00000040 } else { 0xffffff35 };
-    let active = if light { 0x00000065 } else { 0xffffff56 };
+    let base = if light { 0x00000023 } else { 0xffffff32 };
+    let hover = if light { 0x00000040 } else { 0xffffff4d };
+    let active = if light { 0x00000065 } else { 0xffffff6b };
     gpui_component::scroll::Scrollbar::vertical(handle)
         .mode(gpui_base::ScrollbarMode::Always)
         .styles(move |s| {
@@ -81,5 +83,9 @@ mod tests {
         assert_eq!(&display[spans[0].clone()], "Capture");
         assert_eq!(&display[spans[1].clone()], "اختبار");
         assert_eq!(readable_mentions("[a [@b](app://x) [bad").0, "[a @b [bad");
+        assert_eq!(
+            readable_mentions(r"fix in \`D:\CodexRust\` now").0,
+            r"fix in `D:\CodexRust` now"
+        );
     }
 }

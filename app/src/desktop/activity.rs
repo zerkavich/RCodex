@@ -105,29 +105,47 @@ pub(super) fn work_groups(
     messages: &[Message],
     range: Range<usize>,
 ) -> Vec<Vec<(usize, &Message)>> {
+    let worker_key = |w: &crate::model::agents::Worker| -> String {
+        if !w.id.is_empty() {
+            w.id.clone()
+        } else {
+            w.title()
+        }
+    };
     let turn = messages.get(range.start).and_then(Message::turn_id);
-    let mut finished_workers = std::collections::HashSet::<&str>::new();
-    if let Some(turn_id) = turn {
-        for prev in &messages[..range.start] {
-            if prev.turn_id() != Some(turn_id)
-                || !crate::model::is_worker_step(prev)
-                || crate::model::is_worker_update(prev)
-            {
-                continue;
-            }
-            match prev.worker_action {
-                Some("{} finished" | "{} closed") => {
-                    for w in &prev.workers {
-                        finished_workers.insert(w.id.as_str());
-                    }
+    let turn_begin = if let Some(turn_id) = turn {
+        messages[..range.start]
+            .iter()
+            .position(|m| m.turn_id() == Some(turn_id))
+            .unwrap_or(range.start)
+    } else {
+        messages[..range.start]
+            .iter()
+            .rposition(|m| m.role == Role::User)
+            .map_or(0, |i| i + 1)
+    };
+    let mut finished_workers = std::collections::HashSet::<String>::new();
+    for prev in &messages[turn_begin..range.start] {
+        if let Some(turn_id) = turn
+            && prev.turn_id() != Some(turn_id)
+        {
+            continue;
+        }
+        if !crate::model::is_worker_step(prev) || crate::model::is_worker_update(prev) {
+            continue;
+        }
+        match prev.worker_action {
+            Some("{} finished" | "{} closed") => {
+                for w in &prev.workers {
+                    finished_workers.insert(worker_key(w));
                 }
-                Some("{} started" | "{} starting" | "{} resumed" | crate::model::WORKER_MESSAGE) => {
-                    for w in &prev.workers {
-                        finished_workers.remove(w.id.as_str());
-                    }
-                }
-                _ => {}
             }
+            Some("{} started" | "{} starting" | "{} resumed") => {
+                for w in &prev.workers {
+                    finished_workers.remove(&worker_key(w));
+                }
+            }
+            _ => {}
         }
     }
     let mut tools = Vec::new();
@@ -136,26 +154,25 @@ pub(super) fn work_groups(
         let item = &messages[i];
         if crate::model::is_worker_step(item) {
             if !crate::model::is_worker_update(item) {
-                let duplicate_done = matches!(item.worker_action, Some("{} finished" | "{} closed"))
-                    && !item.workers.is_empty()
-                    && item
-                        .workers
-                        .iter()
-                        .all(|w| finished_workers.contains(w.id.as_str()));
+                let duplicate_done =
+                    matches!(item.worker_action, Some("{} finished" | "{} closed"))
+                        && !item.workers.is_empty()
+                        && item
+                            .workers
+                            .iter()
+                            .all(|w| finished_workers.contains(&worker_key(w)));
                 if duplicate_done {
                     continue;
                 }
                 match item.worker_action {
                     Some("{} finished" | "{} closed") => {
                         for w in &item.workers {
-                            finished_workers.insert(w.id.as_str());
+                            finished_workers.insert(worker_key(w));
                         }
                     }
-                    Some(
-                        "{} started" | "{} starting" | "{} resumed" | crate::model::WORKER_MESSAGE,
-                    ) => {
+                    Some("{} started" | "{} starting" | "{} resumed") => {
                         for w in &item.workers {
-                            finished_workers.remove(w.id.as_str());
+                            finished_workers.remove(&worker_key(w));
                         }
                     }
                     _ => {}
@@ -812,6 +829,10 @@ mod tests {
                 "2",
                 json!({"type":"subAgentActivity","id":"2","agentThreadId":"a1","agentLabel":"Polish","kind":"completed"}),
             ),
+            parse(
+                "2b",
+                json!({"type":"collabAgentToolCall","id":"2b","tool":"send_input","receiverThreadIds":["a1"]}),
+            ),
             Message::new("t1/3", Role::Agent, "Applying edits."),
             parse(
                 "4",
@@ -821,21 +842,33 @@ mod tests {
                 "5",
                 json!({"type":"subAgentActivity","id":"5","agentThreadId":"a1","agentLabel":"Polish","kind":"completed"}),
             ),
-            Message::new("t1/6", Role::Agent, "Restarting worker."),
+            Message::new("t1/6", Role::Agent, "More edits."),
             parse(
-                "7",
-                json!({"type":"subAgentActivity","id":"7","agentThreadId":"a1","agentLabel":"Polish","kind":"started"}),
+                "6b",
+                json!({"type":"commandExecution","id":"6b","command":"cargo test","status":"completed"}),
             ),
+            parse(
+                "6c",
+                json!({"type":"subAgentActivity","id":"6c","agentThreadId":"a1","agentLabel":"Polish","kind":"completed"}),
+            ),
+            Message::new("t1/7", Role::Agent, "Restarting worker."),
             parse(
                 "8",
-                json!({"type":"subAgentActivity","id":"8","agentThreadId":"a1","agentLabel":"Polish","kind":"completed"}),
+                json!({"type":"subAgentActivity","id":"8","agentThreadId":"a1","agentLabel":"Polish","kind":"started"}),
+            ),
+            parse(
+                "9",
+                json!({"type":"subAgentActivity","id":"9","agentThreadId":"a1","agentLabel":"Polish","kind":"completed"}),
             ),
         ];
-        assert_eq!(work_groups(&messages, 0..2).len(), 1);
-        let after_edits = work_groups(&messages, 3..5);
-        assert_eq!(after_edits.len(), 1);
-        assert_eq!(after_edits[0][0].0, 3);
-        let restarted = work_groups(&messages, 6..8);
+        assert_eq!(work_groups(&messages, 0..3).len(), 1);
+        let after_edits_1 = work_groups(&messages, 4..6);
+        assert_eq!(after_edits_1.len(), 1);
+        assert_eq!(after_edits_1[0][0].0, 4);
+        let after_edits_2 = work_groups(&messages, 7..9);
+        assert_eq!(after_edits_2.len(), 1);
+        assert_eq!(after_edits_2[0][0].0, 7);
+        let restarted = work_groups(&messages, 10..12);
         assert_eq!(restarted.len(), 1);
         assert_eq!(restarted[0].len(), 2);
     }
