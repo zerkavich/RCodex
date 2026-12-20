@@ -1,11 +1,11 @@
 use super::*;
 
-fn summary_heading(title: &'static str) -> Div {
+fn summary_heading(title: &'static str, c: Colors) -> Div {
     row().w_full().h(px(30.)).flex_shrink_0().child(
         label(tr(title))
             .flex_1()
             .text_size(px(13.))
-            .font_weight(FontWeight::SEMIBOLD),
+            .text_color(rgb(c.muted)),
     )
 }
 
@@ -52,7 +52,7 @@ impl Desktop {
     fn summary_panel(&self, c: Colors, cx: &mut Cx) -> Stateful<Div> {
         let mut outputs = col()
             .gap(px(3.))
-            .child(summary_heading("Outputs").child(button(
+            .child(summary_heading("Outputs", c).child(button(
                 "add-output",
                 "plus",
                 tr("Create output"),
@@ -77,12 +77,10 @@ impl Desktop {
                 tile("create-output", cx, Self::create_output_prompt)
                     .h(px(31.))
                     .px(px(6.))
-                    .gap(px(7.))
                     .rounded_md()
                     .hover(move |s| s.bg(rgb(c.hover)))
                     .text_color(rgb(c.muted))
                     .text_size(px(13.))
-                    .child(icon("file-plus", 14., c.muted))
                     .child(tr("Create output")),
             );
         }
@@ -112,7 +110,7 @@ impl Desktop {
             .child(outputs)
             .child(
                 col()
-                    .child(summary_heading("Subagents"))
+                    .child(summary_heading("Subagents", c))
                     .child(self.agents_summary(c, cx)),
             )
             .child(self.mcp_sources(true, c, cx))
@@ -120,7 +118,7 @@ impl Desktop {
 
     fn mcp_sources(&self, compact: bool, c: Colors, cx: &mut Cx) -> Div {
         let mut list = col().gap(px(3.)).child(
-            summary_heading(if compact { "Sources" } else { "MCP servers" }).child(button(
+            summary_heading(if compact { "Sources" } else { "MCP servers" }, c).child(button(
                 "add-source",
                 "plus",
                 tr("MCP servers"),
@@ -199,13 +197,13 @@ impl Desktop {
                 .self_start()
                 .h(px(29.))
                 .px(px(6.))
-                .gap(px(5.))
+                .gap(px(7.))
                 .rounded_md()
                 .text_size(px(13.))
                 .text_color(rgb(c.muted))
                 .hover(move |s| s.bg(rgb(c.hover)))
-                .child(tr("Show all"))
-                .child(icon("chevron-right", 13., c.muted)),
+                .child(icon("sources-link", 14., c.muted))
+                .child(tr("Show all")),
             );
         }
         list.flex_shrink_0()
@@ -223,7 +221,7 @@ impl Desktop {
             .gap(px(3.))
             .child(self.mcp_sources(false, c, cx));
         if !entries.is_empty() {
-            out = out.child(summary_heading("Chat sources").mt(px(11.)));
+            out = out.child(summary_heading("Chat sources", c).mt(px(11.)));
         }
         for (i, entry) in entries.into_iter().enumerate() {
             let key = entry.key();
@@ -315,7 +313,7 @@ impl Desktop {
                 let tab_fill = if self.prefs().light {
                     c.raised
                 } else {
-                    0x292a2b
+                    c.selected
                 };
                 let tab_text = c.strong();
                 let fade = |bg: u32| {

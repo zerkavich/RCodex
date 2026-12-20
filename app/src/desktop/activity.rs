@@ -105,12 +105,61 @@ pub(super) fn work_groups(
     messages: &[Message],
     range: Range<usize>,
 ) -> Vec<Vec<(usize, &Message)>> {
+    let turn = messages.get(range.start).and_then(Message::turn_id);
+    let mut finished_workers = std::collections::HashSet::<&str>::new();
+    if let Some(turn_id) = turn {
+        for prev in &messages[..range.start] {
+            if prev.turn_id() != Some(turn_id)
+                || !crate::model::is_worker_step(prev)
+                || crate::model::is_worker_update(prev)
+            {
+                continue;
+            }
+            match prev.worker_action {
+                Some("{} finished" | "{} closed") => {
+                    for w in &prev.workers {
+                        finished_workers.insert(w.id.as_str());
+                    }
+                }
+                Some("{} started" | "{} starting" | "{} resumed" | crate::model::WORKER_MESSAGE) => {
+                    for w in &prev.workers {
+                        finished_workers.remove(w.id.as_str());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     let mut tools = Vec::new();
     let mut workers = Vec::new();
     for i in range {
         let item = &messages[i];
         if crate::model::is_worker_step(item) {
             if !crate::model::is_worker_update(item) {
+                let duplicate_done = matches!(item.worker_action, Some("{} finished" | "{} closed"))
+                    && !item.workers.is_empty()
+                    && item
+                        .workers
+                        .iter()
+                        .all(|w| finished_workers.contains(w.id.as_str()));
+                if duplicate_done {
+                    continue;
+                }
+                match item.worker_action {
+                    Some("{} finished" | "{} closed") => {
+                        for w in &item.workers {
+                            finished_workers.insert(w.id.as_str());
+                        }
+                    }
+                    Some(
+                        "{} started" | "{} starting" | "{} resumed" | crate::model::WORKER_MESSAGE,
+                    ) => {
+                        for w in &item.workers {
+                            finished_workers.remove(w.id.as_str());
+                        }
+                    }
+                    _ => {}
+                }
                 workers.push((i, item));
             }
         } else {
@@ -360,11 +409,7 @@ impl Desktop {
             .into_any_element()
     }
     pub(super) fn work_group_rows(&self, width: f32, _workers: bool) -> Div {
-        let border = if self.prefs().light {
-            self.colors().border
-        } else {
-            0x2a2a30
-        };
+        let border = self.colors().border;
         col()
             .flex_shrink_0()
             .mt(px(4. * self.prefs().zoom))
@@ -378,6 +423,9 @@ impl Desktop {
 
     pub(super) fn commands(&self, range: Range<usize>, width: f32, w: &Win, cx: &mut Cx) -> Div {
         let groups = work_groups(&self.chat().messages, range.clone());
+        if groups.is_empty() {
+            return div();
+        }
         let last_non_worker = (self.chat().turn.is_some() && range.end == self.chat().messages.len())
             .then(|| {
                 groups
@@ -433,7 +481,7 @@ impl Desktop {
             let (title, symbol) = self.work_summary(&items, live_phase);
             let key = format!("commands/{}", items[0].id);
             let open = self.open_activity(&key);
-            let hover_text = if self.prefs().light { c.fg } else { 0xececee };
+            let hover_text = c.strong();
             let icon_color = if symbol == "mcp-badge" {
                 MCP_ACCENT
             } else {
@@ -744,7 +792,54 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::shell_text;
+    use super::{shell_text, work_groups};
+    use crate::model::{Message, Role};
+    use serde_json::json;
+
+    #[test]
+    fn duplicate_subagent_completions_in_same_turn_are_suppressed() {
+        let parse = |id: &str, value: serde_json::Value| {
+            let mut m = Message::parse(&value).unwrap();
+            m.id = format!("t1/{id}");
+            m
+        };
+        let messages = vec![
+            parse(
+                "1",
+                json!({"type":"subAgentActivity","id":"1","agentThreadId":"a1","agentLabel":"Polish","kind":"started"}),
+            ),
+            parse(
+                "2",
+                json!({"type":"subAgentActivity","id":"2","agentThreadId":"a1","agentLabel":"Polish","kind":"completed"}),
+            ),
+            Message::new("t1/3", Role::Agent, "Applying edits."),
+            parse(
+                "4",
+                json!({"type":"commandExecution","id":"4","command":"cargo check","status":"completed"}),
+            ),
+            parse(
+                "5",
+                json!({"type":"subAgentActivity","id":"5","agentThreadId":"a1","agentLabel":"Polish","kind":"completed"}),
+            ),
+            Message::new("t1/6", Role::Agent, "Restarting worker."),
+            parse(
+                "7",
+                json!({"type":"subAgentActivity","id":"7","agentThreadId":"a1","agentLabel":"Polish","kind":"started"}),
+            ),
+            parse(
+                "8",
+                json!({"type":"subAgentActivity","id":"8","agentThreadId":"a1","agentLabel":"Polish","kind":"completed"}),
+            ),
+        ];
+        assert_eq!(work_groups(&messages, 0..2).len(), 1);
+        let after_edits = work_groups(&messages, 3..5);
+        assert_eq!(after_edits.len(), 1);
+        assert_eq!(after_edits[0][0].0, 3);
+        let restarted = work_groups(&messages, 6..8);
+        assert_eq!(restarted.len(), 1);
+        assert_eq!(restarted[0].len(), 2);
+    }
+
     #[test]
     fn preview_keeps_recent_lines_and_both_ends_of_a_wide_line() {
         let input = format!(

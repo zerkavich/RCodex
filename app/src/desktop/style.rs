@@ -59,24 +59,24 @@ impl Colors {
             }
         } else {
             Self {
-                bg: 0x141416,
-                shell: 0x19191c,
-                shell_border: 0x2d2d33,
-                top: 0x1c1c1f,
-                bottom: 0x1c1c1f,
-                fg: 0xe8e8ea,
-                subtle: 0x9a9aa2,
-                muted: 0x9a9aa2,
-                dim: 0x72727a,
-                border: 0x27272c,
-                hover: 0x232327,
-                selected: 0x28282c,
-                raised: 0x222226,
-                compose: 0x2b2b2e,
-                pop: 0x212125,
-                pop_border: 0x34343b,
-                pop_hover: 0x2e2e34,
-                badge: 0x2a2a2e,
+                bg: 0x191819,
+                shell: 0x2b2a2b,
+                shell_border: 0x444344,
+                top: 0x1c1a20,
+                bottom: 0x1c1a20,
+                fg: 0xdfdfdf,
+                subtle: 0x9b989b,
+                muted: 0x8d8a8d,
+                dim: 0x696869,
+                border: 0x2c2b2c,
+                hover: 0x262528,
+                selected: 0x2f2e32,
+                raised: 0x232223,
+                compose: 0x373637,
+                pop: 0x2b2a2b,
+                pop_border: 0x3f3e3f,
+                pop_hover: 0x3e3d3e,
+                badge: 0x302f30,
                 purple: 0xc59bf3,
                 good: 0x78cc91,
                 bad: 0xff928c,
@@ -87,14 +87,14 @@ impl Colors {
 pub(super) fn chat_code_style(view: TextView) -> TextView {
     view.style(gpui_component::text::TextViewStyle {
         code_block: StyleRefinement::default()
-            .bg(rgb(0x19191c))
+            .bg(rgb(0x2b2a2b))
             .border_1()
-            .border_color(rgb(0x2d2d33)),
+            .border_color(rgb(0x444344)),
         ..Default::default()
     })
     .inline_code_style(
         StyleRefinement::default()
-            .bg(rgb(0x2c2c30))
+            .bg(rgb(0x302f30))
             .rounded(px(5.))
             .px(px(5.)),
     )
@@ -105,8 +105,8 @@ pub(super) const MCP_ACCENT: u32 = 0xe08b26;
 pub(super) fn composer_border(light: bool, focused: bool) -> u32 {
     match (light, focused) {
         (true, _) => 0xd8d8d8,
-        (false, true) => 0x43434a,
-        (false, false) => 0x35353a,
+        (false, true) => 0x525152,
+        (false, false) => 0x3e3d3e,
     }
 }
 

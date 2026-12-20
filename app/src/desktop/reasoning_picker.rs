@@ -31,6 +31,8 @@ impl Desktop {
         zoom: f32,
         cx: &mut Cx,
     ) -> Tile {
+        let c = self.colors();
+        let hover_bg = if self.prefs().light { c.hover } else { 0x474647 };
         let anchor = self.reasoning_picker.button.clone();
         tile("reasoning-picker", cx, |this, _, _| {
             this.reasoning_picker.drag = None;
@@ -49,9 +51,9 @@ impl Desktop {
         ))
         .when(
             matches!(self.menu, Some(Menu::Reasoning | Menu::ReasoningModels)),
-            |s| s.bg(rgb(0x2a2a30)),
+            move |s| s.bg(rgb(hover_bg)),
         )
-        .hover(|s| s.bg(rgb(0x2a2a30)))
+        .hover(move |s| s.bg(rgb(hover_bg)))
         .child(
             canvas(
                 |_, _, _| (),
@@ -62,12 +64,12 @@ impl Desktop {
         )
         .child(
             label(tr(name(model)).to_owned())
-                .text_color(rgb(0xececf1))
+                .text_color(rgb(c.fg))
                 .text_size(px(13. * zoom)),
         )
         .child(
             label(effort)
-                .text_color(rgb(0x8e8e9a))
+                .text_color(rgb(c.muted))
                 .text_size(px(12.8 * zoom)),
         )
     }
@@ -319,7 +321,7 @@ impl Desktop {
                         .mt(px(10.))
             .h(px(TRACK_HEIGHT))
                         .rounded_full()
-                        .bg(rgb(0x303036))
+                        .bg(rgb(0x3f3e3f))
                         .cursor_pointer()
                         .aria_label(tr("Reasoning effort"))
                         .on_mouse_down(
@@ -378,7 +380,7 @@ impl Desktop {
                                             point(pos - px(1.5), bounds.center().y - px(1.5)),
                                             size(px(3.), px(3.)),
                                             1.5,
-                                            if i <= index { 0xa7d4ff } else { 0x6e6e78 },
+                                            if i <= index { 0xa7d4ff } else { 0x7a797a },
                                         ));
                                     }
                                     w.paint_quad(gpui::quad(
@@ -386,7 +388,7 @@ impl Desktop {
                                         px(THUMB_RADIUS),
                                         gpui::transparent_black(),
                                         px(1.),
-                                        rgb(0x3c3c42),
+                                        rgb(0x4a494a),
                                         gpui::BorderStyle::Solid,
                                     ));
                                     w.paint_quad(fill_quad(

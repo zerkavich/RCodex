@@ -201,7 +201,7 @@ impl Desktop {
         Theme::global_mut(cx).colors.muted_foreground = rgb(if self.prefs().light {
             0x77787a
         } else {
-            0x86868e
+            0x7d7a7d
         })
         .into();
         let f = &self.prefs().fonts;

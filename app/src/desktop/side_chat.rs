@@ -623,7 +623,7 @@ impl Desktop {
                             } else if self.prefs().light {
                                 c.muted
                             } else {
-                                0x6e6e74
+                                0x8a8a8a
                             }))
                             .hover(|s| s.opacity(0.85))
                             .when(stop, |s| {

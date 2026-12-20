@@ -121,7 +121,7 @@ impl Desktop {
                         anchor.set(Some(b));
                         let center = b.center();
                         let stroke = (4.95, 2.1);
-                        super::usage::arc(w, center, stroke, 0., 360., 0x3c3c44, 255);
+                        super::usage::arc(w, center, stroke, 0., 360., 0x4a494a, 255);
                         super::usage::arc(w, center, stroke, 0., animated * 360., accent, 255);
                     },
                 )
@@ -192,7 +192,7 @@ impl Desktop {
             .h(px(10.))
             .gap(px(1.))
             .flex_shrink_0()
-            .when(segments.is_empty(), |s| s.rounded(px(4.)).bg(rgb(0x27272a)))
+            .when(segments.is_empty(), |s| s.rounded(px(4.)).bg(rgb(0x2c2b2c)))
             .children(segments.iter().map(|segment| {
                 let name = segment.name.to_owned();
                 let color = model_color(segment.name);
@@ -243,7 +243,7 @@ impl Desktop {
                                 used / 1000,
                                 limit / 1000
                             ))
-                            .when(self.hud.pinned, |s| s.child(icon("pin", 11., 0x9696a1))),
+                            .when(self.hud.pinned, |s| s.child(icon("pin", 11., c.muted))),
                     )
                     .child(bar(used as f64 / limit as f64, color, &ticks))
                     .child(
@@ -264,7 +264,7 @@ impl Desktop {
                                 div()
                                     .px(px(4.))
                                     .rounded(px(3.))
-                                    .bg(rgb(0x222228))
+                                    .bg(rgb(c.raised))
                                     .text_color(if online { rgb(0x86cfa0) } else { muted })
                                     .child(if online {
                                         tr("Прокси ON")
@@ -400,6 +400,7 @@ impl Desktop {
     }
     pub(super) fn render_hud_solver(&self, cx: &mut Cx) -> Option<impl IntoElement> {
         let mode = self.hud.solver?;
+        let c = self.colors();
         Some(
             row()
                 .absolute()
@@ -415,9 +416,9 @@ impl Desktop {
                         .gap(px(10.))
                         .rounded(px(12.))
                         .border_1()
-                        .border_color(rgb(0x27272a))
-                        .bg(rgb(0x111114))
-                        .text_color(rgb(0xececf1))
+                        .border_color(rgb(c.pop_border))
+                        .bg(rgb(c.pop))
+                        .text_color(rgb(c.fg))
                         .child(
                             div()
                                 .font_weight(FontWeight(650.))
@@ -523,7 +524,7 @@ fn cache(total: &Totals) -> String {
     }
 }
 fn rule() -> Div {
-    div().h(px(1.)).w_full().flex_shrink_0().bg(rgb(0x27272a))
+    div().h(px(1.)).w_full().flex_shrink_0().bg(rgb(0x3a393a))
 }
 fn bar(ratio: f64, color: u32, ticks: &[f64]) -> Div {
     div()
@@ -533,7 +534,7 @@ fn bar(ratio: f64, color: u32, ticks: &[f64]) -> Div {
         .flex_shrink_0()
         .rounded_full()
         .overflow_hidden()
-        .bg(rgb(0x27272a))
+        .bg(rgb(0x3a393a))
         .child(
             div()
                 .h_full()
@@ -548,7 +549,7 @@ fn bar(ratio: f64, color: u32, ticks: &[f64]) -> Div {
                 .bottom_0()
                 .w(px(1.))
                 .left(relative((*p as f32).min(0.996)))
-                .bg(rgb(0x5a5a64))
+                .bg(rgb(0x696869))
         }))
 }
 fn hud_button(
@@ -564,8 +565,8 @@ fn hud_button(
         .rounded(px(5.))
         .flex_shrink_0()
         .text_size(px(11.))
-        .bg(rgb(if selected { 0x36363e } else { 0x202024 }))
-        .hover(|s| s.bg(rgb(0x44444c)))
+        .bg(rgb(if selected { 0x3e3d3e } else { 0x232223 }))
+        .hover(|s| s.bg(rgb(0x474647)))
         .child(name)
 }
 

@@ -101,7 +101,6 @@ impl Desktop {
                 .text_size(px(13.))
                 .text_color(rgb(c.muted)),
         )
-        .child(icon("chevron-right", 13., c.muted))
     }
 
     pub(super) fn activity_title(&self, item: &Message) -> String {
@@ -291,11 +290,16 @@ impl Desktop {
                 } else {
                     String::new()
                 };
-                let latest = if worker.answer.is_empty() {
-                    &worker.task
+                let latest = if !worker.answer.trim().is_empty() {
+                    worker.answer.as_str()
+                } else if !worker.task.trim().is_empty() {
+                    worker.task.as_str()
+                } else if !worker.role.trim().is_empty() {
+                    worker.role.as_str()
                 } else {
-                    &worker.answer
+                    tr(worker.status.label())
                 };
+                let snippet = preview(latest);
                 panel = panel.child(
                     tile(("agent-card", index), cx, move |t, _, _| {
                         t.session.inspect_agent(&id)
@@ -308,14 +312,17 @@ impl Desktop {
                     .items_start()
                     .rounded(px(8.))
                     .hover(move |v| v.bg(rgb(c.hover)))
-                    .child(agent_icon(&self.worker_display_title(worker), c))
+                    .child(agent_icon(&self.worker_display_title(worker), c).mt(px(2.)))
                     .child(
                         col()
                             .flex_1()
+                            .w_full()
                             .min_w_0()
+                            .overflow_hidden()
                             .gap(px(2.))
                             .child(
                                 row()
+                                    .w_full()
                                     .gap(px(6.))
                                     .child(
                                         label(self.worker_display_title(worker))
@@ -332,9 +339,10 @@ impl Desktop {
                                         )
                                     }),
                             )
-                            .when(!latest.is_empty(), |v| {
+                            .when(!snippet.is_empty(), |v| {
                                 v.child(
-                                    label(preview(latest))
+                                    label(snippet)
+                                        .w_full()
                                         .min_w_0()
                                         .text_size(px(12.))
                                         .text_color(rgb(c.muted)),
@@ -513,7 +521,7 @@ impl Desktop {
                         };
                         let key = format!("activity/{}", first.id);
                         let open = timeline.expanded.contains(&key);
-                        let hover_text = if self.prefs().light { c.fg } else { 0xececee };
+                        let hover_text = c.strong();
                         let icon_color = if symbol == "mcp-badge" {
                             MCP_ACCENT
                         } else {

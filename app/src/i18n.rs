@@ -57,7 +57,11 @@ impl UiLanguage {
             2592000..31536000 => (seconds / 2592000, "mo"),
             _ => (seconds / 31536000, "y"),
         };
-        format!("{value}{}", self.text(unit))
+        if self == Self::Ru {
+            format!("{value} {}", self.text(unit))
+        } else {
+            format!("{value}{}", self.text(unit))
+        }
     }
 
     pub fn diagnostic(self, text: &str) -> String {
@@ -1600,10 +1604,10 @@ mod tests {
         );
         for (seconds, ru, en) in [
             (0, "сейчас", "now"),
-            (240, "4мин", "4m"),
-            (14_400, "4ч", "4h"),
-            (345_600, "4д", "4d"),
-            (2_592_000, "1м", "1mo"),
+            (240, "4 мин", "4m"),
+            (14_400, "4 ч", "4h"),
+            (345_600, "4 д", "4d"),
+            (2_592_000, "1 м", "1mo"),
         ] {
             assert_eq!(UiLanguage::Ru.elapsed(seconds), ru);
             assert_eq!(UiLanguage::En.elapsed(seconds), en);

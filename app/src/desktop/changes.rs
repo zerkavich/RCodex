@@ -270,7 +270,7 @@ impl Desktop {
                 .bg(rgb(if self.prefs().light {
                     0xf9f9f9
                 } else {
-                    0x212223
+                    c.raised
                 }));
             let limit = if all { count } else { count.min(5) };
             for (i, edit) in edits.files.iter().enumerate().take(limit) {

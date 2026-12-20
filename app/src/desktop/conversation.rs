@@ -189,8 +189,10 @@ impl Desktop {
                 cx,
                 |t, _, _| t.popup(Menu::Share),
             ))
-            .child(self.panel_menu_button("panels", c, cx))
-            .child(self.right_panel_toggle("right-panel-toggle", c, cx));
+            .when(self.panel.is_none(), |s| {
+                s.child(self.panel_menu_button("panels", c, cx))
+                    .child(self.right_panel_toggle("right-panel-toggle", c, cx))
+            });
         pane = pane.child(top);
         if !new {
             pane = pane.child(line(c))
@@ -554,7 +556,7 @@ impl Desktop {
                     .bg(rgb(if self.prefs().light {
                         c.badge
                     } else {
-                        0x353637
+                        c.compose
                     }))
                     .border_1()
                     .border_color(rgb(c.border))
@@ -1265,7 +1267,7 @@ impl Desktop {
         let add_fill = if self.prefs().light {
             c.hover
         } else {
-            0x3a3a3f
+            0x474647
         };
         let add_bounds = self.composer_add_bounds.clone();
         let access_bounds = self.composer_access_bounds.clone();
@@ -1396,7 +1398,7 @@ impl Desktop {
                 } else if active || stop {
                     c.fg
                 } else {
-                    0x6e6e74
+                    0x8a8a8a
                 }))
                 .hover(|s| s.opacity(0.85))
                 .when(stop, |s| {

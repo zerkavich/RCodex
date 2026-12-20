@@ -206,11 +206,11 @@ pub(super) fn rail(
                     0x00000023
                 }
             } else if active {
-                0xffffff57
+                0xffffff6b
             } else if hover {
-                0xffffff39
+                0xffffff4d
             } else {
-                0xffffff17
+                0xffffff32
             });
             let start = track.start(scroll.read());
             w.paint_quad(fill(place(start, track.thumb), color).corner_radii(px(THUMB / 2.)));

@@ -823,11 +823,7 @@ impl Desktop {
                     .when(
                         self.side_scroll.max_offset().y + self.side_scroll.offset().y > px(7.),
                         |s| {
-                            let color = if self.prefs().light {
-                                c.bottom
-                            } else {
-                                0x151518
-                            };
+                            let color = c.bottom;
                             s.child(
                                 div()
                                     .absolute()
