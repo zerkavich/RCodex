@@ -217,12 +217,27 @@ pub(super) struct Motion {
     zoom: Track,
     drawer: Track,
     menu: Track,
+    profile_menu: Track,
     dialog: Track,
     composer: Track,
     context: Track,
     effort: Track,
+    thumb_scale: Track,
+    ultra_tint: Track,
+    effort_label_track: Track,
     pub(super) context_percent: f32,
     pub(super) effort_ratio: f32,
+    pub(super) effort_thumb_scale: f32,
+    pub(super) effort_ultra_blend: f32,
+    pub(super) effort_anim_phase: f32,
+    pub(super) effort_label_t: f32,
+    pub(super) effort_label_dir: f32,
+    pub(super) effort_label_curr: String,
+    pub(super) effort_label_prev: Option<String>,
+    pub(super) effort_label_curr_ultra: bool,
+    pub(super) effort_label_prev_ultra: bool,
+    effort_step_prev: Option<usize>,
+    effort_anim_origin: Option<Instant>,
     previous_menu: Option<Menu>,
     pub(super) retained_menu: Option<Menu>,
     previous_dialog: Option<Modal>,
@@ -231,6 +246,7 @@ pub(super) struct Motion {
     pub(super) last_right: f32,
     pub(super) panel_progress: f32,
     pub(super) menu_opacity: f32,
+    pub(super) profile_menu_opacity: f32,
     pub(super) dialog_opacity: f32,
     pub(super) composer_offset: f32,
     pub(super) reduced: bool,
@@ -398,6 +414,17 @@ impl Desktop {
         let reduced = cx.reduce_motion() || self.prefs().reduce_motion;
         let (used, limit, _) = self.hud_context();
         let (effort_target, effort_dragging) = self.current_effort_ratio();
+        let (live_effort_key, live_effort_step, live_effort_ultra) = self.live_reasoning_effort();
+        let live_effort_text = crate::model::effort_label(&live_effort_key);
+        let thumb_target = if self.reasoning_picker.thumb_expanded() {
+            32. / 28.
+        } else {
+            1.
+        };
+        let profile_open = self.profile_picker.open()
+            && self.modal.is_none()
+            && !self.profile_picker.editing()
+            && !self.hud.modal_open();
         let fx = &mut self.motion;
         let prefs = &self.session.prefs;
         let is_panel = self.panel.is_some();
@@ -473,20 +500,21 @@ impl Desktop {
             fx.dialog.snap(0.);
             fx.previous_dialog = self.modal
         }
-        let menu_curve = if self.menu.is_some() {
-            motion::POPOVER
-        } else {
-            motion::Curve::EaseOut(130)
-        };
         fx.menu_opacity = fx.menu.set(
             now,
             self.menu.is_some() as u8 as f32,
-            menu_curve,
+            motion::POPOVER,
             reduced,
         );
         if self.menu.is_none() && fx.menu_opacity <= 0.005 {
             fx.retained_menu = None;
         }
+        fx.profile_menu_opacity = fx.profile_menu.set(
+            now,
+            profile_open as u8 as f32,
+            motion::POPOVER,
+            reduced,
+        );
         fx.dialog_opacity = fx.dialog.set(
             now,
             self.modal.is_some() as u8 as f32,
@@ -504,6 +532,53 @@ impl Desktop {
             motion::Curve::Snappy(180),
             reduced || effort_dragging,
         );
+        if fx.effort_thumb_scale == 0. {
+            fx.thumb_scale.snap(1.);
+        }
+        fx.effort_thumb_scale = fx
+            .thumb_scale
+            .set(now, thumb_target, motion::POPOVER, reduced);
+        fx.effort_ultra_blend = fx.ultra_tint.set(
+            now,
+            live_effort_ultra as u8 as f32,
+            motion::POPOVER,
+            reduced,
+        );
+        if fx.effort_label_curr.is_empty() {
+            fx.effort_label_curr = live_effort_text;
+            fx.effort_label_curr_ultra = live_effort_ultra;
+            fx.effort_step_prev = Some(live_effort_step);
+            fx.effort_label_track.snap(1.);
+            fx.effort_label_t = 1.;
+        } else if fx.effort_label_curr != live_effort_text {
+            fx.effort_label_dir = match fx.effort_step_prev {
+                Some(prev) if live_effort_step < prev => -1.,
+                _ => 1.,
+            };
+            fx.effort_label_prev = Some(std::mem::replace(
+                &mut fx.effort_label_curr,
+                live_effort_text,
+            ));
+            fx.effort_label_prev_ultra = fx.effort_label_curr_ultra;
+            fx.effort_label_curr_ultra = live_effort_ultra;
+            fx.effort_step_prev = Some(live_effort_step);
+            fx.effort_label_track.snap(0.);
+            fx.effort_label_t = 0.;
+        }
+        fx.effort_label_t = fx
+            .effort_label_track
+            .set(now, 1., motion::Curve::Snappy(180), reduced);
+        if fx.effort_label_t >= 0.999 {
+            fx.effort_label_prev = None;
+        }
+        let ultra_sparkles_active =
+            self.menu == Some(Menu::Reasoning) && fx.effort_ultra_blend > 0.01 && !reduced;
+        if ultra_sparkles_active {
+            let origin = *fx.effort_anim_origin.get_or_insert(now);
+            fx.effort_anim_phase = now.saturating_duration_since(origin).as_secs_f32();
+        } else {
+            fx.effort_anim_origin = None;
+        }
         self.meter.update(&self.session.usage, reduced);
         fx.disclosures.retain(|key, (track, value)| {
             *value = track.set(
@@ -551,13 +626,18 @@ impl Desktop {
             &fx.zoom,
             &fx.drawer,
             &fx.menu,
+            &fx.profile_menu,
             &fx.dialog,
             &fx.composer,
             &fx.context,
             &fx.effort,
+            &fx.thumb_scale,
+            &fx.ultra_tint,
+            &fx.effort_label_track,
         ]
         .into_iter()
         .any(Track::moving)
+            || ultra_sparkles_active
             || !fx.disclosures.is_empty()
             || !fx.ui_disclosures.is_empty()
             || hovers_moving

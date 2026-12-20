@@ -1605,6 +1605,7 @@ const TEXT: &[(&str, &str)] = &[
     ("Пользователь", "User"),
     ("Ассистент", "Assistant"),
     ("Нет данных о токенах", "No token data"),
+    ("Быстрее расходует лимит", "Consumes usage faster"),
 ];
 
 #[cfg(test)]

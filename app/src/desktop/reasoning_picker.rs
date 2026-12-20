@@ -7,6 +7,7 @@ pub(super) struct Picker {
     pub(super) track: Rc<Cell<Option<Bounds<Pixels>>>>,
     models_scroll: ScrollHandle,
     drag: Option<f32>,
+    thumb_hovered: bool,
     selected: usize,
 }
 
@@ -14,18 +15,32 @@ impl Picker {
     pub(super) fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }
+    pub(super) fn thumb_expanded(&self) -> bool {
+        self.drag.is_some() || self.thumb_hovered
+    }
 }
 
 fn name(model: &str) -> &str {
     model.strip_prefix("GPT-").unwrap_or(model)
 }
 
-const TRACK_HEIGHT: f32 = 22.;
-const THUMB_RADIUS: f32 = TRACK_HEIGHT / 2.;
+fn is_ultra_effort(effort: &str) -> bool {
+    matches!(effort, "ultra" | "xhigh" | "max" | "persistent")
+}
+
+// 1:1 specs from official Codex Desktop (DesktopReasoning-VE8IAr, Track-eoFI82, ThumbScale-Hvw8Fr, eN=32/28)
+const CARD_WIDTH: f32 = 260.;
+const SLIDER_HEIGHT: f32 = 32.;
+const TRACK_HEIGHT: f32 = 24.;
+const TRACK_RADIUS: f32 = TRACK_HEIGHT / 2.;
+const THUMB_REST: f32 = 28.;
+const THUMB_INSET: f32 = THUMB_REST / 2.;
+const BLUE_FILL: u32 = 0x0285ff;
+const PURPLE_ULTRA: u32 = 0x924ff7;
 
 fn ratio_at(track: Bounds<Pixels>, x: Pixels) -> f32 {
-    let travel = (f32::from(track.size.width) - TRACK_HEIGHT).max(1.);
-    ((f32::from(x - track.left()) - THUMB_RADIUS) / travel).clamp(0., 1.)
+    let travel = (f32::from(track.size.width) - THUMB_REST).max(1.);
+    ((f32::from(x - track.left()) - THUMB_INSET) / travel).clamp(0., 1.)
 }
 
 fn step_for_ratio(ratio: f32, count: usize) -> usize {
@@ -56,6 +71,53 @@ impl Desktop {
             self.motion.hover_progress(&hkey)
         };
         let pill_bg = animation::fade_rgba(rgb(hover_bg), h);
+        let curr_text = if self.motion.effort_label_curr.is_empty() {
+            effort
+        } else {
+            self.motion.effort_label_curr.clone()
+        };
+        let curr_color = if self.motion.effort_label_curr_ultra {
+            PURPLE_ULTRA
+        } else {
+            c.muted
+        };
+        let t = self.motion.effort_label_t.clamp(0., 1.);
+        let dir = self.motion.effort_label_dir;
+        let effort_slot = if let Some(prev_text) = &self.motion.effort_label_prev
+            && t < 0.999
+        {
+            let prev_color = if self.motion.effort_label_prev_ultra {
+                PURPLE_ULTRA
+            } else {
+                c.muted
+            };
+            div()
+                .relative()
+                .overflow_hidden()
+                .child(
+                    label(curr_text)
+                        .relative()
+                        .left(px(dir * 7. * (1. - t)))
+                        .opacity(t)
+                        .text_color(rgb(curr_color))
+                        .text_size(px(13. * zoom)),
+                )
+                .child(
+                    label(prev_text.clone())
+                        .absolute()
+                        .top_0()
+                        .left(px(-dir * 7. * t))
+                        .opacity(1. - t)
+                        .text_color(rgb(prev_color))
+                        .text_size(px(13. * zoom)),
+                )
+                .into_any_element()
+        } else {
+            label(curr_text)
+                .text_color(rgb(curr_color))
+                .text_size(px(13. * zoom))
+                .into_any_element()
+        };
         row()
             .id("reasoning-picker")
             .cursor_pointer()
@@ -63,6 +125,7 @@ impl Desktop {
                 cx.stop_propagation();
                 this.click_xy = (e.position().x.into(), e.position().y.into());
                 this.reasoning_picker.drag = None;
+                this.reasoning_picker.thumb_hovered = false;
                 if matches!(this.menu, Some(Menu::Reasoning | Menu::ReasoningModels)) {
                     this.menu = None;
                 } else {
@@ -71,36 +134,32 @@ impl Desktop {
                 cx.notify();
             }))
             .relative()
-        .min_w_0()
-        .px(px(8.))
-        .py(px(3.))
-        .gap(px(5.))
-        .rounded_full()
-        .aria_label(tr("Reasoning effort"))
-        .aria_expanded(open)
-        .bg(pill_bg)
-        .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
-            t.motion.set_hover(hcb.clone(), *inside);
-            cx.notify();
-        }))
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, _, _| anchor.set(Some(bounds)),
+            .min_w_0()
+            .px(px(8.))
+            .py(px(3.))
+            .gap(px(5.))
+            .rounded_full()
+            .aria_label(tr("Reasoning effort"))
+            .aria_expanded(open)
+            .bg(pill_bg)
+            .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                t.motion.set_hover(hcb.clone(), *inside);
+                cx.notify();
+            }))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, _, _| anchor.set(Some(bounds)),
+                )
+                .absolute()
+                .size_full(),
             )
-            .absolute()
-            .size_full(),
-        )
-        .child(
-            label(tr(name(model)).to_owned())
-                .text_color(rgb(c.fg))
-                .text_size(px(13. * zoom)),
-        )
-        .child(
-            label(effort)
-                .text_color(rgb(c.muted))
-                .text_size(px(13. * zoom)),
-        )
+            .child(
+                label(tr(name(model)).to_owned())
+                    .text_color(rgb(c.fg))
+                    .text_size(px(13. * zoom)),
+            )
+            .child(effort_slot)
     }
 
     fn select_picker_model(&mut self, index: usize) {
@@ -208,6 +267,28 @@ impl Desktop {
             .unwrap_or(0)
     }
 
+    pub(super) fn live_reasoning_effort(&self) -> (String, usize, bool) {
+        if let Some((_, effort)) = self.session.profile().locked_model() {
+            return (effort.to_owned(), 0, is_ultra_effort(effort));
+        }
+        if let Some(model) = self.session.model()
+            && !model.efforts.is_empty()
+        {
+            let step = self
+                .reasoning_picker
+                .drag
+                .map(|r| step_for_ratio(r, model.efforts.len()))
+                .unwrap_or_else(|| self.effort_step(model))
+                .min(model.efforts.len() - 1);
+            let key = model.efforts[step].clone();
+            let ultra = is_ultra_effort(&key);
+            return (key, step, ultra);
+        }
+        let key = self.chat().info.effort.clone();
+        let ultra = is_ultra_effort(&key);
+        (key, 0, ultra)
+    }
+
     pub(super) fn current_effort_ratio(&self) -> (f32, bool) {
         if let Some(drag_ratio) = self.reasoning_picker.drag {
             return (drag_ratio.clamp(0., 1.), true);
@@ -236,21 +317,21 @@ impl Desktop {
             .relative()
             .top(px(6. * (1. - enter)))
             .opacity(enter)
-            .w(px(252.))
+            .w(px(CARD_WIDTH))
             .max_h(px((f32::from(w.viewport_size().height) - 55.)
-                .clamp(140., if model_list { 240. } else { 320. })))
+                .clamp(140., if model_list { 260. } else { 320. })))
             .overflow_y_scroll()
             .when(model_list, |card| {
                 card.track_scroll(&self.reasoning_picker.models_scroll)
             })
             .when(self.menu.is_some(), |card| card.occlude())
-            .rounded(px(14.))
+            .rounded(px(18.))
             .bg(rgb(c.pop))
             .border_1()
             .border_color(rgb(c.pop_border))
             .text_color(rgb(c.fg))
             .shadow_lg()
-            .px(px(if model_list { 6. } else { 14. }))
+            .px(px(if model_list { 6. } else { 12. }))
             .pt(px(if model_list { 6. } else { 10. }))
             .pb(px(if model_list { 6. } else { 12. }))
             .gap(px(if model_list { 4. } else { 0. }))
@@ -266,6 +347,7 @@ impl Desktop {
                     return;
                 }
                 t.reasoning_picker.drag = None;
+                t.reasoning_picker.thumb_hovered = false;
                 t.menu = None;
                 cx.notify();
             }));
@@ -321,26 +403,29 @@ impl Desktop {
                 })
                 .map_or(effort, String::as_str);
             let can_choose = locked.is_none() && !self.session.models.is_empty();
+            let ultra_selected = is_ultra_effort(selected);
+            let ultra_blend = self.motion.effort_ultra_blend;
+            let header_effort_color = animation::lerp_rgb(0x79b8ff, PURPLE_ULTRA, ultra_blend);
             let effort_label = label(effort_label(selected))
-                .text_size(px(13.5))
-                .line_height(px(19.))
+                .text_size(px(16.))
+                .line_height(px(24.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(0x79b8ff));
+                .text_color(header_effort_color);
             let model_label = row()
-                .gap(px(4.))
+                .gap(px(3.))
                 .justify_center()
-                .text_size(px(12.))
-                .line_height(px(17.))
+                .text_size(px(13.))
+                .line_height(px(18.))
                 .text_color(rgb(c.muted))
                 .child(name(&model_name).to_owned())
                 .when(can_choose, |row| {
-                    row.child(icon("chevron-right", 11., c.muted))
+                    row.child(icon("chevron-right", 12., c.muted))
                 });
             let header_content = col()
                 .items_center()
                 .px(px(10.))
-            .py(px(3.))
-            .gap(px(2.))
+                .py(px(2.))
+                .gap(px(1.))
                 .rounded(px(8.))
                 .child(effort_label)
                 .child(model_label);
@@ -368,29 +453,51 @@ impl Desktop {
                     .absolute()
                     .right_0()
                     .top_0()
-                    .size(px(18.))
+                    .size(px(26.))
                     .justify_center()
-                    .rounded_full()
+                    .rounded(px(7.))
                     .aria_label(tr("Reset"))
                     .hover(move |s| s.bg(rgb(c.pop_hover)))
-                    .child(icon("rotate-ccw", 13., c.muted)),
+                    .child(icon("rotate-ccw", 15., c.muted)),
                 );
             }
             card = card.child(header);
+            if ultra_selected {
+                card = card.child(
+                    row()
+                        .w_full()
+                        .justify_center()
+                        .mt(px(6.))
+                        .mb(px(2.))
+                        .text_size(px(13.))
+                        .text_color(rgb(c.muted))
+                        .child(tr("Быстрее расходует лимит")),
+                );
+            }
             if let Some(model) = model.filter(|m| locked.is_none() && !m.efforts.is_empty()) {
                 let track = self.reasoning_picker.track.clone();
                 let count = model.efforts.len();
                 let ratio = self.motion.effort_ratio;
+                let thumb_scale = if self.motion.effort_thumb_scale > 0. {
+                    self.motion.effort_thumb_scale
+                } else {
+                    1.
+                };
+                let anim_phase = self.motion.effort_anim_phase;
                 card = card.child(
                     div()
                         .id("reasoning-slider")
                         .relative()
-                        .mt(px(10.))
-                        .h(px(TRACK_HEIGHT))
-                        .rounded_full()
-                        .bg(rgb(0x3f3e3f))
+                        .mt(px(if ultra_selected { 8. } else { 10. }))
+                        .h(px(SLIDER_HEIGHT))
                         .cursor_pointer()
                         .aria_label(tr("Reasoning effort"))
+                        .on_hover(cx.listener(|t, inside: &bool, _, cx| {
+                            if t.reasoning_picker.thumb_hovered != *inside {
+                                t.reasoning_picker.thumb_hovered = *inside;
+                                cx.notify();
+                            }
+                        }))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|t, e: &MouseDownEvent, _, cx| {
@@ -427,44 +534,162 @@ impl Desktop {
                                 |_, _, _| (),
                                 move |bounds, _, w, _| {
                                     track.set(Some(bounds));
-                                    let travel = bounds.size.width - px(TRACK_HEIGHT);
-                                    let fill = px(TRACK_HEIGHT) + travel * ratio;
-                                    let end = bounds.left() + px(THUMB_RADIUS) + travel * ratio;
-                                    w.paint_quad(fill_quad(
-                                        bounds.origin,
-                                        size(fill, px(TRACK_HEIGHT)),
-                                        THUMB_RADIUS,
-                                        0x0a84ff,
-                                    ));
-                                    for i in 0..count {
-                                        let dot_ratio =
-                                            i as f32 / count.saturating_sub(1).max(1) as f32;
-                                        let pos =
-                                            bounds.left() + px(THUMB_RADIUS) + travel * dot_ratio;
-                                        w.paint_quad(fill_quad(
-                                            point(pos - px(1.5), bounds.center().y - px(1.5)),
-                                            size(px(3.), px(3.)),
-                                            1.5,
-                                            if dot_ratio <= ratio + 0.01 {
-                                                0xa7d4ff
-                                            } else {
-                                                0x7a797a
-                                            },
-                                        ));
-                                    }
+                                    let track_top =
+                                        bounds.top() + px((SLIDER_HEIGHT - TRACK_HEIGHT) / 2.);
+                                    let track_bounds = Bounds::new(
+                                        point(bounds.left(), track_top),
+                                        size(bounds.size.width, px(TRACK_HEIGHT)),
+                                    );
+                                    let travel = (bounds.size.width - px(THUMB_REST)).max(px(1.));
+                                    let end = bounds.left() + px(THUMB_INSET) + travel * ratio;
+                                    let fill_w = (end - bounds.left() + px(TRACK_RADIUS))
+                                        .clamp(px(TRACK_HEIGHT), bounds.size.width);
+
+                                    // Unfilled track capsule (24px tall, 12px radius, subtle 10% white bg + 0.5px border)
                                     w.paint_quad(gpui::quad(
-                                        bounds,
-                                        px(THUMB_RADIUS),
-                                        gpui::transparent_black(),
-                                        px(1.),
-                                        rgb(0x4a494a),
+                                        track_bounds,
+                                        px(TRACK_RADIUS),
+                                        rgba(0xffffff1a),
+                                        px(0.5),
+                                        rgba(0xffffff22),
                                         gpui::BorderStyle::Solid,
                                     ));
-                                    w.paint_quad(fill_quad(
-                                        point(end - px(THUMB_RADIUS), bounds.top()),
-                                        size(px(TRACK_HEIGHT), px(TRACK_HEIGHT)),
-                                        THUMB_RADIUS,
-                                        0xffffff,
+
+                                    // Filled track capsule (#0285ff normal, smoothly blending into blue->purple gradient on Ultra)
+                                    let fill_bounds = Bounds::new(
+                                        track_bounds.origin,
+                                        size(fill_w, px(TRACK_HEIGHT)),
+                                    );
+                                    let fill_bg = if ultra_blend > 0.01 {
+                                        let left_col =
+                                            animation::lerp_rgb(BLUE_FILL, 0x2268f6, ultra_blend);
+                                        let right_col = animation::lerp_rgb(
+                                            BLUE_FILL,
+                                            PURPLE_ULTRA,
+                                            ultra_blend,
+                                        );
+                                        linear_gradient(
+                                            90.,
+                                            linear_color_stop(left_col, 0.),
+                                            linear_color_stop(right_col, 1.),
+                                        )
+                                    } else {
+                                        rgb(BLUE_FILL).into()
+                                    };
+                                    w.paint_quad(
+                                        gpui::fill(fill_bounds, fill_bg)
+                                            .corner_radii(px(TRACK_RADIUS)),
+                                    );
+
+                                    // Twinkling star particles inside the Ultra gradient fill
+                                    if ultra_blend > 0.01 {
+                                        const STARS: [(f32, f32, f32, f32); 14] = [
+                                            (0.07, 0.72, 2.0, 0.2),
+                                            (0.11, 0.76, 2.6, 1.3),
+                                            (0.17, 0.62, 2.2, 2.4),
+                                            (0.24, 0.36, 2.0, 0.8),
+                                            (0.31, 0.44, 2.5, 3.1),
+                                            (0.41, 0.66, 2.1, 1.9),
+                                            (0.49, 0.34, 2.4, 4.2),
+                                            (0.52, 0.38, 2.0, 0.5),
+                                            (0.57, 0.56, 2.3, 2.7),
+                                            (0.66, 0.62, 2.1, 3.8),
+                                            (0.75, 0.44, 3.0, 1.1),
+                                            (0.84, 0.30, 2.2, 4.7),
+                                            (0.90, 0.68, 2.0, 2.1),
+                                            (0.95, 0.36, 2.4, 0.9),
+                                        ];
+                                        let max_x = f32::from(end) - THUMB_INSET - 4.;
+                                        let left_x = f32::from(track_bounds.left()) + 6.;
+                                        let span = (f32::from(track_bounds.size.width) - 24.).max(1.);
+                                        for (base_x, base_y, sz, seed) in STARS {
+                                            let drift =
+                                                ((base_x - anim_phase * 0.035).rem_euclid(1.0))
+                                                    * span;
+                                            let sx = left_x + drift;
+                                            if sx > max_x {
+                                                continue;
+                                            }
+                                            let sy = f32::from(track_top)
+                                                + 3.
+                                                + base_y * (TRACK_HEIGHT - 6.)
+                                                + (anim_phase * 1.4 + seed).sin() * 1.2;
+                                            let pulse = 0.55
+                                                + 0.45 * (anim_phase * 2.1 + seed * 1.7).sin();
+                                            let alpha = (pulse * ultra_blend).clamp(0., 1.);
+                                            let halo_a = ((alpha * 0.35 * 255.) as u32) & 0xff;
+                                            let core_a = ((alpha * 0.88 * 255.) as u32) & 0xff;
+                                            let halo_sz = sz + 2.6;
+                                            w.paint_quad(
+                                                gpui::fill(
+                                                    Bounds::new(
+                                                        point(
+                                                            px(sx - halo_sz / 2.),
+                                                            px(sy - halo_sz / 2.),
+                                                        ),
+                                                        size(px(halo_sz), px(halo_sz)),
+                                                    ),
+                                                    rgba(0xffffff00 | halo_a),
+                                                )
+                                                .corner_radii(px(halo_sz / 2.)),
+                                            );
+                                            w.paint_quad(
+                                                gpui::fill(
+                                                    Bounds::new(
+                                                        point(px(sx - sz / 2.), px(sy - sz / 2.)),
+                                                        size(px(sz), px(sz)),
+                                                    ),
+                                                    rgba(0xffffff00 | core_a),
+                                                )
+                                                .corner_radii(px(sz / 2.)),
+                                            );
+                                        }
+                                    }
+
+                                    // 4px step ticks (fade out smoothly when Ultra starfield is active)
+                                    let tick_vis = (1. - ultra_blend).clamp(0., 1.);
+                                    if tick_vis > 0.02 {
+                                        for i in 0..count {
+                                            let dot_ratio =
+                                                i as f32 / count.saturating_sub(1).max(1) as f32;
+                                            let pos = bounds.left()
+                                                + px(THUMB_INSET)
+                                                + travel * dot_ratio;
+                                            let filled = dot_ratio <= ratio + 0.01;
+                                            let a = (((if filled { 0.42 } else { 0.36 }) * tick_vis
+                                                * 255.)
+                                                as u32)
+                                                & 0xff;
+                                            w.paint_quad(
+                                                gpui::fill(
+                                                    Bounds::new(
+                                                        point(
+                                                            pos - px(2.),
+                                                            bounds.center().y - px(2.),
+                                                        ),
+                                                        size(px(4.), px(4.)),
+                                                    ),
+                                                    rgba(0xffffff00 | a),
+                                                )
+                                                .corner_radii(px(2.)),
+                                            );
+                                        }
+                                    }
+
+                                    // White circular thumb: 28px resting, expanding smoothly to 32px on hover/press
+                                    let thumb_d = THUMB_REST * thumb_scale;
+                                    let thumb_r = thumb_d / 2.;
+                                    let thumb_bounds = Bounds::new(
+                                        point(end - px(thumb_r), bounds.center().y - px(thumb_r)),
+                                        size(px(thumb_d), px(thumb_d)),
+                                    );
+                                    w.paint_quad(gpui::quad(
+                                        thumb_bounds,
+                                        px(thumb_r),
+                                        rgb(0xffffff),
+                                        px(0.5),
+                                        rgba(0x0000002a),
+                                        gpui::BorderStyle::Solid,
                                     ));
                                 },
                             )
@@ -486,10 +711,6 @@ impl Desktop {
     }
 }
 
-fn fill_quad(origin: Point<Pixels>, size: Size<Pixels>, radius: f32, color: u32) -> PaintQuad {
-    gpui::fill(Bounds::new(origin, size), rgb(color)).corner_radii(px(radius))
-}
-
 #[cfg(test)]
 mod tests {
     use super::{ratio_at, step_at};
@@ -507,11 +728,11 @@ mod tests {
 
     #[test]
     fn continuous_drag_ratio_tracks_pointer_smoothly() {
-        let bounds = Bounds::new(point(px(10.), px(0.)), size(px(222.), px(22.)));
-        assert!((ratio_at(bounds, px(21.)) - 0.0).abs() < 1e-4);
-        assert!((ratio_at(bounds, px(121.)) - 0.5).abs() < 1e-4);
-        assert!((ratio_at(bounds, px(171.)) - 0.75).abs() < 1e-4);
-        assert!((ratio_at(bounds, px(221.)) - 1.0).abs() < 1e-4);
+        let bounds = Bounds::new(point(px(10.), px(0.)), size(px(228.), px(32.)));
+        assert!((ratio_at(bounds, px(24.)) - 0.0).abs() < 1e-4);
+        assert!((ratio_at(bounds, px(124.)) - 0.5).abs() < 1e-4);
+        assert!((ratio_at(bounds, px(174.)) - 0.75).abs() < 1e-4);
+        assert!((ratio_at(bounds, px(224.)) - 1.0).abs() < 1e-4);
         assert!((ratio_at(bounds, px(-50.)) - 0.0).abs() < 1e-4);
         assert!((ratio_at(bounds, px(400.)) - 1.0).abs() < 1e-4);
     }

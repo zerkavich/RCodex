@@ -82,7 +82,8 @@ impl Desktop {
 
     pub(super) fn profile_menu(&self, cx: &mut Cx) -> Option<impl IntoElement> {
         let picker = &self.profile_picker;
-        if !picker.open() || self.modal.is_some() || picker.editing || self.hud.modal_open() {
+        let enter = self.motion.profile_menu_opacity;
+        if enter <= 0.005 || self.modal.is_some() || picker.editing || self.hud.modal_open() {
             return None;
         }
         let anchor = picker.anchor.get()?;
@@ -105,10 +106,18 @@ impl Desktop {
                 .child(label(name).flex_1().truncate())
                 .when(selected, |s| s.child(icon("check", 12., c.subtle)))
             }));
-        let menu = col().id("connection-profiles").occlude().w(px(203.)).p(px(5.))
-            .gap(px(4.)).rounded(px(10.)).border_1().border_color(rgb(border))
+        let menu = col().id("connection-profiles")
+            .relative()
+            .top(px(6. * (1. - enter)))
+            .opacity(enter)
+            .when(picker.open(), |s| s.occlude())
+            .w(px(203.)).p(px(5.))
+            .gap(px(4.)).rounded(px(14.)).border_1().border_color(rgb(border))
             .bg(rgb(c.pop)).shadow_lg().text_size(px(13.))
             .on_mouse_down_out(cx.listener(|t, event: &MouseDownEvent, _, cx| {
+                if !t.profile_picker.open() {
+                    return;
+                }
                 if !t.profile_picker.anchor.get().is_some_and(|bounds| bounds.contains(&event.position)) {
                     t.profile_picker.close_menu();
                     cx.notify();
@@ -123,19 +132,8 @@ impl Desktop {
                     .child(icon("plus", 12., c.muted))
                     .child(tr("Добавить профиль")),
             );
-        let menu = if self.motion.reduced {
-            menu.into_any_element()
-        } else {
-            menu.with_animation(
-                "connection-profiles-enter",
-                Animation::new(Duration::from_millis(150))
-                    .with_easing(crate::motion::bezier_enter),
-                |node, t| node.relative().top(px(6. * (1. - t))).opacity(t),
-            )
-            .into_any_element()
-        };
         Some(deferred(anchored().anchor(Anchor::BottomCenter)
-            .position(point(anchor.center().x, anchor.top() - px(4.)))
+            .position(point(anchor.center().x, anchor.top() - px(6.)))
             .snap_to_window_with_margin(px(8.)).child(menu)))
     }
 
