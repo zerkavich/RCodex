@@ -240,6 +240,40 @@ pub fn mica_supported() -> bool {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct EarlierAnchor {
+    prev_max: Pixels,
+    settle_frames: u8,
+    scheduled: bool,
+}
+
+/// Maximize `window` synchronously onto the monitor work area (`rcWork`), after
+/// `sync_dwm_window` has already installed `mica_frame_subclass` so `WM_GETMINMAXINFO`
+/// constrains the maximized frame strictly above the Windows taskbar.
+pub fn maximize_window(window: &Win) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindow(hwnd: isize, cmd_show: i32) -> i32;
+        }
+        const SW_MAXIMIZE: i32 = 3;
+        if let Ok(handle) = HasWindowHandle::window_handle(window)
+            && let RawWindowHandle::Win32(win32) = handle.as_raw()
+        {
+            // SAFETY: `hwnd` is a valid top-level HWND owned by `window`.
+            unsafe {
+                let _ = ShowWindow(win32.hwnd.get(), SW_MAXIMIZE);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+    }
+}
+
 /// Clamp maximized bounds to the monitor work area (`rcWork` + invisible resize
 /// frame) so stripping `WS_SYSMENU` never allows a maximized window to extend
 /// underneath the Windows taskbar.
@@ -382,6 +416,11 @@ pub(super) fn sync_dwm_window(window: &Win, dark: bool, mica: bool) {
     unsafe extern "system" {
         fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
         fn SetWindowLongPtrW(hwnd: isize, index: i32, new_long: isize) -> isize;
+        fn IsZoomed(hwnd: isize) -> i32;
+        fn MonitorFromWindow(hwnd: isize, flags: u32) -> isize;
+        fn GetMonitorInfoW(hmonitor: isize, info: *mut MonitorInfo) -> i32;
+        fn GetDpiForWindow(hwnd: isize) -> u32;
+        fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
         fn SetWindowPos(
             hwnd: isize,
             insert_after: isize,
@@ -391,6 +430,21 @@ pub(super) fn sync_dwm_window(window: &Win, dark: bool, mica: bool) {
             cy: i32,
             flags: u32,
         ) -> i32;
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfo {
+        cb_size: u32,
+        rc_monitor: Rect,
+        rc_work: Rect,
+        dw_flags: u32,
     }
     #[link(name = "comctl32")]
     unsafe extern "system" {
@@ -480,6 +534,42 @@ pub(super) fn sync_dwm_window(window: &Win, dark: bool, mica: bool) {
                         0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
                     );
+                }
+                if IsZoomed(hwnd) != 0 {
+                    let monitor = MonitorFromWindow(hwnd, 2);
+                    if monitor != 0 {
+                        let mut mi = MonitorInfo {
+                            cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+                            rc_monitor: Rect {
+                                left: 0,
+                                top: 0,
+                                right: 0,
+                                bottom: 0,
+                            },
+                            rc_work: Rect {
+                                left: 0,
+                                top: 0,
+                                right: 0,
+                                bottom: 0,
+                            },
+                            dw_flags: 0,
+                        };
+                        if GetMonitorInfoW(monitor, &raw mut mi) != 0 {
+                            let dpi = GetDpiForWindow(hwnd);
+                            let pad = GetSystemMetricsForDpi(92, dpi);
+                            let bx = GetSystemMetricsForDpi(32, dpi) + pad;
+                            let by = GetSystemMetricsForDpi(33, dpi) + pad;
+                            let _ = SetWindowPos(
+                                hwnd,
+                                0,
+                                mi.rc_work.left - bx,
+                                mi.rc_work.top - by,
+                                (mi.rc_work.right - mi.rc_work.left) + bx * 2,
+                                (mi.rc_work.bottom - mi.rc_work.top) + by * 2,
+                                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                            );
+                        }
+                    }
                 }
             }
             let _ = DwmSetWindowAttribute(
@@ -590,7 +680,7 @@ pub struct Desktop {
     results_scroll: ScrollHandle,
     prev_view: (f32, f32),
     width_anchor: Option<(usize, Pixels)>,
-    earlier_anchor: Option<Pixels>,
+    earlier_anchor: Option<EarlierAnchor>,
     earlier_debounce: Option<Task<()>>,
     web_zoom: bool,
     wide_projects: bool,
@@ -833,8 +923,10 @@ impl Desktop {
                         let had_account = this.session.account_loaded;
                         let count = this.session.chat().messages.len();
                         let at_end = this.at_end();
-                        if this.earlier_anchor.is_some() && this.chat().loading {
-                            this.earlier_anchor = Some(this.chat_scroll.max_offset().y + this.chat_scroll.offset().y);
+                        if this.chat().loading
+                            && let Some(anchor) = &mut this.earlier_anchor
+                        {
+                            anchor.prev_max = this.chat_scroll.max_offset().y;
                         }
                         for v in batch {
                             this.session.event(v)
@@ -1559,6 +1651,7 @@ impl Desktop {
             self.browser.hide()
         }
         self.chat_scroll = ScrollHandle::new();
+        self.motion.chat_wheel.cancel();
         self.earlier_anchor = None;
         self.earlier_debounce = None;
         self.profile_picker.close_menu();
@@ -1585,14 +1678,34 @@ impl Desktop {
         if !self.chat().auto_scroll {
             self.visible_messages = self.visible_messages.max(self.chat().visible_messages)
         }
-        if self.earlier_anchor.is_some() && !self.chat().loading {
-            let bottom = self.earlier_anchor.take().unwrap();
-            self.visible_messages = self.visible_messages.max(self.chat().visible_messages);
+        if !self.chat().loading
+            && let Some(anchor) = &mut self.earlier_anchor
+            && !anchor.scheduled
+        {
+            anchor.scheduled = true;
+            let chat_visible = self.chat().visible_messages;
+            self.visible_messages = self.visible_messages.max(chat_visible);
             let handle = self.chat_scroll.clone();
             let entity = cx.weak_entity();
             w.on_next_frame(move |_, cx| {
-                handle.set_offset(point(px(0.), (bottom - handle.max_offset().y).min(px(0.))));
-                let _ = entity.update(cx, |_, cx| cx.notify());
+                let new_max = handle.max_offset().y;
+                let _ = entity.update(cx, |this, cx| {
+                    let Some(mut anchor) = this.earlier_anchor else {
+                        return;
+                    };
+                    let growth = new_max - anchor.prev_max;
+                    if growth > px(0.5) {
+                        let cur = handle.offset().y;
+                        let shifted = (cur - growth).clamp(-new_max, px(0.));
+                        handle.set_offset(point(px(0.), shifted));
+                        this.motion.chat_wheel.shift(-f32::from(growth));
+                    }
+                    anchor.prev_max = new_max;
+                    anchor.scheduled = false;
+                    anchor.settle_frames = anchor.settle_frames.saturating_sub(1);
+                    this.earlier_anchor = (anchor.settle_frames > 0).then_some(anchor);
+                    cx.notify();
+                });
             });
         }
         let changed =
@@ -1608,6 +1721,7 @@ impl Desktop {
             && !self.chat().auto_scroll
             && self.chat_scroll.children_count() > 0
         {
+            self.motion.chat_wheel.cancel();
             let (index, delta) = *self
                 .width_anchor
                 .get_or_insert_with(|| self.chat_scroll.logical_scroll_top());
@@ -1628,20 +1742,44 @@ impl Desktop {
         }
     }
     fn queue_earlier(&mut self, cx: &mut Cx) {
-        if !self.session.ready || self.chat().loading || self.chat().history_error.is_some()
+        let near_top = self.chat_scroll.offset().y >= px(-140.)
+            || self
+                .motion
+                .chat_wheel
+                .target_y()
+                .is_some_and(|target| target >= -140.);
+        if !self.session.ready
+            || self.chat().loading
+            || self.chat().history_error.is_some()
+            || self.earlier_anchor.is_some()
+            || self.earlier_debounce.is_some()
             || (self.chat().older.is_none() && self.chat().messages.len() <= self.visible_messages)
-            || self.chat_scroll.offset().y < px(-100.)
+            || !near_top
         {
             return;
         }
         self.earlier_debounce = Some(cx.spawn(async move |weak, cx| {
-            cx.background_executor().timer(Duration::from_millis(120)).await;
+            cx.background_executor()
+                .timer(Duration::from_millis(120))
+                .await;
             let _ = weak.update(cx, |this, cx| {
                 this.earlier_debounce = None;
-                if this.chat_scroll.offset().y >= px(-100.)
-                    && !this.chat().loading && this.chat().history_error.is_none()
+                let still_near_top = this.chat_scroll.offset().y >= px(-140.)
+                    || this
+                        .motion
+                        .chat_wheel
+                        .target_y()
+                        .is_some_and(|target| target >= -140.);
+                if still_near_top
+                    && this.earlier_anchor.is_none()
+                    && !this.chat().loading
+                    && this.chat().history_error.is_none()
                 {
-                    let start = this.chat().messages.len().saturating_sub(this.visible_messages);
+                    let start = this
+                        .chat()
+                        .messages
+                        .len()
+                        .saturating_sub(this.visible_messages);
                     if start > 0 || this.chat().older.is_some() {
                         this.load_earlier(start);
                         cx.notify();
@@ -1651,7 +1789,11 @@ impl Desktop {
         }));
     }
     fn load_earlier(&mut self, start: usize) {
-        self.earlier_anchor = Some(self.chat_scroll.max_offset().y + self.chat_scroll.offset().y);
+        self.earlier_anchor = Some(EarlierAnchor {
+            prev_max: self.chat_scroll.max_offset().y,
+            settle_frames: 3,
+            scheduled: false,
+        });
         self.session.chat_mut().auto_scroll = false;
         if start > 0 {
             self.visible_messages += 60;

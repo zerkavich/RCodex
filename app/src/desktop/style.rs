@@ -48,12 +48,13 @@ impl Colors {
             0xffffff1f
         })
     }
-    /// Hairline border around the rounded main chat surface and right panel.
+    /// Hairline border around the rounded main chat surface and right panel
+    /// (`[data-app-shell-surface-backing]:after` `--color-border`).
     pub fn surface_border(self) -> Rgba {
         rgba(if self.bg == 0xffffff {
-            0x0d0d0d0e
+            0x0d0d0d1a
         } else {
-            0xffffff0b
+            0xffffff1a
         })
     }
     pub fn new(light: bool) -> Self {
@@ -108,32 +109,47 @@ impl Colors {
         }
     }
 }
-pub(super) fn chat_code_style(view: TextView) -> TextView {
-    view.style(
-        gpui_component::text::TextViewStyle {
-            paragraph_gap: rems(0.65),
-            heading_base_font_size: px(14.),
-            code_block: StyleRefinement::default()
-                .bg(rgb(0x212022))
-                .border_1()
-                .border_color(rgba(0xffffff14))
-                .rounded(px(10.)),
-            highlight_theme: gpui_component::highlighter::HighlightTheme::default_dark(),
-            is_dark: true,
-            ..Default::default()
-        }
-        .heading_font_size(|level, base| match level {
-            1 => base * 1.32,
-            2 => base * 1.18,
-            3 => base * 1.07,
-            _ => base,
-        }),
+pub(super) fn chat_markdown_style(view: TextView, c: Colors, z: f32, light: bool) -> TextView {
+    let mut style = gpui_component::text::TextViewStyle {
+        paragraph_gap: rems(0.65),
+        heading_base_font_size: px(14. * z),
+        is_dark: !light,
+        ..Default::default()
+    };
+    if !light {
+        style.code_block = StyleRefinement::default()
+            .bg(rgb(0x212022))
+            .border_1()
+            .border_color(rgba(0xffffff14))
+            .rounded(px(10.));
+        style.highlight_theme = gpui_component::highlighter::HighlightTheme::default_dark();
+    }
+    view.style(style.heading_font_size(|level, base| match level {
+        1 => base * 1.5,
+        2 => base * 1.25,
+        3 => base * 1.125,
+        _ => base,
+    }))
+    .list_style(
+        // Match Codex Desktop `.UnorderedList > .ListItem::marker` / `.OrderedList`:
+        // `color: var(--text-primary); font-weight: var(--font-weight-semibold)` with
+        // outside marker column aligned to `--markdown-line-height` (~22.75px).
+        StyleRefinement::default()
+            .text_color(rgb(c.fg))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(px(15. * z))
+            .min_w(px(22. * z))
+            .pr(px(8. * z)),
     )
     .inline_code_style(
+        // Match Codex Desktop `[data-markdown-copy=inline-code]`:
+        // `border-radius: 6px; padding: 1px 6px; font-size: .92em`.
         StyleRefinement::default()
-            .bg(rgba(0xffffff14))
-            .rounded(px(5.))
-            .px(px(5.)),
+            .bg(rgba(if light { 0x0000000d } else { 0xffffff17 }))
+            .rounded(px(6.))
+            .px(px(6.))
+            .py(px(1.))
+            .text_size(px(12.9 * z)),
     )
 }
 
@@ -1065,12 +1081,13 @@ impl Render for Desktop {
             .text_color(rgb(c.fg))
             .when(mica, |s| {
                 // Match Codex Desktop Electron `--app-shell-sidebar-docked-background`:
-                // translucent `#212121` veil (50% alpha) over real Windows 11 DWM Mica
-                // (with transparent `Root` surface so DWM Mica shines through the swapchain).
+                // `color-mix(in oklab, var(--color-surface) 65%, transparent)` where
+                // `--color-surface` is `--app-color-background-surface` (`#181818` dark,
+                // `#ffffff` light) over real Windows 11 DWM Mica (`DWMSBT_MAINWINDOW = 2`).
                 s.bg(rgba(if self.prefs().light {
-                    0xf9f9f999
+                    0xffffffa6
                 } else {
-                    0x21212180
+                    0x181818a6
                 }))
             })
             .when(!mica && !self.prefs().light, |s| s.bg(rgb(c.top)))

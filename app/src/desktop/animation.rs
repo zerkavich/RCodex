@@ -38,6 +38,16 @@ impl SmoothScroll {
         self.last_step = None;
     }
 
+    pub(super) fn shift(&mut self, delta_y: f32) {
+        if let Some(target) = &mut self.target_y {
+            *target += delta_y;
+        }
+    }
+
+    pub(super) fn target_y(&self) -> Option<f32> {
+        self.target_y
+    }
+
     pub(super) fn step(&mut self, now: Instant, handle: &ScrollHandle, reduced: bool) -> bool {
         let Some(raw_target) = self.target_y else {
             return false;

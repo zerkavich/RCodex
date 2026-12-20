@@ -124,7 +124,18 @@ fn main() {
                         && !env::args().any(|a| a == "--center-window")
                 })
                 .and_then(|v| v.restore(cx));
-            let (initial, display_id) = restored.unwrap_or((WindowBounds::Windowed(bounds), None));
+            let default_bounds = if preview {
+                WindowBounds::Windowed(bounds)
+            } else {
+                WindowBounds::Maximized(bounds)
+            };
+            let (initial, display_id) = restored.unwrap_or((default_bounds, None));
+            let start_maximized = !preview && matches!(initial, WindowBounds::Maximized(_));
+            let open_bounds = if start_maximized {
+                WindowBounds::Windowed(initial.get_bounds())
+            } else {
+                initial
+            };
             let options = WindowOptions {
                 focus: !preview,
                 #[cfg(debug_assertions)]
@@ -137,7 +148,7 @@ fn main() {
                 } else {
                     WindowOptions::default().inactive_frame_interval
                 },
-                window_bounds: Some(initial),
+                window_bounds: Some(open_bounds),
                 display_id,
                 window_min_size: Some(size(px(520.), px(420.))),
                 window_background: if desktop::mica_supported() {
@@ -161,6 +172,9 @@ fn main() {
                 }
                 window.set_window_title(title);
                 let view = cx.new(|cx| desktop::Desktop::new(window, cx, profile.clone()));
+                if start_maximized {
+                    desktop::maximize_window(window);
+                }
                 cx.new(|cx| {
                     let mut root = Root::new(view, window, cx);
                     if desktop::mica_supported() {

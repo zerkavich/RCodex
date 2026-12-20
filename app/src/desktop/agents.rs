@@ -770,13 +770,17 @@ impl Desktop {
             .gap(px(4.))
             .flex_shrink_0()
             .child(
-                TextView::markdown(
-                    SharedString::from(format!("sub-answer-{target}-{index}")),
-                    copy.clone(),
+                chat_markdown_style(
+                    TextView::markdown(
+                        SharedString::from(format!("sub-answer-{target}-{index}")),
+                        copy.clone(),
+                    )
+                    .selectable(true)
+                    .scrollable(false),
+                    c,
+                    self.prefs().zoom,
+                    self.prefs().light,
                 )
-                .selectable(true)
-                .scrollable(false)
-                .when(!self.prefs().light, chat_code_style)
                 .on_link_click(move |href, _, _, _| {
                     if browser::allowed(href.as_ref()) {
                         let _ = tx.try_send(WebEvent::New(href.to_string()));

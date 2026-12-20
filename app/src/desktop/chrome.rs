@@ -869,14 +869,14 @@ impl Desktop {
                         |s| {
                             let color = if mica {
                                 if self.prefs().light {
-                                    0xf9f9f9
+                                    0xffffff
                                 } else {
-                                    0x212121
+                                    0x181818
                                 }
                             } else {
                                 c.bottom
                             };
-                            let end = rgba((color << 8) | if mica { 0x99 } else { 0xff });
+                            let end = rgba((color << 8) | if mica { 0xa6 } else { 0xff });
                             s.child(
                                 div()
                                     .absolute()

@@ -131,8 +131,8 @@ impl Desktop {
     pub(super) fn conversation(&self, width: f32, rounded: bool, w: &Win, cx: &mut Cx) -> Div {
         let c = self.colors();
         let z = self.prefs().zoom;
-        let margin = if width < 460. { 16. } else { 28. };
-        let body_w = (width - margin * 2.).clamp(160., 736.);
+        let margin = if width < 460. { 16. } else { 20. };
+        let body_w = (width - margin * 2.).clamp(160., 790.);
         let chat = self.chat();
         let new = self.session.is_new() && !chat.busy();
         let mut pane = col()
@@ -178,8 +178,8 @@ impl Desktop {
                     .child(
                         label(title.to_string())
                             .min_w_0()
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(rgb(c.fg))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(if self.prefs().light { c.fg } else { 0xecebec }))
                             .text_size(px(14. * z)),
                     )
                     .child(icon("chevron-down", 12., c.subtle).flex_shrink_0()),
@@ -798,7 +798,7 @@ impl Desktop {
             .flex_shrink_0()
             .group(group.clone())
             .text_size(px(14. * z))
-            .line_height(px(21.5 * z));
+            .line_height(px(22.75 * z));
         let is_user = m.role == Role::User;
         let mut inner = inner.when(
             matches!(m.role, Role::User | Role::Plan | Role::Agent),
@@ -894,13 +894,17 @@ impl Desktop {
             Role::Agent | Role::Plan => {
                 let tx = self.browser.events.clone();
                 let source_key = self.session.active.clone();
-                let source = TextView::markdown(
-                    SharedString::from(format!("answer-{}-{i}", self.session.active)),
-                    txt.clone(),
+                let source = chat_markdown_style(
+                    TextView::markdown(
+                        SharedString::from(format!("answer-{}-{i}", self.session.active)),
+                        txt.clone(),
+                    )
+                    .selectable(true)
+                    .scrollable(false),
+                    c,
+                    z,
+                    self.prefs().light,
                 )
-                .selectable(true)
-                .scrollable(false)
-                .when(!self.prefs().light, chat_code_style)
                 .code_block_actions(move |block, _, _| {
                     let text = block.code();
                     row()

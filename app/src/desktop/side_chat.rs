@@ -396,13 +396,17 @@ impl Desktop {
                     let parent = self.session.active.clone();
                     body_row = body_row
                         .child(
-                            TextView::markdown(
-                                SharedString::from(format!("side-{slot}-{i}")),
-                                text.clone(),
+                            chat_markdown_style(
+                                TextView::markdown(
+                                    SharedString::from(format!("side-{slot}-{i}")),
+                                    text.clone(),
+                                )
+                                .selectable(true)
+                                .scrollable(false),
+                                c,
+                                self.prefs().zoom,
+                                self.prefs().light,
                             )
-                            .selectable(true)
-                            .scrollable(false)
-                            .when(!self.prefs().light, chat_code_style)
                             .when(!self.motion.reduced, |v| {
                                 v.motion(
                                     gpui_component::text::TextViewMotion::default()
