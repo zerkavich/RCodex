@@ -149,7 +149,7 @@ impl Desktop {
         let hkey = SharedString::from(format!("worker-row-{i}"));
         let hcb = hkey.clone();
         let h = self.motion.hover_progress(&hkey);
-        let row_fg = animation::lerp_rgb(c.muted, c.fg, h);
+        let row_fg = animation::lerp_rgb(c.muted, c.strong(), h);
         col().w(px(width)).mb(px(12. * z)).flex_shrink_0().child(
             tile(("worker-item", i), cx, move |t, w, cx| {
                 t.open_panel(Panel::Agents, w, cx);
@@ -162,23 +162,33 @@ impl Desktop {
                 cx.notify();
             }))
             .w_full()
-            .h(px(27. * z))
-            .rounded(px(8.))
+            .h(px(24. * z))
             .gap(px(8.))
-            .bg(animation::fade_rgba(rgb(c.hover), h))
             .text_color(row_fg)
             .child(if m.worker_action == Some("Waited for {}") {
                 row()
                     .size(px(19.))
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon("clock", 14., c.muted))
+                    .child(
+                        svg()
+                            .path("icons/clock.svg")
+                            .size(px(14.))
+                            .flex_shrink_0()
+                            .text_color(row_fg),
+                    )
             } else if crate::model::is_worker_message(m) {
                 row()
                     .size(px(19.))
                     .justify_center()
                     .flex_shrink_0()
-                    .child(icon("message-square", 14., c.muted))
+                    .child(
+                        svg()
+                            .path("icons/message-square.svg")
+                            .size(px(14.))
+                            .flex_shrink_0()
+                            .text_color(row_fg),
+                    )
             } else {
                 worker_icons(self, &[m], c)
             })

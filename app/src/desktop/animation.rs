@@ -5,51 +5,66 @@ use std::{collections::HashMap, time::Instant};
 const SCROLL_EPS: f32 = 0.25;
 pub(super) const RIGHT_COLLAPSE_FEEDBACK: f32 = 180.;
 pub(super) const RIGHT_COLLAPSE_INSTANT: f32 = 120.;
+pub(super) const RIGHT_REOPEN_THRESHOLD: f32 = 150.;
 pub(super) const RIGHT_RESTORE_MIN: f32 = 320.;
 pub(super) const RIGHT_MAX: f32 = 1400.;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct RightDrag {
+    pub raw_width: f32,
+    pub saved_width: f32,
+    pub panel: Panel,
+    pub collapsed: bool,
+}
+
+impl RightDrag {
+    pub(super) fn update(&mut self, raw_width: f32) -> (bool, bool) {
+        self.raw_width = raw_width.max(0.);
+        if self.collapsed {
+            if self.raw_width >= RIGHT_REOPEN_THRESHOLD {
+                self.collapsed = false;
+                if self.raw_width >= RIGHT_RESTORE_MIN {
+                    self.saved_width = self.raw_width.clamp(RIGHT_RESTORE_MIN, RIGHT_MAX);
+                }
+                return (false, true);
+            }
+            return (false, false);
+        }
+        if self.raw_width <= RIGHT_COLLAPSE_INSTANT {
+            self.collapsed = true;
+            return (true, false);
+        }
+        if self.raw_width >= RIGHT_RESTORE_MIN {
+            self.saved_width = self.raw_width.clamp(RIGHT_RESTORE_MIN, RIGHT_MAX);
+        }
+        (false, false)
+    }
+
+    pub(super) fn finish(self) -> RightDragAction {
+        let restored = self.saved_width.clamp(RIGHT_RESTORE_MIN, RIGHT_MAX);
+        if self.collapsed || self.raw_width < RIGHT_COLLAPSE_FEEDBACK {
+            RightDragAction::Collapse {
+                saved_width: restored,
+            }
+        } else {
+            let final_width = self.raw_width.clamp(RIGHT_RESTORE_MIN, RIGHT_MAX);
+            RightDragAction::Resize {
+                live_width: final_width,
+                saved_width: final_width,
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum RightDragAction {
     Resize {
         live_width: f32,
         saved_width: f32,
-        collapsing: bool,
     },
     Collapse {
         saved_width: f32,
     },
-}
-
-pub(super) fn resolve_right_drag(
-    raw_width: f32,
-    prev_saved: f32,
-    released: bool,
-) -> RightDragAction {
-    let restored = prev_saved.clamp(RIGHT_RESTORE_MIN, RIGHT_MAX);
-    if raw_width <= RIGHT_COLLAPSE_INSTANT || (released && raw_width < RIGHT_COLLAPSE_FEEDBACK) {
-        return RightDragAction::Collapse {
-            saved_width: restored,
-        };
-    }
-    if released {
-        let final_width = raw_width.clamp(RIGHT_RESTORE_MIN, RIGHT_MAX);
-        return RightDragAction::Resize {
-            live_width: final_width,
-            saved_width: final_width,
-            collapsing: false,
-        };
-    }
-    let live_width = raw_width.clamp(RIGHT_COLLAPSE_INSTANT, RIGHT_MAX);
-    let saved_width = if raw_width >= RIGHT_RESTORE_MIN {
-        raw_width.clamp(RIGHT_RESTORE_MIN, RIGHT_MAX)
-    } else {
-        restored
-    };
-    RightDragAction::Resize {
-        live_width,
-        saved_width,
-        collapsing: raw_width < RIGHT_COLLAPSE_FEEDBACK,
-    }
 }
 
 #[derive(Default)]
@@ -211,6 +226,9 @@ pub(super) struct Motion {
     previous_menu: Option<Menu>,
     previous_dialog: Option<Modal>,
     pub(super) retained_panel: Option<Panel>,
+    pub(super) panel_collapse_from: Option<f32>,
+    pub(super) last_right: f32,
+    pub(super) panel_progress: f32,
     pub(super) menu_opacity: f32,
     pub(super) dialog_opacity: f32,
     pub(super) composer_offset: f32,
@@ -386,38 +404,54 @@ impl Desktop {
         let narrow = drawer_mode(width, side_width, is_panel);
         let show_side = !prefs.sidebar_hidden && !narrow;
         let zoomed = is_panel && (self.web_zoom || width < 700.);
-        let snap = reduced || self.drag.is_some();
+        let snap = reduced || self.drag == Some(Drag::Sidebar);
+        let panel_curve = if fx.panel_collapse_from.is_some() || self.right_drag.is_some() {
+            motion::Curve::Snappy(180)
+        } else {
+            motion::PANEL
+        };
         fx.reduced = reduced;
         if !narrow {
             fx.drawer_open = false
         }
         if let Some(panel) = self.panel {
-            fx.retained_panel = Some(panel)
+            fx.retained_panel = Some(panel);
+            fx.panel_collapse_from = None;
         }
         let side = fx
             .sidebar
             .set(now, show_side as u8 as f32, motion::SIDEBAR, snap);
         let panel = fx
             .panel
-            .set(now, is_panel as u8 as f32, motion::PANEL, snap);
+            .set(now, is_panel as u8 as f32, panel_curve, snap);
+        fx.panel_progress = panel;
         let zoom = fx.zoom.set(now, zoomed as u8 as f32, motion::PANEL, snap);
         let drawer = fx
             .drawer
             .set(now, fx.drawer_open as u8 as f32, motion::SIDEBAR, snap);
         if !is_panel && panel == 0. && zoom == 0. {
-            fx.retained_panel = None
+            fx.retained_panel = None;
+            fx.panel_collapse_from = None;
         }
         let docked = docked_sidebar(width, side_width);
         let left = side * docked * (1. - zoom);
         let max_right = (width - left - 355.).max(280.);
         let base_target = prefs.right.min(max_right).max(280.);
-        let (right_target, panel_inner) = if let Some(drag_w) = self.right_drag_width {
-            let live = drag_w.clamp(RIGHT_COLLAPSE_INSTANT, max_right);
+        let (right_target, panel_inner) = if let Some(rd) = self.right_drag
+            && !rd.collapsed
+        {
+            let live = rd.raw_width.clamp(RIGHT_COLLAPSE_INSTANT, max_right);
             (live, live.max(280.))
+        } else if let Some(from_w) = fx.panel_collapse_from
+            && !is_panel
+        {
+            let clamped = from_w.clamp(1., max_right);
+            (clamped, clamped.max(280.))
         } else {
             (base_target, base_target)
         };
         let right = right_target * panel * (1. - zoom) + width * zoom;
+        fx.last_right = right;
         let panel_width = (panel_inner * (1. - zoom) + width * zoom).max(right);
         let middle = (width - left - right).max(0.);
         if fx.previous_menu != self.menu {
@@ -561,50 +595,53 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{
-        RIGHT_COLLAPSE_FEEDBACK, RIGHT_COLLAPSE_INSTANT, RIGHT_RESTORE_MIN, RightDragAction,
-        SCROLL_EPS, SmoothScroll, docked_sidebar, drawer_mode, fade_rgba, lerp_rgb,
-        resolve_right_drag,
+        RIGHT_COLLAPSE_FEEDBACK, RIGHT_COLLAPSE_INSTANT, RIGHT_REOPEN_THRESHOLD, RIGHT_RESTORE_MIN,
+        RightDrag, RightDragAction, SCROLL_EPS, SmoothScroll, docked_sidebar, drawer_mode,
+        fade_rgba, lerp_rgb,
     };
+    use crate::desktop::Panel;
     use gpui::rgba;
 
     #[test]
-    fn right_panel_drag_collapses_below_thresholds_and_preserves_width() {
+    fn right_panel_drag_collapses_reopens_without_release_and_preserves_width() {
+        let mut rd = RightDrag {
+            raw_width: 649.,
+            saved_width: 649.,
+            panel: Panel::Summary,
+            collapsed: false,
+        };
+        // Normal resize updates saved width
+        assert_eq!(rd.update(480.), (false, false));
+        assert_eq!(rd.saved_width, 480.);
+        // Dragging below 180px keeps saved width intact
+        assert_eq!(rd.update(RIGHT_COLLAPSE_FEEDBACK - 20.), (false, false));
+        assert_eq!(rd.saved_width, 480.);
+        assert!(!rd.collapsed);
+        // Dragging to <= 120px collapses mid-drag without dropping saved width
+        assert_eq!(rd.update(RIGHT_COLLAPSE_INSTANT), (true, false));
+        assert!(rd.collapsed);
+        assert_eq!(rd.saved_width, 480.);
+        // Slight jitter below reopen threshold keeps it collapsed (hysteresis)
+        assert_eq!(rd.update(RIGHT_REOPEN_THRESHOLD - 10.), (false, false));
+        assert!(rd.collapsed);
+        // Dragging back left past reopen threshold without releasing reopens cleanly
+        assert_eq!(rd.update(RIGHT_REOPEN_THRESHOLD + 20.), (false, true));
+        assert!(!rd.collapsed);
+        // Releasing below 180px collapses and restores last normal width >= 320px
+        assert_eq!(rd.finish(), RightDragAction::Collapse { saved_width: 480. });
+        // Releasing between 180px and 320px keeps panel open at >= 320px
+        let mut rd2 = RightDrag {
+            raw_width: 240.,
+            saved_width: 280.,
+            panel: Panel::Summary,
+            collapsed: false,
+        };
+        assert_eq!(rd2.update(240.), (false, false));
         assert_eq!(
-            resolve_right_drag(480., 649., false),
-            RightDragAction::Resize {
-                live_width: 480.,
-                saved_width: 480.,
-                collapsing: false,
-            }
-        );
-        // Below 180px triggers visual feedback while keeping last normal width >= 320px
-        assert_eq!(
-            resolve_right_drag(RIGHT_COLLAPSE_FEEDBACK - 20., 480., false),
-            RightDragAction::Resize {
-                live_width: 160.,
-                saved_width: 480.,
-                collapsing: true,
-            }
-        );
-        // Releasing below 180px collapses and keeps saved width 480px
-        assert_eq!(
-            resolve_right_drag(160., 480., true),
-            RightDragAction::Collapse { saved_width: 480. }
-        );
-        // Dragging to <= 120px collapses immediately and enforces >= 320px restore floor
-        assert_eq!(
-            resolve_right_drag(RIGHT_COLLAPSE_INSTANT, 280., false),
-            RightDragAction::Collapse {
-                saved_width: RIGHT_RESTORE_MIN,
-            }
-        );
-        // Releasing between 180px and 320px keeps panel open at comfortable >= 320px
-        assert_eq!(
-            resolve_right_drag(240., 480., true),
+            rd2.finish(),
             RightDragAction::Resize {
                 live_width: RIGHT_RESTORE_MIN,
                 saved_width: RIGHT_RESTORE_MIN,
-                collapsing: false,
             }
         );
     }

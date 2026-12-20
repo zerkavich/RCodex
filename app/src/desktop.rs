@@ -647,7 +647,7 @@ pub struct Desktop {
     panel: Option<Panel>,
     hidden_panel: Option<Panel>,
     drag: Option<Drag>,
-    right_drag_width: Option<f32>,
+    right_drag: Option<animation::RightDrag>,
     saved: bookmarks::SavedPages,
     launcher: new_tab::Launcher,
     launch_scroll: ScrollHandle,
@@ -802,7 +802,7 @@ impl Desktop {
             panel: None,
             hidden_panel: None,
             drag: None,
-            right_drag_width: None,
+            right_drag: None,
             saved: bookmarks::SavedPages::new(window, cx),
             launcher: Default::default(),
             launch_scroll: ScrollHandle::new(),
@@ -2104,7 +2104,7 @@ impl Desktop {
         if let Some(old) = self.panel.take() {
             self.hidden_panel = Some(old)
         }
-        self.right_drag_width = None;
+        self.right_drag = None;
         self.web_zoom = false;
         self.focus_editor(w, cx);
         cx.notify()
@@ -2122,7 +2122,8 @@ impl Desktop {
             .prefs
             .right
             .clamp(animation::RIGHT_RESTORE_MIN, animation::RIGHT_MAX);
-        self.right_drag_width = None;
+        self.right_drag = None;
+        self.motion.panel_collapse_from = None;
         self.prefer_full_view(panel);
         self.motion.drawer_open = false;
         self.menu = None;

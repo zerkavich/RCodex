@@ -416,6 +416,12 @@ impl Desktop {
                                         .with_stream_fade_easing(gpui_base::Easing::EaseOut),
                                 )
                             })
+                            .plugin(super::conversation::HexColorSwatches::new(
+                                c,
+                                self.prefs().zoom,
+                                self.prefs().light,
+                                self.prefs().fonts.mono(),
+                            ))
                             .on_link_click(move |href, _, _, _| {
                                 if browser::allowed(href.as_ref()) {
                                     let _ = tx.try_send(WebEvent::New(href.to_string()));
