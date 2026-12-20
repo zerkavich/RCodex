@@ -149,7 +149,13 @@ impl Desktop {
                     cx.notify()
                 });
             }
-            cx.new(|cx| Root::new(entity, window, cx))
+            cx.new(|cx| {
+                let mut root = Root::new(entity, window, cx);
+                if super::mica_supported() {
+                    root = root.bg(gpui::transparent_black());
+                }
+                root
+            })
         });
         cx.spawn_in(w, async move |weak, ctx| {
             if let Err(err) = future.await {

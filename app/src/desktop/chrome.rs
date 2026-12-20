@@ -457,13 +457,6 @@ impl Desktop {
                                     .text_color(rgb(c.dim)),
                             ),
                     ),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .w_full()
-                    .h(px(1.))
-                    .bg(c.chrome_divider()),
             );
         let mut scroll = col()
             .id("sidebar-scroll")
@@ -872,8 +865,16 @@ impl Desktop {
                     .when(
                         self.side_scroll.max_offset().y + self.side_scroll.offset().y > px(7.),
                         |s| {
-                            let color = c.bottom;
-                            let end = rgba((color << 8) | if mica { 0xb8 } else { 0xff });
+                            let color = if mica {
+                                if self.prefs().light {
+                                    0xf9f9f9
+                                } else {
+                                    0x212121
+                                }
+                            } else {
+                                c.bottom
+                            };
+                            let end = rgba((color << 8) | if mica { 0x99 } else { 0xff });
                             s.child(
                                 div()
                                     .absolute()

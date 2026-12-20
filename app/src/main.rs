@@ -20,7 +20,7 @@ mod transport;
 mod voice;
 mod workspace;
 
-use gpui::{App, AppContext, Bounds, TaskExt, WindowBounds, WindowOptions, px, size};
+use gpui::{App, AppContext, Bounds, Styled, TaskExt, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, Theme, ThemeMode, TitleBar};
 use std::{env, fs, time::Instant};
 use transport::Profile;
@@ -161,7 +161,13 @@ fn main() {
                 }
                 window.set_window_title(title);
                 let view = cx.new(|cx| desktop::Desktop::new(window, cx, profile.clone()));
-                cx.new(|cx| Root::new(view, window, cx))
+                cx.new(|cx| {
+                    let mut root = Root::new(view, window, cx);
+                    if desktop::mica_supported() {
+                        root = root.bg(gpui::transparent_black());
+                    }
+                    root
+                })
             })
             .detach_and_log_err(cx);
             if !preview {

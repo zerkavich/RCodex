@@ -178,7 +178,8 @@ impl Desktop {
                     .child(
                         label(title.to_string())
                             .min_w_0()
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(rgb(if self.prefs().light { c.fg } else { 0xd8d7d8 }))
                             .text_size(px(13. * z)),
                     )
                     .child(icon("chevron-down", 12., c.subtle).flex_shrink_0()),
@@ -226,9 +227,6 @@ impl Desktop {
                 });
         }
         pane = pane.child(top);
-        if !new {
-            pane = pane.child(line(c))
-        }
         if self.finder.place == Some(find_chat::Where::Chat) {
             pane = pane.child(self.finder_bar(width, c, cx))
         }

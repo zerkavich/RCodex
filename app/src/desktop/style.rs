@@ -48,20 +48,12 @@ impl Colors {
             0xffffff1f
         })
     }
-    /// Translucent hairline divider inside the Mica sidebar (`--app-shell-sidebar-divider`).
-    pub fn chrome_divider(self) -> Rgba {
-        rgba(if self.bg == 0xffffff {
-            0x0d0d0d14
-        } else {
-            0xffffff12
-        })
-    }
     /// Hairline border around the rounded main chat surface and right panel.
     pub fn surface_border(self) -> Rgba {
         rgba(if self.bg == 0xffffff {
-            0x0d0d0d16
+            0x0d0d0d0e
         } else {
-            0xffffff14
+            0xffffff0b
         })
     }
     pub fn new(light: bool) -> Self {
@@ -1073,12 +1065,12 @@ impl Render for Desktop {
             .text_color(rgb(c.fg))
             .when(mica, |s| {
                 // Match Codex Desktop Electron `--app-shell-sidebar-docked-background`:
-                // `color-mix(in oklab, var(--color-surface) 65%, transparent)` where
-                // dark `--color-surface` is `--gray-200` (`#212121`) over Windows 11 Mica.
+                // translucent `#212121` veil (50% alpha) over real Windows 11 DWM Mica
+                // (with transparent `Root` surface so DWM Mica shines through the swapchain).
                 s.bg(rgba(if self.prefs().light {
-                    0xf9f9f9b8
+                    0xf9f9f999
                 } else {
-                    0x212121a6
+                    0x21212180
                 }))
             })
             .when(!mica && !self.prefs().light, |s| s.bg(rgb(c.top)))

@@ -59,15 +59,15 @@ pub(super) fn user_message(id: impl Into<ElementId>, source: &str) -> Selectable
 }
 
 pub(super) fn scrollbar(handle: &ScrollHandle, light: bool) -> impl IntoElement {
-    let base = if light { 0x00000023 } else { 0xffffff32 };
-    let hover = if light { 0x00000040 } else { 0xffffff4d };
-    let active = if light { 0x00000065 } else { 0xffffff6b };
+    let base = if light { 0x00000014 } else { 0xffffff18 };
+    let hover = if light { 0x0000002e } else { 0xffffff33 };
+    let active = if light { 0x0000004a } else { 0xffffff4d };
     gpui_component::scroll::Scrollbar::vertical(handle)
         .mode(gpui_base::ScrollbarMode::Always)
         .styles(move |s| {
-            s.thumb(|t| t.width(px(5.5)).bg(rgba(base)).inset(px(2.)))
-                .thumb_hover(|t| t.width(px(5.5)).bg(rgba(hover)).inset(px(2.)))
-                .thumb_active(|t| t.width(px(5.5)).bg(rgba(active)).inset(px(2.)))
+            s.thumb(|t| t.width(px(4.0)).bg(rgba(base)).inset(px(2.)))
+                .thumb_hover(|t| t.width(px(4.0)).bg(rgba(hover)).inset(px(2.)))
+                .thumb_active(|t| t.width(px(4.0)).bg(rgba(active)).inset(px(2.)))
         })
         .viewport_from_layout()
 }
