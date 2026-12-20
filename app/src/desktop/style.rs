@@ -94,8 +94,8 @@ impl Colors {
                 bg: 0x191819,
                 shell: 0x222123,
                 shell_border: 0x363538,
-                top: 0x1c1a20,
-                bottom: 0x1c1a20,
+                top: 0x1d1c1d,
+                bottom: 0x1d1c1d,
                 fg: 0xdeddde,
                 subtle: 0xa6a4a7,
                 muted: 0x8e8c90,
@@ -1073,11 +1073,12 @@ impl Render for Desktop {
             .text_color(rgb(c.fg))
             .when(mica, |s| {
                 // Match Codex Desktop Electron `--app-shell-sidebar-docked-background`:
-                // `color-mix(in oklab, var(--color-surface) 65%, transparent)` over Windows 11 Mica.
+                // `color-mix(in oklab, var(--color-surface) 65%, transparent)` where
+                // dark `--color-surface` is `--gray-200` (`#212121`) over Windows 11 Mica.
                 s.bg(rgba(if self.prefs().light {
                     0xf9f9f9b8
                 } else {
-                    0x181818a6
+                    0x212121a6
                 }))
             })
             .when(!mica && !self.prefs().light, |s| s.bg(rgb(c.top)))

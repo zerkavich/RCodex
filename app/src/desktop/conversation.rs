@@ -482,6 +482,10 @@ impl Desktop {
                     } else {
                         tr("Work log").to_owned()
                     };
+                    let work_hover = SharedString::from(format!("work-row/{turn}"));
+                    let work_hover_cb = work_hover.clone();
+                    let work_h = self.motion.hover_progress(&work_hover);
+                    let work_fg = animation::lerp_rgb(c.muted, c.fg, work_h);
                     timeline = timeline.child(
                         col().w(px(body_w - 22.)).flex_shrink_0().mb(px(8.)).child(
                             tile(SharedString::from(key.clone()), cx, move |t, _, _| {
@@ -494,22 +498,30 @@ impl Desktop {
                                 }
                                 t.motion.toggle_ui_disclosure(&key, was_open);
                             })
+                            .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                                t.motion.set_hover(work_hover_cb.clone(), *inside);
+                                cx.notify();
+                            }))
                             .self_start()
                             .gap(px(5.))
                             .h(px(27.))
                             .text_size(px(13. * z))
-                            .text_color(rgb(c.muted))
-                            .hover(move |s| s.text_color(rgb(c.fg)))
+                            .text_color(work_fg)
                             .child(title)
-                            .child(icon(
-                                if *expanded {
-                                    "chevron-down"
-                                } else {
-                                    "chevron-right"
-                                },
-                                13.,
-                                c.muted,
-                            )),
+                            .child(
+                                svg()
+                                    .path(format!(
+                                        "icons/{}.svg",
+                                        if *expanded {
+                                            "chevron-down"
+                                        } else {
+                                            "chevron-right"
+                                        }
+                                    ))
+                                    .size(px(13.))
+                                    .flex_shrink_0()
+                                    .text_color(work_fg),
+                            ),
                         ),
                     );
                     let work_p = self.motion.ui_disclosure_progress(
@@ -519,6 +531,7 @@ impl Desktop {
                     idx += 1;
                     if *expanded || work_p > 0.005 {
                         let mut group_steps = col().w(px(body_w - 22.)).flex_shrink_0();
+                        let mut step_count = 0usize;
                         while let Some(TimelineRow::Message(range, false)) = entries.get(idx) {
                             group_steps = group_steps.child(self.timeline_message(
                                 range.clone(),
@@ -528,9 +541,11 @@ impl Desktop {
                                 w,
                                 cx,
                             ));
+                            step_count += 1;
                             idx += 1;
                         }
-                        timeline = timeline.child(self.disclose(group_steps, work_p, 1600.));
+                        let work_h_hint = (step_count as f32 * 44. * z + 24.).min(680. * z);
+                        timeline = timeline.child(self.disclose(group_steps, work_p, work_h_hint));
                     } else {
                         while matches!(entries.get(idx), Some(TimelineRow::Message(_, false))) {
                             idx += 1;

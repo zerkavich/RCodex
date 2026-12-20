@@ -144,6 +144,10 @@ impl Desktop {
         };
         let c = self.colors();
         let z = self.prefs().zoom;
+        let hkey = SharedString::from(format!("worker-row-{i}"));
+        let hcb = hkey.clone();
+        let h = self.motion.hover_progress(&hkey);
+        let row_fg = animation::lerp_rgb(c.muted, c.fg, h);
         col().w(px(width)).mb(px(12. * z)).flex_shrink_0().child(
             tile(("worker-item", i), cx, move |t, w, cx| {
                 t.open_panel(Panel::Agents, w, cx);
@@ -151,12 +155,16 @@ impl Desktop {
                     t.session.inspect_agent(id)
                 }
             })
+            .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                t.motion.set_hover(hcb.clone(), *inside);
+                cx.notify();
+            }))
             .w_full()
             .h(px(27. * z))
             .rounded(px(8.))
             .gap(px(8.))
-            .text_color(rgb(c.muted))
-            .hover(move |s| s.bg(rgb(c.hover)))
+            .bg(animation::fade_rgba(rgb(c.hover), h))
+            .text_color(row_fg)
             .child(if m.worker_action == Some("Waited for {}") {
                 row()
                     .size(px(19.))

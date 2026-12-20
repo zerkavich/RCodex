@@ -107,6 +107,7 @@ pub(super) struct Motion {
     pub(super) hovers: HashMap<SharedString, (Track, f32, bool)>,
     pub(super) chat_wheel: SmoothScroll,
     pub(super) side_wheel: SmoothScroll,
+    pub(super) nested_wheel: Option<(SharedString, ScrollHandle, SmoothScroll)>,
 }
 #[derive(Debug, Copy, Clone)]
 pub(super) struct Layout {
@@ -218,6 +219,29 @@ impl Motion {
     pub(super) fn hover_progress(&self, key: &str) -> f32 {
         self.hovers.get(key).map_or(0., |item| item.1)
     }
+    pub(super) fn absorb_nested_wheel(
+        &mut self,
+        key: SharedString,
+        handle: &ScrollHandle,
+        jumped_y: f32,
+        target_delta_y: f32,
+        reduced: bool,
+    ) {
+        let same = self
+            .nested_wheel
+            .as_ref()
+            .is_some_and(|(existing, _, _)| *existing == key);
+        if !same {
+            self.nested_wheel = Some((key, handle.clone(), SmoothScroll::default()));
+        }
+        if let Some((_, h, scroll)) = &mut self.nested_wheel {
+            *h = handle.clone();
+            scroll.absorb_wheel(handle, jumped_y, target_delta_y, reduced);
+        }
+    }
+    pub(super) fn cancel_nested_wheel(&mut self) {
+        self.nested_wheel = None;
+    }
 }
 impl Desktop {
     /// Wrap an expandable block so both expanding (`0 -> 1`) and collapsing (`1 -> 0`)
@@ -316,15 +340,25 @@ impl Desktop {
             track.moving()
         });
         fx.ui_disclosures.retain(|_, (track, value, target)| {
-            *value = track.set(now, *target as u8 as f32, motion::DISCLOSURE, reduced);
+            *value = track.set(now, *target as u8 as f32, motion::Curve::Snappy(140), reduced);
             track.moving()
         });
         fx.hovers.retain(|_, (track, value, active)| {
-            *value = track.set(now, *active as u8 as f32, motion::CONTEXT, reduced);
+            *value = track.set(now, *active as u8 as f32, motion::Curve::EaseOut(75), reduced);
             track.moving() || *active
         });
+        let nested_moving = if let Some((_, handle, scroll)) = &mut fx.nested_wheel {
+            let active = scroll.step(now, handle, reduced);
+            if !active {
+                fx.nested_wheel = None;
+            }
+            active
+        } else {
+            false
+        };
         let wheel_moving = fx.chat_wheel.step(now, &self.chat_scroll, reduced)
-            | fx.side_wheel.step(now, &self.side_scroll, reduced);
+            | fx.side_wheel.step(now, &self.side_scroll, reduced)
+            | nested_moving;
         let hovers_moving = fx.hovers.values().any(|(track, _, _)| track.moving());
         let moving = [
             &fx.sidebar,

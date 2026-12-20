@@ -2,7 +2,28 @@
 //! the working tree and the most recent turn.
 use super::*;
 use crate::model::edits::{Edit, Kind, Set};
-use std::ops::Range;
+use std::{cell::RefCell, collections::VecDeque, ops::Range};
+
+#[derive(Default)]
+pub(super) struct DiffScroll {
+    views: RefCell<VecDeque<(String, ScrollHandle)>>,
+}
+
+impl DiffScroll {
+    fn get(&self, key: &str) -> ScrollHandle {
+        let mut entries = self.views.borrow_mut();
+        if let Some(pos) = entries.iter().position(|(k, _)| k == key) {
+            let entry = entries.remove(pos).unwrap();
+            let handle = entry.1.clone();
+            entries.push_front(entry);
+            return handle;
+        }
+        let handle = ScrollHandle::new();
+        entries.push_front((key.to_owned(), handle.clone()));
+        entries.truncate(128);
+        handle
+    }
+}
 
 fn strip_diff_sigil(kind: workspace::review::Kind, text: &str) -> &str {
     use workspace::review::Kind as LineKind;
@@ -163,6 +184,8 @@ fn syntax_runs(text: &str, ext: &str, light: bool) -> Vec<(Range<usize>, u32)> {
     let len = bytes.len();
     let mut out = Vec::new();
     let mut i = 0;
+    let mut prev_word = "";
+    let mut in_attr = false;
     let hash_comment = matches!(ext, "py" | "sh" | "bash" | "ps1" | "toml" | "yaml" | "yml");
 
     while i < len {
@@ -177,8 +200,12 @@ fn syntax_runs(text: &str, ext: &str, light: bool) -> Vec<(Range<usize>, u32)> {
         // Rust attribute `#[...]` prefix `#`
         if b == b'#' && i + 1 < len && bytes[i + 1] == b'[' {
             out.push((i..i + 1, type_c));
+            in_attr = true;
             i += 1;
             continue;
+        }
+        if b == b']' {
+            in_attr = false;
         }
         // Double-quoted or backtick strings
         if b == b'"' || b == b'`' {
@@ -255,8 +282,10 @@ fn syntax_runs(text: &str, ext: &str, light: bool) -> Vec<(Range<usize>, u32)> {
                 Some(fn_c)
             } else if is_keyword(word, ext) {
                 Some(kw)
-            } else if next_non_ws == Some(b'(') {
+            } else if matches!(prev_word, "mod" | "fn" | "def" | "function") || next_non_ws == Some(b'(') {
                 Some(fn_c)
+            } else if in_attr {
+                Some(type_c)
             } else if word.len() > 1
                 && word
                     .bytes()
@@ -268,9 +297,12 @@ fn syntax_runs(text: &str, ext: &str, light: bool) -> Vec<(Range<usize>, u32)> {
                 || (next_non_ws == Some(b':') && end + 1 < len && bytes[end + 1] == b':')
             {
                 Some(type_c)
+            } else if !light {
+                Some(const_c)
             } else {
                 None
             };
+            prev_word = word;
             if let Some(c) = color {
                 out.push((start..i, c));
             }
@@ -536,8 +568,10 @@ impl Desktop {
                 ),
             );
             if open || p > 0.005 {
+                let est = edit.hunks().lines().count().min(16) as f32;
+                let hint = (est * 20. * z + 52.).min(372.);
                 let card = self.inline_diff_card(message, edit, file_idx, index, c, cx);
-                item = item.child(self.disclose(card, p, 390.));
+                item = item.child(self.disclose(card, p, hint));
             }
             rows = rows.child(item);
         }
@@ -605,46 +639,53 @@ impl Desktop {
             }
         }
 
-        let card_bg = if light { 0xfafafa } else { 0x181719 };
-        let header_bg = if light { 0xf3f3f4 } else { 0x201f22 };
-        let hunk_bg = if light { 0xf0f1f3 } else { 0x1e1d20 };
-        let rem_bg = rgba(if light { 0xd9383a14 } else { 0x9e2a2b34 });
-        let add_bg = rgba(if light { 0x1a7f3714 } else { 0x2ea04328 });
-        let rem_bar = rgb(if light { 0xd9383a } else { 0xf85149 });
-        let add_bar = rgb(if light { 0x1a7f37 } else { 0x3fb950 });
-        let rem_hi = rgba(if light { 0xd9383a34 } else { 0xf851495c });
-        let add_hi = rgba(if light { 0x1a7f3730 } else { 0x3fb95052 });
+        // Pixel-exact palette matched from official Codex Desktop diff card.
+        let card_bg = if light { 0xfafafa } else { 0x191819 };
+        let header_bg = if light { 0xf3f3f4 } else { 0x242324 };
+        let hunk_bg = if light { 0xeaecef } else { 0x2f2f2f };
+        let track_bg = if light { 0xf0f1f3 } else { 0x292829 };
+        let rem_gut = if light { 0xfbe9e9 } else { 0x28130e };
+        let add_gut = if light { 0xe8f5eb } else { 0x132017 };
+        let rem_bg = rgb(if light { 0xfceeed } else { 0x3b1f1a });
+        let add_bg = rgb(if light { 0xedf8f0 } else { 0x1f3124 });
+        let rem_bar = rgb(if light { 0xd9383a } else { 0xfa423e });
+        let add_bar = rgb(if light { 0x1a7f37 } else { 0x40c977 });
+        let rem_hi = rgba(if light { 0xd9383a34 } else { 0x612621ff });
+        let add_hi = rgba(if light { 0x1a7f3730 } else { 0x2c5637ff });
 
-        let mut body = col()
-            .id(("inline-diff-body", index * 512 + file_idx))
+        let scroll_key = format!("{}/{}/{file_idx}", self.session.active, message.id);
+        let scroll = self.diff_scroll.get(&scroll_key);
+        let wheel_handle = scroll.clone();
+        let wheel_key = SharedString::from(format!("diff-wheel/{scroll_key}"));
+        let has_vbar = scroll.max_offset().y > px(0.5);
+        let max_cols = stripped
+            .iter()
+            .map(|line| line.chars().count())
+            .max()
+            .unwrap_or(0);
+        let min_content_w = (max_cols as f32 * self.code_width(cx) * 1.02 + 84.).max(0.);
+
+        let mut rows_col = col()
             .w_full()
-            .max_h(px(320.))
-            .overflow_y_scroll()
-            .py(px(3.))
-            .font_family(self.prefs().fonts.mono())
-            .text_size(px(12.5 * code))
-            .line_height(px(20. * code));
+            .min_w(px(min_content_w))
+            .flex_shrink_0();
 
         let mut shown_hunk = false;
         for (li, entry) in lines.iter().enumerate() {
             match entry.kind {
                 LineKind::Hunk => {
                     if shown_hunk {
-                        body = body.child(
+                        rows_col = rows_col.child(
                             div()
                                 .w_full()
-                                .h(px(6.))
-                                .my(px(2.))
-                                .bg(rgb(hunk_bg))
-                                .border_t_1()
-                                .border_b_1()
-                                .border_color(c.surface_border()),
+                                .h(px(5.))
+                                .bg(rgb(hunk_bg)),
                         );
                     }
                     shown_hunk = true;
                 }
                 LineKind::Notice => {
-                    body = body.child(
+                    rows_col = rows_col.child(
                         row()
                             .w_full()
                             .px(px(12.))
@@ -668,6 +709,13 @@ impl Desktop {
                     } else {
                         c.muted
                     };
+                    let gut_bg = if is_rem {
+                        rem_gut
+                    } else if is_add {
+                        add_gut
+                    } else {
+                        card_bg
+                    };
                     let raw_code = stripped[li];
                     let display = if raw_code.is_empty() {
                         " ".to_owned()
@@ -682,16 +730,17 @@ impl Desktop {
                         if is_rem { rem_hi } else { add_hi },
                     );
                     let code_el = if hi.is_empty() {
-                        div().child(display).into_any_element()
+                        div().whitespace_nowrap().child(display).into_any_element()
                     } else {
-                        StyledText::new(display)
-                            .with_highlights(hi)
+                        div()
+                            .whitespace_nowrap()
+                            .child(StyledText::new(display).with_highlights(hi))
                             .into_any_element()
                     };
-                    body = body.child(
+                    rows_col = rows_col.child(
                         row()
                             .w_full()
-                            .min_h(px(20. * code))
+                            .min_h(px(21. * code))
                             .items_stretch()
                             .child(
                                 div()
@@ -703,10 +752,10 @@ impl Desktop {
                             .child(
                                 row()
                                     .w(px(42.))
-                                    .pr(px(10.))
+                                    .pr(px(11.))
                                     .flex_shrink_0()
                                     .justify_end()
-                                    .bg(rgb(card_bg))
+                                    .bg(rgb(gut_bg))
                                     .text_color(rgb(num_color))
                                     .child(num_text),
                             )
@@ -715,7 +764,7 @@ impl Desktop {
                                     .flex_1()
                                     .min_w_0()
                                     .pl(px(10.))
-                                    .pr(px(12.))
+                                    .pr(px(if has_vbar { 22. } else { 12. }))
                                     .when(is_rem, |r| r.bg(rem_bg))
                                     .when(is_add, |r| r.bg(add_bg))
                                     .text_color(rgb(c.fg))
@@ -726,7 +775,7 @@ impl Desktop {
             }
         }
         if lines.is_empty() {
-            body = body.child(
+            rows_col = rows_col.child(
                 div()
                     .px(px(12.))
                     .py(px(8.))
@@ -734,6 +783,73 @@ impl Desktop {
                     .child(tr("No diff preview available")),
             );
         }
+
+        let body = col()
+            .id(("inline-diff-body", index * 512 + file_idx))
+            .w_full()
+            .max_h(px(320.))
+            .track_scroll(&scroll)
+            .overflow_y_scroll()
+            .overflow_x_scroll()
+            .on_scroll(cx.listener(move |t, e: &ScrollEvent, w, cx| {
+                let can_y = wheel_handle.max_offset().y > px(0.5);
+                let can_x = wheel_handle.max_offset().x > px(0.5);
+                if can_y || can_x {
+                    cx.stop_propagation();
+                    if let ScrollDelta::Lines(delta) = e.delta
+                        && delta.y.abs() > 0.001
+                        && can_y
+                    {
+                        let jumped = f32::from(e.delta.pixel_delta(w.line_height()).y);
+                        let reduced = t.motion.reduced;
+                        t.motion.absorb_nested_wheel(
+                            wheel_key.clone(),
+                            &wheel_handle,
+                            jumped,
+                            delta.y * 36.,
+                            reduced,
+                        );
+                        cx.notify();
+                    } else {
+                        t.motion.cancel_nested_wheel();
+                    }
+                }
+            }))
+            .font_family(self.prefs().fonts.mono())
+            .text_size(px(12.5 * code))
+            .line_height(px(21. * code))
+            .child(rows_col);
+
+        let body_wrap = col()
+            .relative()
+            .w_full()
+            .flex_shrink_0()
+            .child(body)
+            .when(has_vbar, |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .w(px(11.))
+                        .bg(rgb(track_bg)),
+                )
+            })
+            .child(scroll::rail(
+                ("inline-diff-vbar", index * 512 + file_idx),
+                &scroll,
+                true,
+                light,
+                None,
+            ))
+            .child(scroll::rail(
+                ("inline-diff-hbar", index * 512 + file_idx),
+                &scroll,
+                false,
+                light,
+                None,
+            ));
 
         col()
             .w_full()
@@ -782,7 +898,7 @@ impl Desktop {
                         .tooltip(|w, cx| Tooltip::new(tr("Copy diff")).build(w, cx)),
                     ),
             )
-            .child(body)
+            .child(body_wrap)
     }
 
     pub(super) fn edit_message(
@@ -972,8 +1088,10 @@ impl Desktop {
             .flex_shrink_0()
             .child(header);
         if single_open || single_p > 0.005 {
+            let est = edits.files[0].hunks().lines().count().min(16) as f32;
+            let hint = (est * 20. * z + 52.).min(372.);
             let card = self.inline_diff_card(message, &edits.files[0], 0, index, c, cx);
-            view = view.child(self.disclose(card, single_p, 390.));
+            view = view.child(self.disclose(card, single_p, hint));
         }
         if expanded && count > 1 {
             let folder = self.cwd();

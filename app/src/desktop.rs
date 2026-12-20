@@ -355,6 +355,7 @@ pub struct Desktop {
     prompt: approvals::Prompt,
     side: side_chat::SidePane,
     shell_scroll: activity::ShellScroll,
+    diff_scroll: changes::DiffScroll,
     tabs_error: Option<String>,
     finder: find_chat::Finder,
     find_page: find_page::FindPage,
@@ -444,6 +445,7 @@ impl Desktop {
             prompt: Default::default(),
             side: side_chat::SidePane::new(window, cx, send_enter),
             shell_scroll: Default::default(),
+            diff_scroll: Default::default(),
             tabs_error: None,
             finder: find_chat::Finder::new(window, cx),
             find_page: find_page::FindPage::new(window, cx),
@@ -661,6 +663,7 @@ impl Desktop {
                                 this.session.banner = Some(message)
                             }
                             this.shell_scroll = Default::default();
+                            this.diff_scroll = Default::default();
                             this.review = Default::default();
                             this.git.dir_reset(window, cx);
                             this.branches = Default::default();

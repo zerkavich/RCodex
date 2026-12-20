@@ -503,6 +503,11 @@ impl Desktop {
             let open = self.open_activity(&key);
             group_progress = self.motion.ui_disclosure_progress(&key, open);
             let hover_text = c.strong();
+            let hkey = SharedString::from(format!("cmd-grp-{start}"));
+            let hcb = hkey.clone();
+            let h = self.motion.hover_progress(&hkey);
+            let row_fg = animation::lerp_rgb(c.muted, hover_text, h);
+            let chev_fg = animation::lerp_rgb(c.muted, c.fg, h);
             let icon_color = if symbol == "mcp-badge" {
                 MCP_ACCENT
             } else {
@@ -512,21 +517,30 @@ impl Desktop {
                 tile(("commands", start), cx, move |t, _, _| {
                     t.toggle_activity(&key)
                 })
+                .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                    t.motion.set_hover(hcb.clone(), *inside);
+                    cx.notify();
+                }))
                 .w_full()
                 .h(px(24. * z))
                 .gap(px(6.))
-                .hover(move |s| s.text_color(rgb(hover_text)))
+                .text_color(row_fg)
                 .child(if worker_group {
                     super::agents::worker_icons(self, &items, c)
                 } else {
                     row().child(icon(symbol, 14., icon_color))
                 })
                 .child(label(title).flex_initial())
-                .child(icon(
-                    if open { "chevron-up" } else { "chevron-down" },
-                    12.,
-                    c.muted,
-                )),
+                .child(
+                    svg()
+                        .path(format!(
+                            "icons/{}.svg",
+                            if open { "chevron-up" } else { "chevron-down" }
+                        ))
+                        .size(px(12.))
+                        .flex_shrink_0()
+                        .text_color(chev_fg),
+                ),
             );
             if !open && group_progress <= 0.005 {
                 return parent;
@@ -579,17 +593,29 @@ impl Desktop {
                 c.muted
             };
             let name = SharedString::from(format!("command-{i}"));
+            let hover_cb = name.clone();
+            let h = self.motion.hover_progress(&name);
+            let row_fg = animation::lerp_rgb(tint, c.strong(), h);
+            let chev_opacity = if open { 1. } else { h };
             let mut wrap = col().w_full().flex_shrink_0().child(
                 tile(("command-label", i), cx, move |t, _, _| {
                     t.toggle_activity(&key)
                 })
-                .group(name.clone())
+                .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                    t.motion.set_hover(hover_cb.clone(), *inside);
+                    cx.notify();
+                }))
                 .w_full()
                 .h(px(24. * z))
                 .gap(px(10.))
-                .text_color(rgb(tint))
-                .hover(move |s| s.text_color(rgb(c.fg)))
-                .child(icon(msg.activity.symbol(), 14., tint))
+                .text_color(row_fg)
+                .child(
+                    svg()
+                        .path(format!("icons/{}.svg", msg.activity.symbol()))
+                        .size(px(14.))
+                        .flex_shrink_0()
+                        .text_color(row_fg),
+                )
                 .child(
                     label(crate::i18n::activity_title(msg))
                         .relative()
@@ -615,8 +641,7 @@ impl Desktop {
                         .size(px(21.))
                         .rounded(px(5.))
                         .justify_center()
-                        .opacity(0.)
-                        .group_hover(name.clone(), |s| s.opacity(1.))
+                        .opacity(h)
                         .hover(move |s| s.bg(rgb(c.raised)))
                         .child(icon("arrow-up-right", 14., tint))
                         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
@@ -624,8 +649,7 @@ impl Desktop {
                 })
                 .child(
                     div()
-                        .opacity(if open { 1. } else { 0. })
-                        .group_hover(name, |s| s.opacity(1.))
+                        .opacity(chev_opacity)
                         .child(icon(
                             if open {
                                 "chevron-down"
@@ -633,7 +657,7 @@ impl Desktop {
                                 "chevron-right"
                             },
                             12.,
-                            tint,
+                            if h > 0.5 && !open { c.strong() } else { tint },
                         )),
                 ),
             );
@@ -644,6 +668,8 @@ impl Desktop {
                 let scroll = self.shell_scroll.get(&self.session.active, msg);
                 let surface = c.shell;
                 let (lines, columns) = shell_text(&msg.detail);
+                let scroll_wheel_handle = scroll.clone();
+                let scroll_wheel_key = SharedString::from(format!("shell-wheel/{}", msg.id));
                 let output = col()
                     .id(("shell-output", i))
                     .w_full()
@@ -651,6 +677,30 @@ impl Desktop {
                     .track_scroll(&scroll)
                     .overflow_y_scroll()
                     .overflow_x_scroll()
+                    .on_scroll(cx.listener(move |t, e: &ScrollEvent, w, cx| {
+                        if scroll_wheel_handle.max_offset().y > px(0.5)
+                            || scroll_wheel_handle.max_offset().x > px(0.5)
+                        {
+                            cx.stop_propagation();
+                            if let ScrollDelta::Lines(delta) = e.delta
+                                && delta.y.abs() > 0.001
+                                && scroll_wheel_handle.max_offset().y > px(0.5)
+                            {
+                                let jumped = f32::from(e.delta.pixel_delta(w.line_height()).y);
+                                let reduced = t.motion.reduced;
+                                t.motion.absorb_nested_wheel(
+                                    scroll_wheel_key.clone(),
+                                    &scroll_wheel_handle,
+                                    jumped,
+                                    delta.y * 34.,
+                                    reduced,
+                                );
+                                cx.notify();
+                            } else {
+                                t.motion.cancel_nested_wheel();
+                            }
+                        }
+                    }))
                     .p(px(10.))
                     .font_family(self.prefs().fonts.mono())
                     .text_size(px(13. * code))
@@ -797,12 +847,18 @@ impl Desktop {
                             .child(icon(status_icon, 12., c.muted))
                             .child(status),
                     );
-                wrap = wrap.child(self.disclose(block, shell_p, 260.))
+                let shell_h = if msg.detail.is_empty() {
+                    116. * z
+                } else {
+                    (msg.detail.lines().count().min(7) as f32 * 20. * code + 96. * z).min(248. * z)
+                };
+                wrap = wrap.child(self.disclose(block, shell_p, shell_h))
             }
             list = list.child(wrap)
         }
         if grouped {
-            parent.child(self.disclose(list, group_progress, 1200.))
+            let grp_h = (group.len() as f32 * 36. * z + 20.).min(520. * z);
+            parent.child(self.disclose(list, group_progress, grp_h))
         } else {
             parent.child(list)
         }
