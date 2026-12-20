@@ -240,8 +240,10 @@ pub fn mica_supported() -> bool {
     }
 }
 
-/// Sync Windows DWM immersive dark mode and full-client Mica frame extension so
-/// Windows 11 DWM Mica paints seamlessly behind the entire DirectComposition surface.
+/// Sync Windows DWM immersive dark mode, frameless caption suppression, and
+/// full-client Mica frame extension so Windows 11 DWM Mica paints seamlessly
+/// from `y = 0` behind the entire DirectComposition surface without the native
+/// accent-colored caption bar or duplicate native min/max/close glyphs.
 #[cfg(windows)]
 pub(super) fn sync_dwm_window(window: &Win, dark: bool, mica: bool) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -251,6 +253,20 @@ pub(super) fn sync_dwm_window(window: &Win, dark: bool, mica: bool) {
         right: i32,
         top: i32,
         bottom: i32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: isize, index: i32, new_long: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: isize,
+            insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
     }
     #[link(name = "dwmapi")]
     unsafe extern "system" {
@@ -262,12 +278,31 @@ pub(super) fn sync_dwm_window(window: &Win, dark: bool, mica: bool) {
         ) -> i32;
         fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
     }
+    const GWL_STYLE: i32 = -16;
+    const WS_SYSMENU: isize = 0x0008_0000;
+    const WS_CAPTION: isize = 0x00C0_0000;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
     const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
+    const DWMWCP_ROUND: u32 = 2;
+    const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+    const DWMWA_COLOR_DEFAULT: u32 = 0xFFFF_FFFF;
     if let Ok(handle) = HasWindowHandle::window_handle(window)
         && let RawWindowHandle::Win32(win32) = handle.as_raw()
     {
         let hwnd = win32.hwnd.get();
         let enabled: i32 = i32::from(dark);
+        let corner: u32 = DWMWCP_ROUND;
+        let caption_color: u32 = if mica {
+            DWMWA_COLOR_NONE
+        } else {
+            DWMWA_COLOR_DEFAULT
+        };
         let margins = if mica {
             Margins {
                 left: -1,
@@ -283,13 +318,44 @@ pub(super) fn sync_dwm_window(window: &Win, dark: bool, mica: bool) {
                 bottom: 0,
             }
         };
-        // SAFETY: `hwnd` is a valid HWND owned by `window`, and both structs match Win32 ABI.
+        // SAFETY: `hwnd` is a valid HWND owned by `window`, and all ABI types match Win32.
         unsafe {
+            // Strip WS_SYSMENU / WS_CAPTION while keeping WS_THICKFRAME | WS_MINIMIZEBOX |
+            // WS_MAXIMIZEBOX so DWM never paints native caption buttons behind our custom
+            // translucent titlebar (gpui-pre-windows handles HTMIN/HTMAX/HTCLOSE itself).
+            if mica {
+                let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                let stripped = style & !(WS_SYSMENU | WS_CAPTION);
+                if stripped != style {
+                    let _ = SetWindowLongPtrW(hwnd, GWL_STYLE, stripped);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
+                }
+            }
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_USE_IMMERSIVE_DARK_MODE,
                 (&raw const enabled).cast(),
                 std::mem::size_of::<i32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                (&raw const corner).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR,
+                (&raw const caption_color).cast(),
+                std::mem::size_of::<u32>() as u32,
             );
             let _ = DwmExtendFrameIntoClientArea(hwnd, &raw const margins);
         }

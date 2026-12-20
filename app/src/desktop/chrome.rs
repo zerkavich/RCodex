@@ -63,6 +63,8 @@ impl Desktop {
 
     pub(super) fn titlebar(&self, maximized: bool, cx: &mut Cx) -> Div {
         let c = self.colors();
+        let z = self.prefs().zoom;
+        let menu_fg = if self.prefs().light { c.muted } else { 0x9f9d9f };
         let drag = |n: f32| {
             div()
                 .h_full()
@@ -73,8 +75,8 @@ impl Desktop {
             .h(px(36.))
             .w_full()
             .flex_shrink_0()
-            .text_size(px(13.))
-            .text_color(rgb(c.muted))
+            .text_size(px(14. * z))
+            .text_color(rgb(menu_fg))
             .child(drag(6.))
             .child(
                 button(
@@ -138,7 +140,7 @@ impl Desktop {
                     .pr(px(if i == 0 { 11.7 } else { 10.55 }))
                     .rounded_md()
                     .bg(animation::fade_rgba(c.chrome_hover(), h))
-                    .text_color(animation::lerp_rgb(c.muted, c.fg, h))
+                    .text_color(animation::lerp_rgb(menu_fg, c.fg, h))
                     .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
                         t.motion.set_hover(hcb.clone(), *inside);
                         cx.notify();

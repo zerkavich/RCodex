@@ -207,14 +207,11 @@ impl Desktop {
             Some(w),
             cx,
         );
-        Theme::global_mut(cx).colors.muted_foreground = rgb(if self.prefs().light {
-            0x77787a
-        } else {
-            0x7d7a7d
-        })
-        .into();
+        let light = self.prefs().light;
         let f = &self.prefs().fonts;
         let theme = Theme::global_mut(cx);
+        theme.colors.foreground = rgb(if light { 0x191919 } else { 0xd8d7d8 }).into();
+        theme.colors.muted_foreground = rgb(if light { 0x77787a } else { 0x7d7a7d }).into();
         theme.font_family = f.ui();
         theme.mono_font_family = f.mono();
         theme.mono_font_size = px(f.size as f32);

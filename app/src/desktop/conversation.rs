@@ -179,7 +179,7 @@ impl Desktop {
                         label(title.to_string())
                             .min_w_0()
                             .font_weight(FontWeight::NORMAL)
-                            .text_color(rgb(if self.prefs().light { c.fg } else { 0xd8d7d8 }))
+                            .text_color(rgb(c.fg))
                             .text_size(px(13. * z)),
                     )
                     .child(icon("chevron-down", 12., c.subtle).flex_shrink_0()),
@@ -881,7 +881,7 @@ impl Desktop {
                 inner = inner.items_end().child(
                     div()
                         .bg(rgb(if long { c.raised } else { self.prefs().accent }))
-                        .text_color(rgb(if long { c.fg } else { 0xf5faf6 }))
+                        .text_color(rgb(if long { c.fg } else { 0xe8e9ec }))
                         .px(px(16.))
                         .pt(px(10.))
                         .pb(px(10.8))
