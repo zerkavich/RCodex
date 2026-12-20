@@ -32,6 +32,38 @@ impl Colors {
             0xffffff
         }
     }
+    /// Translucent hover pill over the Mica titlebar/sidebar shell (`--alpha-08`).
+    pub fn chrome_hover(self) -> Rgba {
+        rgba(if self.bg == 0xffffff {
+            0x0d0d0d0d
+        } else {
+            0xffffff14
+        })
+    }
+    /// Translucent active/selected pill over the Mica sidebar (`--alpha-12`).
+    pub fn chrome_selected(self) -> Rgba {
+        rgba(if self.bg == 0xffffff {
+            0x0d0d0d17
+        } else {
+            0xffffff1f
+        })
+    }
+    /// Translucent hairline divider inside the Mica sidebar (`--app-shell-sidebar-divider`).
+    pub fn chrome_divider(self) -> Rgba {
+        rgba(if self.bg == 0xffffff {
+            0x0d0d0d14
+        } else {
+            0xffffff12
+        })
+    }
+    /// Hairline border around the rounded main chat surface and right panel.
+    pub fn surface_border(self) -> Rgba {
+        rgba(if self.bg == 0xffffff {
+            0x0d0d0d16
+        } else {
+            0xffffff14
+        })
+    }
     pub fn new(light: bool) -> Self {
         if light {
             Self {
@@ -60,23 +92,23 @@ impl Colors {
         } else {
             Self {
                 bg: 0x191819,
-                shell: 0x2b2a2b,
-                shell_border: 0x444344,
+                shell: 0x222123,
+                shell_border: 0x363538,
                 top: 0x1c1a20,
                 bottom: 0x1c1a20,
-                fg: 0xd8d7d8,
-                subtle: 0x9b989b,
-                muted: 0x8d8a8d,
-                dim: 0x696869,
-                border: 0x2c2b2c,
+                fg: 0xdeddde,
+                subtle: 0xa6a4a7,
+                muted: 0x8e8c90,
+                dim: 0x69686b,
+                border: 0x2b2a2c,
                 hover: 0x262528,
                 selected: 0x2f2e32,
-                raised: 0x232223,
+                raised: 0x232224,
                 compose: 0x373637,
                 pop: 0x2b2a2b,
                 pop_border: 0x3f3e3f,
                 pop_hover: 0x3e3d3e,
-                badge: 0x302f30,
+                badge: 0x302f31,
                 purple: 0xc59bf3,
                 good: 0x78cc91,
                 bad: 0xff928c,
@@ -85,16 +117,29 @@ impl Colors {
     }
 }
 pub(super) fn chat_code_style(view: TextView) -> TextView {
-    view.style(gpui_component::text::TextViewStyle {
-        code_block: StyleRefinement::default()
-            .bg(rgb(0x2b2a2b))
-            .border_1()
-            .border_color(rgb(0x444344)),
-        ..Default::default()
-    })
+    view.style(
+        gpui_component::text::TextViewStyle {
+            paragraph_gap: rems(0.65),
+            heading_base_font_size: px(14.),
+            code_block: StyleRefinement::default()
+                .bg(rgb(0x212022))
+                .border_1()
+                .border_color(rgba(0xffffff14))
+                .rounded(px(10.)),
+            highlight_theme: gpui_component::highlighter::HighlightTheme::default_dark(),
+            is_dark: true,
+            ..Default::default()
+        }
+        .heading_font_size(|level, base| match level {
+            1 => base * 1.32,
+            2 => base * 1.18,
+            3 => base * 1.07,
+            _ => base,
+        }),
+    )
     .inline_code_style(
         StyleRefinement::default()
-            .bg(rgb(0x302f30))
+            .bg(rgba(0xffffff14))
             .rounded(px(5.))
             .px(px(5.)),
     )
@@ -1027,12 +1072,12 @@ impl Render for Desktop {
             .line_height(px(21. * z))
             .text_color(rgb(c.fg))
             .when(mica, |s| {
-                // Match Codex Desktop Electron: Windows 11 Mica backdrop under a
-                // translucent surface veil (~65-80% alpha) for topbar + sidebar.
+                // Match Codex Desktop Electron `--app-shell-page-window-fill`:
+                // translucent surface veil (~76-82% alpha) over Windows 11 Mica.
                 s.bg(rgba(if self.prefs().light {
-                    0xf4f5f6c8
+                    0xf4f5f6d0
                 } else {
-                    0x141317a8
+                    0x141317c2
                 }))
             })
             .when(!mica && !self.prefs().light, |s| s.bg(rgb(c.top)))

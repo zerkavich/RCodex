@@ -5,143 +5,187 @@ use std::borrow::Cow;
 
 pub struct Icons;
 
-pub const AGENT_EMBLEM_COUNT: usize = 12;
+pub const AGENT_EMBLEM_COUNT: usize = 16;
 
-/// Multi-layered, multi-tone geometric subagent emblems (dark & light tuned),
+/// 16 multi-layered stained-glass subagent emblems modeled directly on official
+/// Codex Desktop `yP7T` palettes and layered translucent geometry (dark & light),
 /// rendered as polychrome SVGs via GPUI `img(...)` -> `resvg` (`PolychromeSprite`).
 fn agent_emblem(index: usize, light: bool) -> Option<String> {
-    // (top_light, mid_tone, deep_tone, highlight, dark_stroke, light_stroke)
-    const PALETTES: [(&str, &str, &str, &str, &str, &str); AGENT_EMBLEM_COUNT] = [
-        // 0: Amber-Gold Octa-Rosette
-        ("#FFD28A", "#F59E3D", "#C86419", "#FFF0C8", "#A85518", "#FFFFFF"),
-        // 1: Rose-Magenta 4-Petal Clover
-        ("#FFA3CE", "#EA4C89", "#A8245C", "#FFD6EA", "#8D1F4E", "#FFFFFF"),
-        // 2: Crimson-Coral 4-Orb Blossom
-        ("#FF9A9A", "#E5484D", "#A51F24", "#FFD1D1", "#7D161A", "#FFFFFF"),
-        // 3: Teal-Cyan Quadrant Pinwheel
-        ("#8CF3F0", "#22B8C2", "#0E6F78", "#D4FFFD", "#0A4A50", "#FFFFFF"),
-        // 4: Amethyst-Violet Cross-Ring
-        ("#E0B8FF", "#9D5CE6", "#5E2B99", "#F2E0FF", "#3E1E63", "#FFFFFF"),
-        // 5: Emerald-Mint Concentric Bloom
-        ("#A6F5D6", "#3AC28E", "#197A56", "#DCFFEE", "#14533B", "#FFFFFF"),
-        // 6: Sapphire-Cobalt 6-Petal Lotus
-        ("#9BC9FF", "#3B82F6", "#1D4ED8", "#D9EBFF", "#163899", "#FFFFFF"),
-        // 7: Sunburst Gold 8-Ray Spark
-        ("#FFF08A", "#EAB308", "#B47309", "#FFF9CC", "#855208", "#FFFFFF"),
-        // 8: Indigo-Periwinkle Trefoil
-        ("#C4C2FF", "#6D68F0", "#3B37A8", "#E6E5FF", "#282575", "#FFFFFF"),
-        // 9: Peach-Coral Faceted Prism
-        ("#FFC2A1", "#F26B4E", "#B83722", "#FFE4D4", "#822516", "#FFFFFF"),
-        // 10: Aqua-Seafoam Double Clover
-        ("#94F7E2", "#1BB5A0", "#0E6E62", "#D9FFF7", "#0A4C44", "#FFFFFF"),
-        // 11: Orchid-Berry Petal Crown
-        ("#F8B4F0", "#C84BC0", "#7D2378", "#FCE0F9", "#541752", "#FFFFFF"),
+    // Exact official `yP7T` luminous gradient stops:
+    // (top_light, vibrant_mid, specular_tint, dark_stroke, light_stroke)
+    const PALETTES: [(&str, &str, &str, &str, &str); AGENT_EMBLEM_COUNT] = [
+        // 00: Amber Octa-Rosette (be806a0053d6)
+        ("#FFB455", "#FF9C2C", "#FFE5B8", "#CE7D32", "#FFFFFF"),
+        // 01: Rose 4-Petal Blossom (fbade9c51600)
+        ("#F886B7", "#EE569F", "#FFD4E8", "#A92F66", "#FFFFFF"),
+        // 02: Sky-Cobalt Sculpted Clover (be97c010a322)
+        ("#7CB6FF", "#3689EB", "#D4E8FF", "#13194D", "#FFFFFF"),
+        // 03: Coral-Crimson 4-Orb Cluster (9575438397a4)
+        ("#FF6C6F", "#FA6062", "#FFD1D2", "#891919", "#FFFFFF"),
+        // 04: Cyan-Teal Quadrant Pinwheel (cfb2ed7d2387)
+        ("#75D9E9", "#1895AA", "#CCF7FD", "#033F43", "#FFFFFF"),
+        // 05: Lilac Torus Cross-Ring (1000c8981120)
+        ("#CDBDEA", "#9E90BF", "#EFE8FA", "#3E214B", "#FFFFFF"),
+        // 06: Mint-Emerald Concentric Bloom (789d8a305e3d)
+        ("#91E8C7", "#42BA96", "#D9FFF0", "#1A5B40", "#FFFFFF"),
+        // 07: Leaf-Lime Layered Flower (9bd23e610bec)
+        ("#A9E597", "#7DCC60", "#E3FCD8", "#11500A", "#FFFFFF"),
+        // 08: Lemon-Gold 8-Ray Spark (ca2878fb16f6)
+        ("#FFE742", "#FFCD0F", "#FFF8C2", "#A07E20", "#FFFFFF"),
+        // 09: Violet 6-Petal Lotus (4ae14032b3d6)
+        ("#B99EF8", "#A47AF5", "#E8DCFF", "#45105B", "#FFFFFF"),
+        // 10: Gold Layered Diamond Bloom (93aecf69dfcd)
+        ("#FFE742", "#FFCD0F", "#FFF6B8", "#A07E20", "#FFFFFF"),
+        // 11: Tangerine Pinwheel Blossom (81c89f374c47)
+        ("#FFB455", "#FF9C2C", "#FFE4B5", "#CE7D32", "#FFFFFF"),
+        // 12: Crimson Overlapping Trefoil (aa6b4febb20c)
+        ("#FF6C6F", "#FA6062", "#FFD4D5", "#891919", "#FFFFFF"),
+        // 13: Rose 5-Petal Crown (ccf81e82dd70)
+        ("#F886B7", "#EE569F", "#FFD6EA", "#A92F66", "#FFFFFF"),
+        // 14: Lavender Double-Ring Clover (2cca1967738a)
+        ("#B99EF8", "#A47AF5", "#E9DFFF", "#45105B", "#FFFFFF"),
+        // 15: Azure Layered Petal Star (1b6b32da822e)
+        ("#7CB6FF", "#3689EB", "#D6E9FF", "#13194D", "#FFFFFF"),
     ];
-    let &(c_hi, c_mid, c_deep, c_glow, s_dark, s_light) = PALETTES.get(index)?;
+    let &(c_hi, c_mid, c_glow, s_dark, s_light) = PALETTES.get(index)?;
     let stroke = if light { s_light } else { s_dark };
+    let gloss = r#"stroke="white" stroke-opacity="0.34" stroke-width="0.36""#;
     let body = match index {
-        // 0: 8-petal rotated diamond rosette (inspired by Codex Desktop amber rosette)
+        // 00: 8-petal rotated diamond rosette (official amber rosette geometry)
         0 => format!(
-            r#"<g opacity="0.82"><rect x="8" y="0.9" width="5.2" height="5.2" rx="1.15" transform="rotate(45 8 0.9)" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/></g>
-<g opacity="0.82"><rect x="15.1" y="8" width="5.2" height="5.2" rx="1.15" transform="rotate(135 15.1 8)" fill="url(#g2)" stroke="{stroke}" stroke-width="0.48"/></g>
-<g opacity="0.82"><rect x="8" y="15.1" width="5.2" height="5.2" rx="1.15" transform="rotate(225 8 15.1)" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/></g>
-<g opacity="0.82"><rect x="0.9" y="8" width="5.2" height="5.2" rx="1.15" transform="rotate(-45 0.9 8)" fill="url(#g2)" stroke="{stroke}" stroke-width="0.48"/></g>
-<g opacity="0.72"><rect x="5.4" y="2.4" width="5.2" height="5.2" rx="1.15" fill="url(#g2)" stroke="{stroke}" stroke-width="0.45"/></g>
-<g opacity="0.72"><rect x="8.4" y="5.4" width="5.2" height="5.2" rx="1.15" fill="url(#g1)" stroke="{stroke}" stroke-width="0.45"/></g>
-<g opacity="0.72"><rect x="5.4" y="8.4" width="5.2" height="5.2" rx="1.15" fill="url(#g2)" stroke="{stroke}" stroke-width="0.45"/></g>
-<g opacity="0.72"><rect x="2.4" y="5.4" width="5.2" height="5.2" rx="1.15" fill="url(#g1)" stroke="{stroke}" stroke-width="0.45"/></g>
-<circle cx="8" cy="8" r="2.1" fill="{c_glow}" fill-opacity="0.88" stroke="{stroke}" stroke-width="0.4"/>"#
+            r#"<g opacity="0.82"><rect x="8" y="0.9" width="5.25" height="5.25" rx="1.15" transform="rotate(45 8 0.9)" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/></g>
+<g opacity="0.82"><rect x="15.1" y="8" width="5.25" height="5.25" rx="1.15" transform="rotate(135 15.1 8)" fill="url(#g2)" stroke="{stroke}" stroke-width="0.48"/></g>
+<g opacity="0.82"><rect x="8" y="15.1" width="5.25" height="5.25" rx="1.15" transform="rotate(225 8 15.1)" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/></g>
+<g opacity="0.82"><rect x="0.9" y="8" width="5.25" height="5.25" rx="1.15" transform="rotate(-45 0.9 8)" fill="url(#g2)" stroke="{stroke}" stroke-width="0.48"/></g>
+<g opacity="0.74"><rect x="5.4" y="2.35" width="5.2" height="5.2" rx="1.15" fill="url(#g2)" stroke="{stroke}" stroke-width="0.45"/></g>
+<g opacity="0.74"><rect x="8.45" y="5.4" width="5.2" height="5.2" rx="1.15" fill="url(#g1)" stroke="{stroke}" stroke-width="0.45"/></g>
+<g opacity="0.74"><rect x="5.4" y="8.45" width="5.2" height="5.2" rx="1.15" fill="url(#g2)" stroke="{stroke}" stroke-width="0.45"/></g>
+<g opacity="0.74"><rect x="2.35" y="5.4" width="5.2" height="5.2" rx="1.15" fill="url(#g1)" stroke="{stroke}" stroke-width="0.45"/></g>
+<circle cx="8" cy="8" r="2.0" fill="{c_glow}" fill-opacity="0.75" {gloss}/>"#
         ),
-        // 1: 4-petal translucent blossom clover
+        // 01: 4-petal translucent blossom clover (official pink clover geometry)
         1 => format!(
-            r#"<circle cx="8" cy="4.65" r="3.75" fill="url(#g1)" opacity="0.86" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="11.35" cy="8" r="3.75" fill="url(#g2)" opacity="0.62" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="11.35" r="3.75" fill="url(#g1)" opacity="0.86" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="4.65" cy="8" r="3.75" fill="url(#g2)" opacity="0.62" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="8" r="2.05" fill="{c_glow}" fill-opacity="0.72" stroke="{stroke}" stroke-width="0.4"/>"#
+            r#"<circle cx="8" cy="4.75" r="3.82" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="11.25" cy="8" r="3.82" fill="url(#g2)" opacity="0.54" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="8" cy="11.25" r="3.82" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="4.75" cy="8" r="3.82" fill="url(#g2)" opacity="0.54" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="8" cy="4.75" r="3.2" fill="none" {gloss}/>
+<circle cx="8" cy="8" r="1.8" fill="{c_glow}" fill-opacity="0.65"/>"#
         ),
-        // 2: 4-orb floral cluster with inner concentric rings
+        // 02: Sculpted 4-arc sky clover
         2 => format!(
-            r#"<circle cx="4.7" cy="4.7" r="3.35" fill="url(#g1)" opacity="0.78" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="11.3" cy="11.3" r="3.35" fill="url(#g1)" opacity="0.78" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="4.7" cy="11.3" r="3.35" fill="url(#g2)" opacity="0.92" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="11.3" cy="4.7" r="3.35" fill="url(#g2)" opacity="0.92" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="4.7" cy="4.7" r="1.45" fill="{c_glow}" fill-opacity="0.45" stroke="{stroke}" stroke-width="0.42"/>
-<circle cx="11.3" cy="4.7" r="1.45" fill="{c_glow}" fill-opacity="0.55" stroke="{stroke}" stroke-width="0.42"/>
-<circle cx="4.7" cy="11.3" r="1.45" fill="{c_glow}" fill-opacity="0.55" stroke="{stroke}" stroke-width="0.42"/>
-<circle cx="11.3" cy="11.3" r="1.45" fill="{c_glow}" fill-opacity="0.45" stroke="{stroke}" stroke-width="0.42"/>"#
+            r#"<circle cx="5.35" cy="5.35" r="3.9" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="10.65" cy="5.35" r="3.9" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="5.35" cy="10.65" r="3.9" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="10.65" cy="10.65" r="3.9" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="8" cy="8" r="2.35" fill="{c_glow}" fill-opacity="0.7" {gloss}/>"#
         ),
-        // 3: Layered quadrant pinwheel iris
+        // 03: 4-orb floral cluster with concentric rings (official crimson orb geometry)
         3 => format!(
-            r#"<path d="M8 8V1.3A6.7 6.7 0 0 1 14.7 8H8Z" fill="url(#g1)" opacity="0.74" stroke="{stroke}" stroke-width="0.48"/>
-<path d="M8 8V3.5A4.5 4.5 0 0 1 12.5 8H8Z" fill="url(#g2)" opacity="0.95" stroke="{stroke}" stroke-width="0.45"/>
-<path d="M8 8V14.7A6.7 6.7 0 0 1 1.3 8H8Z" fill="url(#g1)" opacity="0.74" stroke="{stroke}" stroke-width="0.48"/>
-<path d="M8 8V12.5A4.5 4.5 0 0 1 3.5 8H8Z" fill="url(#g2)" opacity="0.95" stroke="{stroke}" stroke-width="0.45"/>
-<path d="M8 8H2.2A5.8 5.8 0 0 1 8 2.2V8Z" fill="url(#g2)" opacity="0.56" stroke="{stroke}" stroke-width="0.45"/>
-<path d="M8 8H13.8A5.8 5.8 0 0 1 8 13.8V8Z" fill="url(#g2)" opacity="0.56" stroke="{stroke}" stroke-width="0.45"/>
-<circle cx="8" cy="8" r="1.6" fill="{c_glow}" stroke="{stroke}" stroke-width="0.4"/>"#
+            r#"<circle cx="4.65" cy="4.65" r="3.35" fill="url(#g1)" opacity="0.72" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="11.35" cy="11.35" r="3.35" fill="url(#g1)" opacity="0.72" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="4.65" cy="11.35" r="3.35" fill="url(#g2)" opacity="0.94" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="11.35" cy="4.65" r="3.35" fill="url(#g2)" opacity="0.94" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="4.65" cy="4.65" r="1.65" fill="{c_glow}" fill-opacity="0.38" stroke="{stroke}" stroke-width="0.44"/>
+<circle cx="11.35" cy="4.65" r="1.65" fill="{c_glow}" fill-opacity="0.48" stroke="{stroke}" stroke-width="0.44"/>
+<circle cx="4.65" cy="11.35" r="1.65" fill="{c_glow}" fill-opacity="0.48" stroke="{stroke}" stroke-width="0.44"/>
+<circle cx="11.35" cy="11.35" r="1.65" fill="{c_glow}" fill-opacity="0.38" stroke="{stroke}" stroke-width="0.44"/>"#
         ),
-        // 4: Gradient torus ring with translucent cross-capsules
+        // 04: Layered quadrant pinwheel iris (official teal quadrant geometry)
         4 => format!(
-            r#"<path fill-rule="evenodd" d="M8 1.65A6.35 6.35 0 1 1 8 14.35A6.35 6.35 0 1 1 8 1.65ZM8 4.8A3.2 3.2 0 1 0 8 11.2A3.2 3.2 0 1 0 8 4.8Z" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/>
-<rect x="6.75" y="1" width="2.5" height="14" rx="1.25" fill="url(#g2)" opacity="0.72" stroke="{stroke}" stroke-width="0.46"/>
-<rect x="1" y="6.75" width="14" height="2.5" rx="1.25" fill="url(#g2)" opacity="0.72" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="8" r="1.55" fill="{c_glow}" fill-opacity="0.9" stroke="{stroke}" stroke-width="0.4"/>"#
+            r#"<path d="M8 8V1.25A6.75 6.75 0 0 1 14.75 8H8Z" fill="url(#g1)" opacity="0.68" stroke="{stroke}" stroke-width="0.48"/>
+<path d="M8 8V3.6A4.4 4.4 0 0 1 12.4 8H8Z" fill="url(#g2)" opacity="0.95" stroke="{stroke}" stroke-width="0.46"/>
+<path d="M8 8V14.75A6.75 6.75 0 0 1 1.25 8H8Z" fill="url(#g1)" opacity="0.68" stroke="{stroke}" stroke-width="0.48"/>
+<path d="M8 8V12.4A4.4 4.4 0 0 1 3.6 8H8Z" fill="url(#g2)" opacity="0.95" stroke="{stroke}" stroke-width="0.46"/>
+<path d="M8 8H2.25A5.75 5.75 0 0 1 8 2.25V8Z" fill="url(#g2)" opacity="0.54" stroke="{stroke}" stroke-width="0.45"/>
+<path d="M8 8H13.75A5.75 5.75 0 0 1 8 13.75V8Z" fill="url(#g2)" opacity="0.54" stroke="{stroke}" stroke-width="0.45"/>
+<circle cx="8" cy="8" r="1.5" fill="{c_glow}" fill-opacity="0.88" {gloss}/>"#
         ),
-        // 5: Nested concentric emerald crescent bloom
+        // 05: Gradient torus ring with translucent cross-capsules (official lilac ring geometry)
         5 => format!(
-            r#"<circle cx="8" cy="8" r="6.7" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="9.75" r="4.95" fill="url(#g2)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="11.65" r="3.05" fill="{c_glow}" opacity="0.78" stroke="{stroke}" stroke-width="0.45"/>
-<ellipse cx="6.2" cy="4.3" rx="2.1" ry="1.05" transform="rotate(-24 6.2 4.3)" fill="{c_glow}" opacity="0.45"/>"#
+            r#"<path fill-rule="evenodd" d="M8 1.9A6.1 6.1 0 1 1 8 14.1A6.1 6.1 0 1 1 8 1.9ZM8 5.0A3.0 3.0 0 1 0 8 11.0A3.0 3.0 0 1 0 8 5.0Z" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/>
+<rect x="6.9" y="1" width="2.2" height="14" rx="1.1" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
+<rect x="1" y="6.9" width="14" height="2.2" rx="1.1" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="8" r="1.35" fill="{c_glow}" fill-opacity="0.88" {gloss}/>"#
         ),
-        // 6: 6-petal sapphire lotus star
+        // 06: Nested concentric emerald crescent bloom (official mint geometry)
         6 => format!(
-            r#"<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" fill="url(#g1)" opacity="0.85" stroke="{stroke}" stroke-width="0.45"/>
-<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(60 8 8)" fill="url(#g2)" opacity="0.72" stroke="{stroke}" stroke-width="0.45"/>
-<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(120 8 8)" fill="url(#g1)" opacity="0.85" stroke="{stroke}" stroke-width="0.45"/>
-<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(180 8 8)" fill="url(#g2)" opacity="0.72" stroke="{stroke}" stroke-width="0.45"/>
-<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(240 8 8)" fill="url(#g1)" opacity="0.85" stroke="{stroke}" stroke-width="0.45"/>
-<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(300 8 8)" fill="url(#g2)" opacity="0.72" stroke="{stroke}" stroke-width="0.45"/>
-<circle cx="8" cy="8" r="2.2" fill="{c_glow}" fill-opacity="0.85" stroke="{stroke}" stroke-width="0.42"/>"#
+            r#"<circle cx="8" cy="8" r="6.75" fill="url(#g1)" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="8" cy="9.8" r="4.95" fill="url(#g2)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="8" cy="11.7" r="3.05" fill="{c_glow}" opacity="0.72" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="6.1" cy="4.2" rx="2.1" ry="0.95" transform="rotate(-24 6.1 4.2)" fill="white" opacity="0.36"/>"#
         ),
-        // 7: 8-ray radiant spark with inner jewel ring
+        // 07: Leaf-lime layered diagonal bloom
         7 => format!(
-            r#"<path d="M8 0.9L9.85 6.15L15.1 8L9.85 9.85L8 15.1L6.15 9.85L0.9 8L6.15 6.15Z" fill="url(#g1)" opacity="0.92" stroke="{stroke}" stroke-width="0.48"/>
-<path d="M8 2.1L9.5 6.5L13.9 8L9.5 9.5L8 13.9L6.5 9.5L2.1 8L6.5 6.5Z" transform="rotate(45 8 8)" fill="url(#g2)" opacity="0.74" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="8" r="2.15" fill="{c_glow}" fill-opacity="0.9" stroke="{stroke}" stroke-width="0.42"/>"#
+            r#"<rect x="2.75" y="2.75" width="10.5" height="10.5" rx="3.4" fill="url(#g1)" opacity="0.78" stroke="{stroke}" stroke-width="0.48"/>
+<rect x="2.75" y="2.75" width="10.5" height="10.5" rx="3.4" transform="rotate(45 8 8)" fill="url(#g2)" opacity="0.82" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="8" cy="8" r="3.1" fill="{c_glow}" fill-opacity="0.58" stroke="{stroke}" stroke-width="0.42"/>
+<circle cx="8" cy="8" r="1.45" fill="url(#g1)" {gloss}/>"#
         ),
-        // 8: Overlapping 3-lobe indigo trefoil
+        // 08: 8-ray radiant gold spark
         8 => format!(
-            r#"<circle cx="8" cy="5.0" r="3.95" fill="url(#g1)" opacity="0.85" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="5.1" cy="10.2" r="3.95" fill="url(#g2)" opacity="0.76" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="10.9" cy="10.2" r="3.95" fill="url(#g1)" opacity="0.76" stroke="{stroke}" stroke-width="0.48"/>
-<circle cx="8" cy="8.35" r="2.25" fill="{c_glow}" fill-opacity="0.78" stroke="{stroke}" stroke-width="0.42"/>"#
+            r#"<path d="M8 0.9L9.85 6.15L15.1 8L9.85 9.85L8 15.1L6.15 9.85L0.9 8L6.15 6.15Z" fill="url(#g1)" opacity="0.90" stroke="{stroke}" stroke-width="0.48"/>
+<path d="M8 2.05L9.5 6.5L13.95 8L9.5 9.5L8 13.95L6.5 9.5L2.05 8L6.5 6.5Z" transform="rotate(45 8 8)" fill="url(#g2)" opacity="0.70" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="8" r="2.05" fill="{c_glow}" fill-opacity="0.86" {gloss}/>"#
         ),
-        // 9: Layered faceted prism flower
+        // 09: 6-petal violet lotus star
         9 => format!(
-            r#"<rect x="2.6" y="2.6" width="10.8" height="10.8" rx="3.2" fill="url(#g1)" opacity="0.76" stroke="{stroke}" stroke-width="0.48"/>
-<rect x="2.6" y="2.6" width="10.8" height="10.8" rx="3.2" transform="rotate(45 8 8)" fill="url(#g2)" opacity="0.8" stroke="{stroke}" stroke-width="0.48"/>
-<rect x="5.2" y="5.2" width="5.6" height="5.6" rx="1.6" fill="{c_glow}" fill-opacity="0.72" stroke="{stroke}" stroke-width="0.42"/>
-<circle cx="8" cy="8" r="1.45" fill="url(#g1)" stroke="{stroke}" stroke-width="0.38"/>"#
+            r#"<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(60 8 8)" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(120 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(180 8 8)" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(240 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="8" cy="4.2" rx="2.45" ry="3.6" transform="rotate(300 8 8)" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="8" r="2.1" fill="{c_glow}" fill-opacity="0.84" {gloss}/>"#
         ),
-        // 10: Diagonal 4-petal double-ring aqua clover
+        // 10: Nested gold diamond bloom
         10 => format!(
-            r#"<ellipse cx="8" cy="4.4" rx="2.9" ry="3.8" transform="rotate(45 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.4" rx="2.9" ry="3.8" transform="rotate(135 8 8)" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.4" rx="2.9" ry="3.8" transform="rotate(225 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<ellipse cx="8" cy="4.4" rx="2.9" ry="3.8" transform="rotate(315 8 8)" fill="url(#g2)" opacity="0.68" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="8" r="2.8" fill="none" stroke="{c_glow}" stroke-opacity="0.85" stroke-width="0.65"/>
-<circle cx="8" cy="8" r="1.5" fill="{c_glow}" fill-opacity="0.9"/>"#
+            r#"<rect x="8" y="1.0" width="9.9" height="9.9" rx="2.2" transform="rotate(45 8 1.0)" fill="url(#g1)" opacity="0.80" stroke="{stroke}" stroke-width="0.48"/>
+<rect x="8" y="3.2" width="6.8" height="6.8" rx="1.6" transform="rotate(45 8 3.2)" fill="url(#g2)" opacity="0.78" stroke="{stroke}" stroke-width="0.46"/>
+<rect x="8" y="5.4" width="3.7" height="3.7" rx="0.9" transform="rotate(45 8 5.4)" fill="{c_glow}" fill-opacity="0.90" {gloss}/>"#
         ),
-        // 11: 5-petal orchid floral crown
+        // 11: Tangerine 4-blade pinwheel flower
         11 => format!(
+            r#"<ellipse cx="8" cy="4.35" rx="3.1" ry="3.75" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="8" cy="4.35" rx="3.1" ry="3.75" transform="rotate(90 8 8)" fill="url(#g2)" opacity="0.62" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="8" cy="4.35" rx="3.1" ry="3.75" transform="rotate(180 8 8)" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="8" cy="4.35" rx="3.1" ry="3.75" transform="rotate(270 8 8)" fill="url(#g2)" opacity="0.62" stroke="{stroke}" stroke-width="0.46"/>
+<rect x="6.2" y="6.2" width="3.6" height="3.6" rx="1.0" transform="rotate(45 8 8)" fill="{c_glow}" fill-opacity="0.84" {gloss}/>"#
+        ),
+        // 12: Overlapping 3-lobe crimson trefoil
+        12 => format!(
+            r#"<circle cx="8" cy="4.95" r="3.95" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="5.05" cy="10.2" r="3.95" fill="url(#g2)" opacity="0.74" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="10.95" cy="10.2" r="3.95" fill="url(#g1)" opacity="0.74" stroke="{stroke}" stroke-width="0.48"/>
+<circle cx="8" cy="8.35" r="2.15" fill="{c_glow}" fill-opacity="0.78" {gloss}/>"#
+        ),
+        // 13: 5-petal rose floral crown
+        13 => format!(
             r#"<circle cx="8" cy="4.25" r="3.25" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="4.25" r="3.25" transform="rotate(72 8 8)" fill="url(#g2)" opacity="0.74" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="4.25" r="3.25" transform="rotate(72 8 8)" fill="url(#g2)" opacity="0.70" stroke="{stroke}" stroke-width="0.46"/>
 <circle cx="8" cy="4.25" r="3.25" transform="rotate(144 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="4.25" r="3.25" transform="rotate(216 8 8)" fill="url(#g2)" opacity="0.74" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="4.25" r="3.25" transform="rotate(216 8 8)" fill="url(#g2)" opacity="0.70" stroke="{stroke}" stroke-width="0.46"/>
 <circle cx="8" cy="4.25" r="3.25" transform="rotate(288 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
-<circle cx="8" cy="8" r="2.15" fill="{c_glow}" fill-opacity="0.88" stroke="{stroke}" stroke-width="0.42"/>"#
+<circle cx="8" cy="8" r="2.1" fill="{c_glow}" fill-opacity="0.86" {gloss}/>"#
+        ),
+        // 14: Diagonal 4-petal double-ring lavender clover
+        14 => format!(
+            r#"<ellipse cx="8" cy="4.35" rx="2.9" ry="3.8" transform="rotate(45 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="8" cy="4.35" rx="2.9" ry="3.8" transform="rotate(135 8 8)" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="8" cy="4.35" rx="2.9" ry="3.8" transform="rotate(225 8 8)" fill="url(#g1)" opacity="0.84" stroke="{stroke}" stroke-width="0.46"/>
+<ellipse cx="8" cy="4.35" rx="2.9" ry="3.8" transform="rotate(315 8 8)" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="8" r="2.75" fill="none" stroke="{c_glow}" stroke-opacity="0.85" stroke-width="0.6"/>
+<circle cx="8" cy="8" r="1.45" fill="{c_glow}" fill-opacity="0.90"/>"#
+        ),
+        // 15: Azure 6-circle geometric bloom
+        15 => format!(
+            r#"<circle cx="8" cy="4.1" r="2.95" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="4.1" r="2.95" transform="rotate(60 8 8)" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="4.1" r="2.95" transform="rotate(120 8 8)" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="4.1" r="2.95" transform="rotate(180 8 8)" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="4.1" r="2.95" transform="rotate(240 8 8)" fill="url(#g1)" opacity="0.82" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="4.1" r="2.95" transform="rotate(300 8 8)" fill="url(#g2)" opacity="0.66" stroke="{stroke}" stroke-width="0.46"/>
+<circle cx="8" cy="8" r="2.2" fill="{c_glow}" fill-opacity="0.86" {gloss}/>"#
         ),
         _ => return None,
     };
@@ -150,8 +194,7 @@ fn agent_emblem(index: usize, light: bool) -> Option<String> {
 <defs>
 <linearGradient id="g1" x1="2" y1="1.5" x2="14" y2="14.5" gradientUnits="userSpaceOnUse">
 <stop stop-color="{c_hi}"/>
-<stop offset="0.55" stop-color="{c_mid}"/>
-<stop offset="1" stop-color="{c_deep}"/>
+<stop offset="1" stop-color="{c_mid}"/>
 </linearGradient>
 <linearGradient id="g2" x1="14" y1="2" x2="2" y2="14" gradientUnits="userSpaceOnUse">
 <stop stop-color="{c_glow}"/>

@@ -237,9 +237,9 @@ impl Desktop {
             .w_full()
             .flex_1()
             .overflow_y_scroll()
-            .px(px(12.))
+            .px(px(16.))
             .py(px(20.))
-            .gap(px(9.));
+            .gap(px(4.));
         let count_waiting = board
             .agents
             .iter()
@@ -268,8 +268,8 @@ impl Desktop {
                     .w_full()
                     .flex_shrink_0()
                     .px(px(8.))
-                    .mb(px(4.))
-                    .mt(px(if active { 0. } else { 13. }))
+                    .mb(px(6.))
+                    .mt(px(if active { 0. } else { 18. }))
                     .text_color(rgb(c.muted))
                     .text_size(px(13.))
                     .child(label(summary))
@@ -310,8 +310,8 @@ impl Desktop {
                     .w_full()
                     .flex_shrink_0()
                     .px(px(8.))
-                    .py(px(6.))
-                    .gap(px(10.))
+                    .py(px(8.))
+                    .gap(px(12.))
                     .items_center()
                     .rounded(px(8.))
                     .hover(move |v| v.bg(rgb(c.hover)))
@@ -326,15 +326,16 @@ impl Desktop {
                             .w_full()
                             .min_w_0()
                             .overflow_hidden()
-                            .gap(px(2.))
+                            .gap(px(1.))
                             .child(
                                 row()
                                     .w_full()
-                                    .gap(px(6.))
+                                    .min_h(px(22.))
+                                    .gap(px(8.))
                                     .child(
                                         label(self.worker_display_title(worker))
                                             .text_size(px(13.))
-                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(c.fg))
                                             .flex_1(),
                                     )
                                     .when(!when.is_empty(), |s| {
@@ -342,7 +343,7 @@ impl Desktop {
                                             label(when)
                                                 .flex_shrink_0()
                                                 .text_color(rgb(c.muted))
-                                                .text_size(px(11.5)),
+                                                .text_size(px(12.)),
                                         )
                                     }),
                             )
@@ -351,7 +352,8 @@ impl Desktop {
                                     label(snippet)
                                         .w_full()
                                         .min_w_0()
-                                        .text_size(px(12.))
+                                        .text_size(px(13.))
+                                        .line_height(px(19.))
                                         .text_color(rgb(c.muted)),
                                 )
                             }),
@@ -613,7 +615,7 @@ impl Desktop {
                     )
                     .child(
                         label(self.worker_display_title(worker))
-                            .text_size(px(14.))
+                            .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .min_w_0()
                             .flex_1(),

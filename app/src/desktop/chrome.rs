@@ -75,11 +75,11 @@ impl Desktop {
             .w_full()
             .flex_shrink_0()
             .bg(rgba(if self.prefs().light {
-                if mica { 0xffffff2e } else { 0xffffff38 }
+                if mica { 0xffffff1c } else { 0xffffff30 }
             } else if mica {
-                0x1d1b222c
+                0xffffff05
             } else {
-                0x24222844
+                0x22202638
             }))
             .text_size(px(13.))
             .text_color(rgb(c.muted))
@@ -142,7 +142,7 @@ impl Desktop {
                     .pl(px(10.4))
                     .pr(px(if i == 0 { 11.7 } else { 10.55 }))
                     .rounded_md()
-                    .hover(move |s| s.bg(rgb(c.hover)).text_color(rgb(c.fg)))
+                    .hover(move |s| s.bg(c.chrome_hover()).text_color(rgb(c.fg)))
                     .aria_label(if menu == Menu::View {
                         tr("Вид · Alt+V")
                     } else {
@@ -290,8 +290,12 @@ impl Desktop {
         .pl(px(if indent { 32. } else { 8. }))
         .pr(px(11.))
         .gap(px(5.))
-        .when(selected, |s| s.bg(rgb(c.selected)).text_color(rgb(c.fg)))
-        .when(!selected, |s| s.hover(move |s| s.bg(rgb(c.hover))))
+        .when(selected, |s| {
+            s.bg(c.chrome_selected()).text_color(rgb(c.fg))
+        })
+        .when(!selected, |s| {
+            s.hover(move |s| s.bg(c.chrome_hover()).text_color(rgb(c.fg)))
+        })
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |t, e: &MouseDownEvent, _, cx| {
@@ -344,12 +348,11 @@ impl Desktop {
         let mica = super::mica_supported();
         let mut side = col()
             .when(mica, |s| {
-                // Translucent docked sidebar veil matching `--app-shell-sidebar-docked-background`
-                // over Windows 11 Mica.
+                // Seamless docked sidebar veil over Windows 11 Mica.
                 s.bg(rgba(if self.prefs().light {
-                    0xffffff40
+                    0xffffff24
                 } else {
-                    0x18171c38
+                    0x18171c1e
                 }))
             })
             .when(!mica && !self.prefs().light, |s| s.bg(rgb(c.top)))
@@ -371,7 +374,7 @@ impl Desktop {
                             .pr(px(9.))
                             .h(px(34.))
                             .rounded_md()
-                            .hover(move |s| s.bg(rgb(c.hover)))
+                            .hover(move |s| s.bg(c.chrome_hover()))
                             .aria_label("Codex")
                             .child(
                                 svg()
@@ -426,7 +429,7 @@ impl Desktop {
                             .px(px(8.))
                             .h(px(31. * z))
                             .rounded(px(10.))
-                            .hover(move |s| s.bg(rgb(c.hover)))
+                            .hover(move |s| s.bg(c.chrome_hover()).text_color(rgb(c.fg)))
                             .child(icon("square-pen", 15., c.subtle))
                             .child(tr("Новый чат")),
                     )
@@ -436,7 +439,7 @@ impl Desktop {
                             .px(px(8.))
                             .h(px(31. * z))
                             .rounded(px(10.))
-                            .hover(move |s| s.bg(rgb(c.hover)))
+                            .hover(move |s| s.bg(c.chrome_hover()).text_color(rgb(c.fg)))
                             .child(icon("folder-plus", 15., c.subtle))
                             .child(tr("Открыть проект"))
                             .child(space())
@@ -447,7 +450,13 @@ impl Desktop {
                             ),
                     ),
             )
-            .child(line(c));
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w_full()
+                    .h(px(1.))
+                    .bg(c.chrome_divider()),
+            );
         let mut scroll = col()
             .id("sidebar-scroll")
             .flex_1()
@@ -461,13 +470,13 @@ impl Desktop {
         let mut ix = 0;
         let section = |name: &str| {
             label(name.to_string())
-                .text_size(px(13. * z))
+                .text_size(px(12. * z))
                 .text_color(rgb(c.muted))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .flex_shrink_0()
                 .mx(px(8.))
-                .mt(px(17.))
-                .mb(px(7.))
+                .mt(px(14.))
+                .mb(px(5.))
         };
         let mut local: Vec<_> = self
             .session
@@ -515,8 +524,8 @@ impl Desktop {
                     .rounded(px(10.))
                     .gap(px(9.))
                     .px(px(8.))
-                    .when(active, |s| s.bg(rgb(c.selected)))
-                    .when(!active, |s| s.hover(move |s| s.bg(rgb(c.hover))))
+                    .when(active, |s| s.bg(c.chrome_selected()).text_color(rgb(c.fg)))
+                    .when(!active, |s| s.hover(move |s| s.bg(c.chrome_hover())))
                     .child(icon(
                         if is_side {
                             "messages-square"
@@ -558,7 +567,7 @@ impl Desktop {
                     .gap(px(9.))
                     .px(px(8.))
                     .flex_shrink_0()
-                    .hover(move |s| s.bg(rgb(c.hover)))
+                    .hover(move |s| s.bg(c.chrome_hover()))
                     .child(icon("pencil", 15., c.muted))
                     .child(tr("Черновики"))
                     .child(space())
@@ -669,7 +678,7 @@ impl Desktop {
                 .rounded(px(9.))
                 .px(px(8.))
                 .gap(px(9.))
-                .hover(move |s| s.bg(rgb(c.hover)))
+                .hover(move |s| s.bg(c.chrome_hover()))
                 .child(icon(
                     if is_section { "layers" } else { "folder" },
                     15.,
@@ -878,7 +887,7 @@ impl Desktop {
                         .h(px(33.))
                         .rounded(px(9.))
                         .gap(px(6.))
-                        .hover(move |s| s.bg(rgb(c.hover)))
+                        .hover(move |s| s.bg(c.chrome_hover()))
                         .child(self.user_avatar(initials, 19.))
                         .child(label(name).text_color(rgb(c.muted))),
                     )

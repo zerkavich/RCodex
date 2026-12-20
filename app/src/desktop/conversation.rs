@@ -111,7 +111,7 @@ impl Desktop {
             .flex_shrink_0()
             .overflow_hidden()
             .bg(rgb(c.bg))
-            .border_color(rgb(c.border))
+            .border_color(c.surface_border())
             .border_t_1()
             .border_l_1()
             .when(rounded, |s| s.rounded_tl(px(10.)));
@@ -148,8 +148,8 @@ impl Desktop {
                     .child(
                         label(title.to_string())
                             .min_w_0()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(13.5 * z)),
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(13. * z)),
                     )
                     .child(icon("chevron-down", 12., c.subtle).flex_shrink_0()),
                 )
@@ -1240,8 +1240,8 @@ impl Desktop {
                         } else {
                             "Работайте с Codex"
                         }))
-                        .text_size(px(13.96 * z))
-                        .line_height(px(22. * z))
+                        .text_size(px(14. * z))
+                        .line_height(px(21.5 * z))
                         .pl(px(0.3))
                         .pr(px(1.7))
                         .pt(px(0.8))

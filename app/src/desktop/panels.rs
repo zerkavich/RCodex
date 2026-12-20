@@ -500,7 +500,7 @@ impl Desktop {
                             .child(
                                 label(tr(name))
                                     .text_size(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD),
+                                    .font_weight(FontWeight::MEDIUM),
                             )
                             .child(icon("chevron-down", 12., c.muted)),
                     )
@@ -510,7 +510,7 @@ impl Desktop {
                         label(tr(name))
                             .ml(px(8.))
                             .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD),
+                            .font_weight(FontWeight::MEDIUM),
                     )
                 })
                 .child(space());
@@ -664,7 +664,7 @@ impl Desktop {
             .flex_shrink_0()
             .border_l_1()
             .border_t_1()
-            .border_color(rgb(c.border))
+            .border_color(c.surface_border())
             .bg(rgb(c.bg))
             .overflow_hidden()
             .child(header)
