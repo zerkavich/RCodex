@@ -1726,6 +1726,25 @@ impl Session {
                 if !id.is_empty() && (turn_status == "completed" || has_final_answer) {
                     let interrupted_id = format!("interrupted-{id}");
                     c.messages.retain(|m| m.id != interrupted_id);
+                    let now_ms = chrono::Utc::now().timestamp_millis();
+                    let turn_tokens = p["turn"]["usage"]["totalTokens"]
+                        .as_u64()
+                        .or_else(|| p["turn"]["tokenUsage"]["last"]["totalTokens"].as_u64())
+                        .filter(|n| *n > 0)
+                        .or_else(|| (c.usage.0 > 0).then_some(c.usage.0));
+                    if let Some(answer) = c
+                        .messages
+                        .iter_mut()
+                        .rev()
+                        .find(|m| m.turn_id() == Some(id) && m.is_answer())
+                    {
+                        if answer.timestamp.is_none() {
+                            answer.timestamp = Some(now_ms);
+                        }
+                        if answer.tokens.is_none() {
+                            answer.tokens = turn_tokens;
+                        }
+                    }
                     c.completed_turns
                         .entry(id.to_owned())
                         .and_modify(|duration| *duration = duration.or(elapsed))
@@ -1771,6 +1790,9 @@ impl Session {
             "item/started" | "item/completed" => {
                 if let Some(mut m) = Message::parse(&p["item"]) {
                     m.id = item_key(&turn_id, &m.id);
+                    if m.timestamp.is_none() {
+                        m.timestamp = Some(chrono::Utc::now().timestamp_millis());
+                    }
                     if method == "item/completed" {
                         m.running = false;
                         if m.is_answer() && s(&p["item"], "phase") == "final_answer" {
@@ -1845,10 +1867,18 @@ impl Session {
             }
             "thread/tokenUsage/updated" => {
                 let u = &p["tokenUsage"];
-                c.usage = (
-                    u["last"]["totalTokens"].as_u64().unwrap_or_default(),
-                    u["modelContextWindow"].as_u64().unwrap_or_default(),
-                )
+                let used = u["last"]["totalTokens"].as_u64().unwrap_or_default();
+                c.usage = (used, u["modelContextWindow"].as_u64().unwrap_or_default());
+                if used > 0
+                    && let Some(turn_id) = c.turn.as_deref().or(c.last_finished.as_deref())
+                    && let Some(answer) = c
+                        .messages
+                        .iter_mut()
+                        .rev()
+                        .find(|m| m.turn_id() == Some(turn_id) && m.is_answer())
+                {
+                    answer.tokens = Some(used);
+                }
             }
             "serverRequest/resolved" => c.requests.retain(|q| q.id != p["requestId"]),
             "error" => {

@@ -8,6 +8,36 @@ use gpui_component::{
     },
 };
 
+fn format_tokens(tokens: u64) -> String {
+    let unit = if crate::i18n::current() == crate::i18n::UiLanguage::Ru {
+        "ток."
+    } else {
+        "tok"
+    };
+    if tokens >= 1_000_000 {
+        format!("{:.2}M {unit}", tokens as f64 / 1_000_000.)
+    } else if tokens >= 10_000 {
+        format!("{:.1}K {unit}", tokens as f64 / 1_000.)
+    } else if tokens >= 1_000 {
+        format!("{:.2}K {unit}", tokens as f64 / 1_000.)
+    } else {
+        format!("{tokens} {unit}")
+    }
+}
+
+fn format_message_meta(timestamp: Option<i64>, tokens: Option<u64>) -> String {
+    let mut parts = Vec::with_capacity(2);
+    if let Some(ms) = timestamp
+        && let Some(dt) = chrono::DateTime::from_timestamp_millis(ms)
+    {
+        parts.push(dt.with_timezone(&chrono::Local).format("%H:%M").to_string());
+    }
+    if let Some(count) = tokens.filter(|n| *n > 0) {
+        parts.push(format_tokens(count));
+    }
+    parts.join(" · ")
+}
+
 struct LocalFileLinks<F> {
     open: F,
     max_width: f32,
@@ -402,17 +432,20 @@ impl Desktop {
             );
         }
         let reveal = self.timeline_search_hit();
-        for entry in chat.timeline(start, self.prefs().show_work, reveal) {
-            match entry {
+        let entries = chat.timeline(start, self.prefs().show_work, reveal);
+        let mut idx = 0;
+        while idx < entries.len() {
+            match &entries[idx] {
                 TimelineRow::Message(range, final_answer) => {
                     timeline = timeline.child(self.timeline_message(
-                        range,
-                        final_answer,
+                        range.clone(),
+                        *final_answer,
                         reveal,
                         body_w - 22.,
                         w,
                         cx,
                     ));
+                    idx += 1;
                 }
                 TimelineRow::Work {
                     turn,
@@ -434,7 +467,7 @@ impl Desktop {
                         tr("Work log").to_owned()
                     };
                     timeline = timeline.child(
-                        col().w(px(body_w - 22.)).flex_shrink_0().mb(px(6.)).child(
+                        col().w(px(body_w - 22.)).flex_shrink_0().mb(px(8.)).child(
                             tile(SharedString::from(key.clone()), cx, move |t, _, _| {
                                 let expanded = &mut t.session.chat_mut().expanded;
                                 if !expanded.remove(&key) {
@@ -449,7 +482,7 @@ impl Desktop {
                             .hover(move |s| s.text_color(rgb(c.fg)))
                             .child(title)
                             .child(icon(
-                                if expanded {
+                                if *expanded {
                                     "chevron-down"
                                 } else {
                                     "chevron-right"
@@ -459,6 +492,23 @@ impl Desktop {
                             )),
                         ),
                     );
+                    let work_start = idx;
+                    idx += 1;
+                    if *expanded {
+                        let mut group_steps = col().w(px(body_w - 22.)).flex_shrink_0();
+                        while let Some(TimelineRow::Message(range, false)) = entries.get(idx) {
+                            group_steps = group_steps.child(self.timeline_message(
+                                range.clone(),
+                                false,
+                                reveal,
+                                body_w - 22.,
+                                w,
+                                cx,
+                            ));
+                            idx += 1;
+                        }
+                        timeline = timeline.child(self.reveal(group_steps, ("turn-work-open", work_start)));
+                    }
                 }
             }
         }
@@ -517,7 +567,7 @@ impl Desktop {
             .items_center()
             .pb(px(15. + lift));
         if !chat.auto_scroll && chat.requests.is_empty() {
-            bottom = bottom.child(
+            let jump = div().child(
                 button(
                     "to-bottom",
                     "arrow-down",
@@ -530,9 +580,21 @@ impl Desktop {
                     },
                 )
                 .bg(rgb(c.raised))
+                .border_1()
+                .border_color(c.surface_border())
                 .rounded_full()
                 .mb(px(6.)),
-            )
+            );
+            bottom = bottom.child(if self.motion.reduced {
+                jump.into_any_element()
+            } else {
+                jump.with_animation(
+                    "to-bottom-enter",
+                    Animation::new(Duration::from_millis(180)).with_easing(crate::motion::snappy),
+                    |node, t| node.relative().top(px((1. - t) * 6.)).opacity(t),
+                )
+                .into_any_element()
+            })
         }
         if chat.requests.is_empty()
             && let Some(status) = self.goal_indicator(body_w, cx)
@@ -1025,13 +1087,40 @@ impl Desktop {
                 return wrap;
             }
         }
+        let meta_text = format_message_meta(m.timestamp, m.tokens);
+        if !is_user && !final_answer {
+            return inner
+                .relative()
+                .when(!meta_text.is_empty(), |s| {
+                    s.child(
+                        div()
+                            .absolute()
+                            .right_0()
+                            .bottom(px(-14.))
+                            .text_size(px(11.5))
+                            .text_color(rgb(c.muted))
+                            .opacity(0.)
+                            .group_hover(group, |v| v.opacity(1.))
+                            .child(meta_text),
+                    )
+                })
+                .mb(px(14. * z));
+        }
         let mut actions = row()
-            .gap(px(1.))
+            .gap(px(2.))
             .h(px(25.))
-            .mt(px(if is_user { 2.2 } else { 3. }))
+            .mt(px(if is_user { 2.2 } else { 4. }))
             .when(!final_answer, |s| {
-                s.opacity(0.).group_hover(group, |s| s.opacity(1.))
+                s.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
             });
+        if is_user && !meta_text.is_empty() {
+            actions = actions.child(
+                label(meta_text.clone())
+                    .mr(px(4.))
+                    .text_size(px(11.5))
+                    .text_color(rgb(c.muted)),
+            );
+        }
         let copy = txt.clone();
         actions = actions.child(
             tile(("copy-msg", i), cx, move |_, _, cx| {
@@ -1045,18 +1134,29 @@ impl Desktop {
             .tooltip(|w, cx| Tooltip::new(tr("Copy message")).build(w, cx)),
         );
         if final_answer {
-            actions = actions.child(
-                tile(("answer-menu", i), cx, move |t, _, _| {
-                    t.target = id.clone();
-                    t.popup(Menu::Message);
-                })
-                .size(px(24.))
-                .justify_center()
-                .rounded_md()
-                .hover(move |s| s.bg(rgb(c.raised)))
-                .child(icon("ellipsis", 14., c.muted))
-                .tooltip(|w, cx| Tooltip::new(tr("More actions")).build(w, cx)),
-            );
+            actions = actions
+                .child(
+                    tile(("answer-menu", i), cx, move |t, _, _| {
+                        t.target = id.clone();
+                        t.popup(Menu::Message);
+                    })
+                    .size(px(24.))
+                    .justify_center()
+                    .rounded_md()
+                    .hover(move |s| s.bg(rgb(c.raised)))
+                    .child(icon("ellipsis", 14., c.muted))
+                    .tooltip(|w, cx| Tooltip::new(tr("More actions")).build(w, cx)),
+                )
+                .when(!meta_text.is_empty(), |s| {
+                    s.child(
+                        label(meta_text)
+                            .ml(px(6.))
+                            .text_size(px(11.5))
+                            .text_color(rgb(c.muted))
+                            .opacity(0.)
+                            .group_hover(group, |v| v.opacity(1.)),
+                    )
+                });
         } else if !m.running
             && !self.chat().info.archived
             && self.session.stored()

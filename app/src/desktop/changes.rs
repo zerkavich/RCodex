@@ -1,7 +1,57 @@
 //! Conversation file changes keep their own immutable source, independent of
 //! the working tree and the most recent turn.
 use super::*;
-use crate::model::edits::{Kind, Set};
+use crate::model::edits::{Edit, Kind, Set};
+use std::ops::Range;
+
+fn diff_span(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
+    let prefix = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum::<usize>();
+    let old_rem = &old[prefix..];
+    let new_rem = &new[prefix..];
+    let suffix = old_rem
+        .chars()
+        .rev()
+        .zip(new_rem.chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum::<usize>();
+    let old_end = old.len().saturating_sub(suffix).max(prefix);
+    let new_end = new.len().saturating_sub(suffix).max(prefix);
+    (prefix..old_end, prefix..new_end)
+}
+
+fn single_edit_lines(dir: &str, edit: &Edit) -> Vec<workspace::review::Line> {
+    let title = edit.label(dir).replace(['\n', '\r', '\t'], " ");
+    let mut body = format!(
+        "diff --git a/{title} b/{title}\n--- {}\n+++ {}\n",
+        if edit.kind == Kind::Add {
+            "/dev/null".into()
+        } else {
+            format!("a/{title}")
+        },
+        if edit.kind == Kind::Delete {
+            "/dev/null".into()
+        } else {
+            format!("b/{title}")
+        }
+    );
+    for row in edit.hunks().lines().take(600) {
+        body.push_str(row);
+        body.push('\n');
+    }
+    workspace::review::Patch::parse(body)
+        .files
+        .into_iter()
+        .next()
+        .map(|file| file.lines)
+        .unwrap_or_default()
+}
+
 fn stats(add: usize, del: usize, c: Colors) -> Div {
     row()
         .flex_shrink_0()
@@ -54,9 +104,11 @@ impl Desktop {
             );
         }
         let hover_fg = c.strong();
-        let mut rows = col().w_full().gap(px(8. * z));
+        let mut rows = col().w_full().gap(px(6. * z));
         for (file_idx, edit) in edits.files.iter().enumerate() {
-            let id = id.clone();
+            let inline_key = format!("inline-edit/{id}/{file_idx}");
+            let open = self.chat().expanded.contains(&inline_key);
+            let toggle_key = inline_key.clone();
             let grp = SharedString::from(format!("edit-row-{index}-{file_idx}"));
             let action = tr(if message.running {
                 "Editing"
@@ -64,23 +116,28 @@ impl Desktop {
                 edit.action()
             });
             let name = file_name(edit.file());
-            rows = rows.child(
+            let mut item = col().w_full().flex_shrink_0().child(
                 tile(
                     ("message-edits", index * 512 + file_idx),
                     cx,
-                    move |t, w, cx| t.inspect_edit(&id, Some(file_idx), w, cx),
+                    move |t, _, _| {
+                        let set = &mut t.session.chat_mut().expanded;
+                        if !set.remove(&toggle_key) {
+                            set.insert(toggle_key.clone());
+                        }
+                    },
                 )
                 .group(grp.clone())
                 .w_full()
                 .h(px(24. * z))
                 .gap(px(7.))
-                .text_color(rgb(c.muted))
+                .text_color(rgb(if open { hover_fg } else { c.muted }))
                 .hover(move |s| s.text_color(rgb(hover_fg)))
-                .child(icon("pencil", 14., c.muted))
+                .child(icon("pencil", 14., if open { c.subtle } else { c.muted }))
                 .child(label(action).flex_shrink_0())
                 .child(
                     dotted_name(name, c.dim)
-                        .text_color(rgb(c.muted))
+                        .text_color(rgb(if open { hover_fg } else { c.muted }))
                         .group_hover(grp.clone(), move |s| s.text_color(rgb(hover_fg))),
                 )
                 .child(
@@ -90,25 +147,269 @@ impl Desktop {
                         .text_size(px(12.8 * z))
                         .child(
                             label(format!("+{}", edit.added))
-                                .text_color(rgb(c.muted))
+                                .text_color(rgb(if open { c.good } else { c.muted }))
                                 .group_hover(grp.clone(), move |s| s.text_color(rgb(c.good))),
                         )
                         .child(
                             label(format!("−{}", edit.removed))
-                                .text_color(rgb(c.muted))
+                                .text_color(rgb(if open { c.bad } else { c.muted }))
                                 .group_hover(grp.clone(), move |s| s.text_color(rgb(c.bad))),
                         ),
                 )
                 .child(
                     div()
-                        .opacity(0.)
+                        .opacity(if open { 1. } else { 0. })
                         .flex_shrink_0()
                         .group_hover(grp, |s| s.opacity(1.))
-                        .child(icon("chevron-right", 12., hover_fg)),
+                        .child(icon(
+                            if open { "chevron-down" } else { "chevron-right" },
+                            12.,
+                            if open { c.subtle } else { hover_fg },
+                        )),
                 ),
             );
+            if open {
+                item = item.child(self.reveal(
+                    self.inline_diff_card(message, edit, file_idx, index, c, cx),
+                    ("edit-diff-open", index * 512 + file_idx),
+                ));
+            }
+            rows = rows.child(item);
         }
         rows
+    }
+
+    fn inline_diff_card(
+        &self,
+        message: &Message,
+        edit: &Edit,
+        file_idx: usize,
+        index: usize,
+        c: Colors,
+        cx: &mut Cx,
+    ) -> Div {
+        use workspace::review::Kind as LineKind;
+        let light = self.prefs().light;
+        let z = self.prefs().zoom;
+        let code = z * self.prefs().fonts.scale();
+        let name = file_name(edit.file());
+        let open_id = message.id.clone();
+        let copy_hunk = edit.hunks();
+        let lines = single_edit_lines(&self.cwd(), edit);
+
+        // Precompute inline word/char highlight ranges for adjacent Removed/Added pairs.
+        let mut spans: Vec<Option<Range<usize>>> = vec![None; lines.len()];
+        let mut k = 0;
+        while k < lines.len() {
+            if lines[k].kind == LineKind::Removed {
+                let rem_start = k;
+                while k < lines.len() && lines[k].kind == LineKind::Removed {
+                    k += 1;
+                }
+                let add_start = k;
+                while k < lines.len() && lines[k].kind == LineKind::Added {
+                    k += 1;
+                }
+                let pairs = (add_start - rem_start).min(k - add_start);
+                for p in 0..pairs {
+                    let old_t = &lines[rem_start + p].text;
+                    let new_t = &lines[add_start + p].text;
+                    let (r_span, a_span) = diff_span(old_t, new_t);
+                    let full_old = r_span.start == 0 && r_span.end == old_t.len();
+                    let full_new = a_span.start == 0 && a_span.end == new_t.len();
+                    if !(full_old && full_new) {
+                        if !r_span.is_empty() {
+                            spans[rem_start + p] = Some(r_span);
+                        }
+                        if !a_span.is_empty() {
+                            spans[add_start + p] = Some(a_span);
+                        }
+                    }
+                }
+            } else {
+                k += 1;
+            }
+        }
+
+        let card_bg = if light { 0xfafafa } else { 0x1d1c1e };
+        let header_bg = if light { 0xf3f3f4 } else { 0x222123 };
+        let rem_bg = rgba(if light { 0xd9383a16 } else { 0xe5484d22 });
+        let add_bg = rgba(if light { 0x1a7f3714 } else { 0x22c55e1e });
+        let rem_bar = rgb(if light { 0xd9383a } else { 0xe5484d });
+        let add_bar = rgb(if light { 0x1a7f37 } else { 0x22c55e });
+        let rem_hi = rgba(if light { 0xd9383a34 } else { 0xf8514954 });
+        let add_hi = rgba(if light { 0x1a7f3730 } else { 0x3fb9504a });
+
+        let mut body = col()
+            .id(("inline-diff-body", index * 512 + file_idx))
+            .w_full()
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .py(px(4.))
+            .font_family(self.prefs().fonts.mono())
+            .text_size(px(12.5 * code))
+            .line_height(px(20. * code));
+
+        let mut shown_hunk = false;
+        for (li, entry) in lines.iter().enumerate() {
+            match entry.kind {
+                LineKind::Hunk => {
+                    if shown_hunk {
+                        body = body.child(
+                            div()
+                                .w_full()
+                                .h(px(1.))
+                                .my(px(3.))
+                                .bg(c.surface_border()),
+                        );
+                    }
+                    shown_hunk = true;
+                }
+                LineKind::Notice => {
+                    body = body.child(
+                        row()
+                            .w_full()
+                            .px(px(12.))
+                            .text_color(rgb(c.dim))
+                            .child(entry.text.clone()),
+                    );
+                }
+                LineKind::Context | LineKind::Added | LineKind::Removed => {
+                    let is_rem = entry.kind == LineKind::Removed;
+                    let is_add = entry.kind == LineKind::Added;
+                    let num = if is_rem {
+                        entry.left
+                    } else {
+                        entry.right.or(entry.left)
+                    };
+                    let num_text = num.map(|n| n.to_string()).unwrap_or_default();
+                    let num_color = if is_rem {
+                        c.bad
+                    } else if is_add {
+                        c.good
+                    } else {
+                        c.muted
+                    };
+                    let text_color = if is_rem {
+                        if light { 0x991b1b } else { 0xf6b8b6 }
+                    } else if is_add {
+                        if light { 0x14532d } else { 0xc7f0d2 }
+                    } else {
+                        c.fg
+                    };
+                    let display = if entry.text.is_empty() {
+                        " ".to_owned()
+                    } else {
+                        entry.text.clone()
+                    };
+                    let code_el = if let Some(span) = spans[li].clone() {
+                        StyledText::new(display)
+                            .with_highlights([(
+                                span,
+                                HighlightStyle {
+                                    background_color: Some(
+                                        if is_rem { rem_hi } else { add_hi }.into(),
+                                    ),
+                                    ..Default::default()
+                                },
+                            )])
+                            .into_any_element()
+                    } else {
+                        div().child(display).into_any_element()
+                    };
+                    body = body.child(
+                        row()
+                            .w_full()
+                            .min_h(px(20. * code))
+                            .items_stretch()
+                            .when(is_rem, |r| r.bg(rem_bg))
+                            .when(is_add, |r| r.bg(add_bg))
+                            .child(
+                                div()
+                                    .w(px(3.))
+                                    .flex_shrink_0()
+                                    .when(is_rem, |b| b.bg(rem_bar))
+                                    .when(is_add, |b| b.bg(add_bar)),
+                            )
+                            .child(
+                                row()
+                                    .w(px(40.))
+                                    .pr(px(10.))
+                                    .flex_shrink_0()
+                                    .justify_end()
+                                    .text_color(rgb(num_color))
+                                    .child(num_text),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .pr(px(12.))
+                                    .text_color(rgb(text_color))
+                                    .child(code_el),
+                            ),
+                    );
+                }
+            }
+        }
+        if lines.is_empty() {
+            body = body.child(
+                div()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .text_color(rgb(c.muted))
+                    .child(tr("No diff preview available")),
+            );
+        }
+
+        col()
+            .w_full()
+            .mt(px(6.))
+            .mb(px(4.))
+            .rounded(px(10.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(c.surface_border())
+            .bg(rgb(card_bg))
+            .child(
+                row()
+                    .w_full()
+                    .h(px(34.))
+                    .px(px(12.))
+                    .gap(px(8.))
+                    .bg(rgb(header_bg))
+                    .border_b_1()
+                    .border_color(c.surface_border())
+                    .child(
+                        tile(
+                            ("inline-diff-open-panel", index * 512 + file_idx),
+                            cx,
+                            move |t, w, cx| t.inspect_edit(&open_id, Some(file_idx), w, cx),
+                        )
+                        .gap(px(7.))
+                        .text_size(px(12.5 * z))
+                        .text_color(rgb(c.subtle))
+                        .hover(move |s| s.text_color(rgb(c.fg)))
+                        .child(label(name))
+                        .child(stats(edit.added, edit.removed, c))
+                        .tooltip(|w, cx| Tooltip::new(tr("View changes")).build(w, cx)),
+                    )
+                    .child(space())
+                    .child(
+                        tile(
+                            ("inline-diff-copy", index * 512 + file_idx),
+                            cx,
+                            move |_, _, cx| clipboard(copy_hunk.clone(), cx),
+                        )
+                        .size(px(24.))
+                        .rounded_md()
+                        .justify_center()
+                        .hover(move |s| s.bg(rgb(c.hover)))
+                        .child(icon("copy", 13.5, c.muted))
+                        .tooltip(|w, cx| Tooltip::new(tr("Copy diff")).build(w, cx)),
+                    ),
+            )
+            .child(body)
     }
 
     pub(super) fn edit_message(
@@ -137,61 +438,94 @@ impl Desktop {
             c.muted
         };
         let count = edits.files.len();
+        let single_inline_key = (count == 1).then(|| format!("inline-edit/{}/0", message.id));
+        let single_open = single_inline_key
+            .as_ref()
+            .is_some_and(|k| self.chat().expanded.contains(k));
+        let header_click_key = single_inline_key.clone();
+        let hover_fg = c.strong();
         let mut header = row()
             .w_full()
-            .h(px(32. * z))
+            .h(px(30. * z))
             .gap(px(5.))
             .flex_shrink_0()
             .child(
                 tile(("message-edits", index), cx, move |t, w, cx| {
-                    t.inspect_edit(&id, None, w, cx)
+                    if let Some(k) = &header_click_key {
+                        let set = &mut t.session.chat_mut().expanded;
+                        if !set.remove(k) {
+                            set.insert(k.clone());
+                        }
+                    } else {
+                        t.inspect_edit(&id, None, w, cx)
+                    }
                 })
                 .group(group.clone())
                 .flex_1()
                 .min_w_0()
                 .h_full()
                 .rounded(px(9.))
-                .gap(px(8.))
+                .gap(px(7.))
                 .px(px(2.))
-                .hover(move |s| s.bg(rgb(c.hover)))
-                .child(icon("pencil", 14., tint))
-                .child(
+                .hover(move |s| s.text_color(rgb(hover_fg)))
+                .child(icon("pencil", 14., if single_open { c.subtle } else { tint }))
+                .child(if count == 1 {
+                    let edit = &edits.files[0];
+                    let action = tr(if message.running {
+                        "Editing"
+                    } else {
+                        edit.action()
+                    });
+                    row()
+                        .gap(px(7.))
+                        .min_w_0()
+                        .text_size(px(14. * z))
+                        .text_color(rgb(if single_open { hover_fg } else { tint }))
+                        .child(label(action).flex_shrink_0())
+                        .child(
+                            dotted_name(file_name(edit.file()), c.dim)
+                                .text_color(rgb(if single_open { hover_fg } else { tint }))
+                                .group_hover(group.clone(), move |s| s.text_color(rgb(hover_fg))),
+                        )
+                        .into_any_element()
+                } else {
                     label(title)
                         .flex_initial()
                         .text_color(rgb(tint))
-                        .text_size(px(14. * z)),
-                )
+                        .text_size(px(14. * z))
+                        .into_any_element()
+                })
                 .when(count != 0, |s| {
                     s.child(
                         row()
                             .flex_shrink_0()
-                            .relative()
-                            .min_w(px(if width > 364. { 109. } else { 0. }))
+                            .gap(px(4.))
+                            .text_size(px(12.8 * z))
                             .child(
-                                row()
-                                    .flex_shrink_0()
-                                    .gap(px(5.))
-                                    .text_size(px(12.8))
-                                    .child(label(format!("+{}", edits.added)).text_color(rgb(c.muted)))
-                                    .child(label(format!("−{}", edits.removed)).text_color(rgb(c.muted)))
-                                    .when(width > 364., |s| {
-                                        s.group_hover(group.clone(), |v| v.opacity(0.))
-                                    }),
+                                label(format!("+{}", edits.added))
+                                    .text_color(rgb(if single_open { c.good } else { c.muted }))
+                                    .group_hover(group.clone(), move |s| s.text_color(rgb(c.good))),
                             )
-                            .when(width > 364., |s| {
-                                s.child(
-                                    row()
-                                        .gap(px(4.))
-                                        .absolute()
-                                        .left_0()
-                                        .opacity(0.)
-                                        .group_hover(group, |v| v.opacity(1.))
-                                        .text_color(rgb(c.subtle))
-                                        .text_size(px(12.8))
-                                        .child(tr("View changes"))
-                                        .child(icon("arrow-up-right", 12., c.subtle)),
-                                )
-                            }),
+                            .child(
+                                label(format!("−{}", edits.removed))
+                                    .text_color(rgb(if single_open { c.bad } else { c.muted }))
+                                    .group_hover(group.clone(), move |s| s.text_color(rgb(c.bad))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .opacity(if single_open { 1. } else { 0. })
+                            .flex_shrink_0()
+                            .group_hover(group, |s| s.opacity(1.))
+                            .child(icon(
+                                if single_open {
+                                    "chevron-down"
+                                } else {
+                                    "chevron-right"
+                                },
+                                12.,
+                                if single_open { c.subtle } else { hover_fg },
+                            )),
                     )
                 })
                 .tooltip(|w, cx| Tooltip::new(tr("View changes")).build(w, cx)),
@@ -220,17 +554,17 @@ impl Desktop {
                 move |t, w, cx| t.check_edit(&item, undo, w, cx),
             ))
         }
-        header = header
-            .child(arrow(
-                index,
-                1,
-                tr("View changed files"),
-                "panel-right-open",
-                c,
-                cx,
-                move |t, w, cx| t.inspect_edit(&focus, None, w, cx),
-            ))
-            .child(arrow(
+        header = header.child(arrow(
+            index,
+            1,
+            tr("View changed files"),
+            "panel-right-open",
+            c,
+            cx,
+            move |t, w, cx| t.inspect_edit(&focus, None, w, cx),
+        ));
+        if count > 1 {
+            header = header.child(arrow(
                 index,
                 2,
                 tr(if expanded {
@@ -252,12 +586,19 @@ impl Desktop {
                     }
                 },
             ));
+        }
         let mut view = col()
             .w(px(width))
             .mb(px(11. * z))
             .flex_shrink_0()
             .child(header);
-        if expanded {
+        if single_open {
+            view = view.child(self.reveal(
+                self.inline_diff_card(message, &edits.files[0], 0, index, c, cx),
+                ("edit-diff-open", index * 512),
+            ));
+        }
+        if expanded && count > 1 {
             let folder = self.cwd();
             let mut body = col()
                 .w_full()
@@ -352,7 +693,7 @@ impl Desktop {
                         .text_color(rgb(c.muted)),
                 )
             }
-            view = view.child(body)
+            view = view.child(self.reveal(body, ("edit-list-open", index)))
         }
         view
     }
@@ -595,5 +936,25 @@ impl Desktop {
                     ))
                 }),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::diff_span;
+
+    #[test]
+    fn inline_diff_span_highlights_inner_change_safely() {
+        let old = "    use super::*;";
+        let new = "    use super::encode_avatar;";
+        let (r, a) = diff_span(old, new);
+        assert_eq!(&old[r], "*");
+        assert_eq!(&new[a], "encode_avatar");
+
+        let old_ru = "привет мир!";
+        let new_ru = "привет код!";
+        let (r2, a2) = diff_span(old_ru, new_ru);
+        assert_eq!(&old_ru[r2], "мир");
+        assert_eq!(&new_ru[a2], "код");
     }
 }

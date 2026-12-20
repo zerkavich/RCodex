@@ -221,7 +221,7 @@ impl Desktop {
         glyph
             .with_timed_transformation(
                 TimedTransformation::rotation(Duration::from_secs(1), Transformation::default())
-                    .with_max_fps(30.),
+                    .with_max_fps(60.),
             )
             .into_any_element()
     }

@@ -475,6 +475,8 @@ pub struct Message {
     pub command: Option<String>,
     pub exit_code: Option<i64>,
     pub output_revision: u64,
+    pub timestamp: Option<i64>,
+    pub tokens: Option<u64>,
 }
 pub fn item_key(turn: &str, item: &str) -> String {
     if turn.is_empty() || item.is_empty() {
@@ -518,6 +520,8 @@ impl Message {
             command: None,
             exit_code: None,
             output_revision: 0,
+            timestamp: None,
+            tokens: None,
         }
     }
     // Keep the recent part of a stream, including the final error or exit summary.
@@ -550,6 +554,19 @@ impl Message {
         let mut m = Self::new(id, Role::Tool, "");
         m.running = matches!(s(v, "status"), "inProgress" | "running");
         m.failed = matches!(s(v, "status"), "failed" | "declined" | "denied");
+        m.timestamp = ["completedAt", "createdAt", "startedAt", "timestamp"]
+            .into_iter()
+            .find_map(|key| timestamp_ms(&v[key]))
+            .or_else(|| {
+                ["completedAtMs", "createdAtMs", "startedAtMs"]
+                    .into_iter()
+                    .find_map(|key| v[key].as_i64())
+            });
+        m.tokens = v["usage"]["totalTokens"]
+            .as_u64()
+            .or_else(|| v["tokenUsage"]["totalTokens"].as_u64())
+            .or_else(|| v["tokenUsage"]["last"]["totalTokens"].as_u64())
+            .filter(|n| *n > 0);
         match s(v, "type") {
             "userMessage" => {
                 m.role = Role::User;
@@ -820,36 +837,85 @@ fn work_duration(turn: &Value) -> Option<Duration> {
         })
 }
 
-fn rollout_spans(input: &str) -> HashMap<String, Duration> {
-    let mut bounds = HashMap::new();
-    for line in input.lines().filter(|line| line.contains("\"turn_id\"")) {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TurnMeta {
+    pub elapsed: Option<Duration>,
+    pub started_ms: Option<i64>,
+    pub completed_ms: Option<i64>,
+    pub tokens: Option<u64>,
+}
+
+fn rollout_meta(input: &str) -> HashMap<String, TurnMeta> {
+    let mut bounds: HashMap<String, (i64, i64)> = HashMap::new();
+    let mut tokens: HashMap<String, u64> = HashMap::new();
+    let mut current_turn: Option<String> = None;
+    for line in input.lines() {
+        if !line.contains("\"event_msg\"") {
+            continue;
+        }
         let Ok(event) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        let payload = &event["payload"];
-        let turn = s(payload, "turn_id");
-        if s(&event, "type") != "event_msg" || turn.is_empty() {
+        if s(&event, "type") != "event_msg" {
             continue;
         }
-        for time in timestamp_ms(&event["timestamp"])
-            .into_iter()
-            .chain(payload["started_at_ms"].as_i64())
-            .chain(payload["completed_at_ms"].as_i64())
-        {
-            let (first, last) = bounds.entry(turn.to_owned()).or_insert((time, time));
-            *first = (*first).min(time);
-            *last = (*last).max(time);
+        let payload = &event["payload"];
+        let turn = s(payload, "turn_id");
+        if !turn.is_empty() {
+            current_turn = Some(turn.to_owned());
+            for time in timestamp_ms(&event["timestamp"])
+                .into_iter()
+                .chain(payload["started_at_ms"].as_i64())
+                .chain(payload["completed_at_ms"].as_i64())
+            {
+                let (first, last) = bounds.entry(turn.to_owned()).or_insert((time, time));
+                *first = (*first).min(time);
+                *last = (*last).max(time);
+            }
+        }
+        if s(payload, "type") == "token_count" {
+            let target = if !turn.is_empty() {
+                Some(turn)
+            } else {
+                current_turn.as_deref()
+            };
+            if let Some(turn_key) = target
+                && let Some(total) = payload["info"]["last_token_usage"]["total_tokens"]
+                    .as_u64()
+                    .or_else(|| payload["info"]["total_token_usage"]["total_tokens"].as_u64())
+                    .filter(|n| *n > 0)
+            {
+                tokens.insert(turn_key.to_owned(), total);
+            }
         }
     }
-    bounds
+    let mut out = HashMap::new();
+    for (id, (first, last)) in bounds {
+        out.insert(
+            id.clone(),
+            TurnMeta {
+                elapsed: timestamp_span([first, last]),
+                started_ms: Some(first),
+                completed_ms: Some(last),
+                tokens: tokens.remove(&id),
+            },
+        );
+    }
+    for (id, tok) in tokens {
+        out.entry(id).or_default().tokens = Some(tok);
+    }
+    out
+}
+
+#[cfg(test)]
+fn rollout_spans(input: &str) -> HashMap<String, Duration> {
+    rollout_meta(input)
         .into_iter()
-        .filter_map(|(id, (first, last))| {
-            timestamp_span([first, last]).map(|elapsed| (id, elapsed))
-        })
+        .filter_map(|(id, meta)| meta.elapsed.map(|elapsed| (id, elapsed)))
         .collect()
 }
 
-fn local_work_durations(thread: &Thread) -> Option<HashMap<String, Duration>> {
+fn local_rollout_meta(thread: &Thread) -> Option<HashMap<String, TurnMeta>> {
     let path = Path::new(&thread.path).canonicalize().ok()?;
     let name = path.file_stem()?.to_str()?;
     let home = crate::transport::codex_home();
@@ -872,7 +938,7 @@ fn local_work_durations(thread: &Thread) -> Option<HashMap<String, Duration>> {
     file.seek(SeekFrom::Start(offset)).ok()?;
     let mut bytes = Vec::new();
     file.take(TAIL).read_to_end(&mut bytes).ok()?;
-    Some(rollout_spans(&String::from_utf8_lossy(&bytes)))
+    Some(rollout_meta(&String::from_utf8_lossy(&bytes)))
 }
 
 #[cfg(test)]
@@ -1159,7 +1225,7 @@ pub struct Chat {
     pub started: Option<Instant>,
     pub work_started: Option<(String, Instant)>,
     pub completed_turns: HashMap<String, Option<Duration>>,
-    pub rollout_durations: Option<HashMap<String, Duration>>,
+    pub rollout_meta: Option<HashMap<String, TurnMeta>>,
     pub access: Access,
     pub requests: VecDeque<Question>,
     pub expanded: HashSet<String>,
@@ -1221,6 +1287,12 @@ impl Chat {
             }
             if m.questions.is_empty() && m.role == Role::Agent {
                 m.questions = std::mem::take(&mut old.questions)
+            }
+            if m.timestamp.is_none() {
+                m.timestamp = old.timestamp
+            }
+            if m.tokens.is_none() {
+                m.tokens = old.tokens
             }
             *old = m
         } else {
@@ -1316,21 +1388,37 @@ impl Chat {
             let turn_id = s(turn, "id");
             let status = s(turn, "status");
             let interrupted_id = (!turn_id.is_empty()).then(|| format!("interrupted-{turn_id}"));
+            let meta = if !turn_id.is_empty() {
+                self.rollout_meta
+                    .get_or_insert_with(|| local_rollout_meta(&self.info).unwrap_or_default())
+                    .get(turn_id)
+                    .copied()
+            } else {
+                None
+            };
+            let turn_started = timestamp_ms(&turn["startedAt"])
+                .or_else(|| timestamp_ms(&turn["createdAt"]))
+                .or_else(|| turn["startedAtMs"].as_i64())
+                .or_else(|| meta.and_then(|m| m.started_ms));
+            let turn_completed = timestamp_ms(&turn["completedAt"])
+                .or_else(|| timestamp_ms(&turn["timestamp"]))
+                .or_else(|| turn["completedAtMs"].as_i64())
+                .or_else(|| meta.and_then(|m| m.completed_ms));
+            let turn_tokens = turn["usage"]["totalTokens"]
+                .as_u64()
+                .or_else(|| turn["tokenUsage"]["last"]["totalTokens"].as_u64())
+                .or_else(|| turn["tokenUsage"]["totalTokens"].as_u64())
+                .filter(|n| *n > 0)
+                .or_else(|| meta.and_then(|m| m.tokens));
             if !turn_id.is_empty() && status == "completed" {
                 let duration = self.completed_turns.entry(turn_id.to_owned()).or_default();
                 if duration.is_none() {
-                    *duration = work_duration(turn).or_else(|| {
-                        self.rollout_durations
-                            .get_or_insert_with(|| {
-                                local_work_durations(&self.info).unwrap_or_default()
-                            })
-                            .get(turn_id)
-                            .copied()
-                    });
+                    *duration = work_duration(turn).or_else(|| meta.and_then(|m| m.elapsed));
                 }
             }
             let mut turn_has_final_answer = false;
             let mut turn_has_running = false;
+            let mut turn_items = Vec::new();
             for item in list(turn, "items") {
                 if let Some(mut msg) = Message::parse(item) {
                     if msg.is_answer() && s(item, "phase") == "final_answer" {
@@ -1339,16 +1427,32 @@ impl Chat {
                     if msg.running {
                         turn_has_running = true;
                     }
+                    if msg.timestamp.is_none() {
+                        msg.timestamp = if msg.role == Role::User {
+                            turn_started.or(turn_completed)
+                        } else {
+                            turn_completed.or(turn_started)
+                        };
+                    }
                     msg.id = item_key(turn_id, &msg.id);
-                    if !msg.running
-                        && let Some(i) = running.remove(&msg.id)
-                    {
-                        self.messages[i] = msg;
-                        continue;
-                    }
-                    if msg.id.is_empty() || seen.insert(msg.id.clone()) {
-                        more.push(msg)
-                    }
+                    turn_items.push(msg);
+                }
+            }
+            if let Some(tokens) = turn_tokens
+                && let Some(answer) = turn_items.iter_mut().rev().find(|m| m.is_answer())
+                && answer.tokens.is_none()
+            {
+                answer.tokens = Some(tokens);
+            }
+            for msg in turn_items {
+                if !msg.running
+                    && let Some(i) = running.remove(&msg.id)
+                {
+                    self.messages[i] = msg;
+                    continue;
+                }
+                if msg.id.is_empty() || seen.insert(msg.id.clone()) {
+                    more.push(msg)
                 }
             }
             if let Some(id) = &interrupted_id

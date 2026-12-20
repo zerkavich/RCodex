@@ -69,18 +69,10 @@ impl Desktop {
                 .w(px(n))
                 .window_control_area(WindowControlArea::Drag)
         };
-        let mica = super::mica_supported();
         let mut title = row()
             .h(px(36.))
             .w_full()
             .flex_shrink_0()
-            .bg(rgba(if self.prefs().light {
-                if mica { 0xffffff1c } else { 0xffffff30 }
-            } else if mica {
-                0xffffff05
-            } else {
-                0x22202638
-            }))
             .text_size(px(13.))
             .text_color(rgb(c.muted))
             .child(drag(6.))
@@ -347,15 +339,6 @@ impl Desktop {
         let z = self.prefs().zoom;
         let mica = super::mica_supported();
         let mut side = col()
-            .when(mica, |s| {
-                // Seamless docked sidebar veil over Windows 11 Mica.
-                s.bg(rgba(if self.prefs().light {
-                    0xffffff24
-                } else {
-                    0x18171c1e
-                }))
-            })
-            .when(!mica && !self.prefs().light, |s| s.bg(rgb(c.top)))
             .w(px(width))
             .h_full()
             .flex_shrink_0()

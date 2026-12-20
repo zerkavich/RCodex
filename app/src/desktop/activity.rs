@@ -381,7 +381,7 @@ impl Desktop {
                 "thinking-sheen",
                 Animation::new(Duration::from_millis(2000))
                     .repeat_synced()
-                    .with_max_fps(48.),
+                    .with_max_fps(60.),
                 move |node, t| {
                     let highlights = samples.iter().map(|(range, center)| {
                         let strength = crate::motion::shimmer(t, *center);
@@ -413,15 +413,15 @@ impl Desktop {
     pub(super) fn open_activity(&self, id: &str) -> bool {
         self.chat().expanded.contains(id) == self.prefs().compact_tools
     }
-    fn reveal(&self, content: Div, key: (&'static str, usize)) -> AnyElement {
+    pub(super) fn reveal(&self, content: Div, key: (&'static str, usize)) -> AnyElement {
         if self.motion.reduced {
             return content.into_any_element();
         }
         content
             .with_animation(
                 key,
-                Animation::new(Duration::from_millis(200)).with_easing(crate::motion::snappy),
-                |node, t| node.relative().top(px((t - 1.) * 6.)).opacity(t),
+                Animation::new(Duration::from_millis(220)).with_easing(crate::motion::snappy),
+                |node, t| node.relative().top(px((t - 1.) * 5.)).opacity(t),
             )
             .into_any_element()
     }
@@ -458,11 +458,11 @@ impl Desktop {
         col()
             .w(px(width))
             .flex_shrink_0()
-            .gap(px(7.))
+            .gap(px(10. * self.prefs().zoom))
             .mb(px(if before_user {
-                32. * self.prefs().zoom
+                28. * self.prefs().zoom
             } else {
-                7.
+                14. * self.prefs().zoom
             }))
             .children(groups.iter().enumerate().map(|(gi, group)| {
                 let phase = (last_non_worker == Some(gi))
@@ -509,7 +509,7 @@ impl Desktop {
                     t.toggle_activity(&key)
                 })
                 .w_full()
-                .h(px(22. * z))
+                .h(px(24. * z))
                 .gap(px(6.))
                 .hover(move |s| s.text_color(rgb(hover_text)))
                 .child(if worker_group {
@@ -528,9 +528,6 @@ impl Desktop {
                 return parent;
             }
             list = self.work_group_rows(width, worker_group);
-            if worker_group {
-                parent = parent.mb(px(11.));
-            }
         }
         let first_reasoning = items
             .iter()
