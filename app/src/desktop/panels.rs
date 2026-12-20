@@ -158,7 +158,7 @@ impl Desktop {
                 .gap(px(7.))
                 .rounded_md()
                 .hover(move |s| s.bg(rgb(c.hover)))
-                .child(icon("server", 15., c.muted))
+                .child(icon("mcp-badge", 14., MCP_ACCENT))
                 .child(label(server.name.clone()).flex_1().text_size(px(13.)))
                 .when(!compact, |s| {
                     s.child(

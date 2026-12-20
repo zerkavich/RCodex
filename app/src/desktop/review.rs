@@ -404,7 +404,7 @@ impl Desktop {
         } else if !matches!(state.scope, Scope::Turn | Scope::Message) {
             if state.loading {
                 return view.child(
-                    label("Checking changes…")
+                    label(tr("Checking changes…"))
                         .p(px(16.))
                         .text_color(rgb(c.muted)),
                 );

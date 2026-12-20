@@ -18,27 +18,31 @@ fn subtitle(worker: &Worker) -> String {
     if !worker.effort.is_empty() {
         detail.push(effort_label(&worker.effort))
     }
-    detail.join("  ·  ")
+    detail.join(" · ")
 }
 fn agent_icon(name: &str, c: Colors) -> Div {
     let palette = [c.purple, 0x60a5fa, 0xd79a42, 0x2ab5a2, 0xd984b5, 0x929cff];
-    let shapes = ["●", "✿", "✦", "◆"];
+    let shapes = [
+        "agent-rosette",
+        "agent-clover",
+        "agent-spark",
+        "agent-trefoil",
+    ];
     let hash = name.bytes().fold(0usize, |hash, byte| {
         hash.wrapping_mul(31).wrapping_add(usize::from(byte))
     });
+    let color = palette[hash % palette.len()];
+    let shape = shapes[(hash / palette.len()) % shapes.len()];
     row()
         .size(px(14.))
         .justify_center()
         .flex_shrink_0()
-        .text_size(px(14.))
-        .line_height(px(14.))
-        .text_color(rgb(palette[hash % palette.len()]))
-        .child(shapes[(hash / palette.len()) % shapes.len()])
+        .child(icon(shape, 14., color))
 }
 
 pub(super) fn worker_icons(desktop: &Desktop, items: &[&Message], c: Colors) -> Div {
     let mut seen = std::collections::HashSet::new();
-    row().flex_shrink_0().children(
+    row().flex_shrink_0().gap(px(2.)).children(
         items
             .iter()
             .flat_map(|item| &item.workers)
@@ -84,7 +88,7 @@ impl Desktop {
         .rounded_md()
         .hover(move |s| s.bg(rgb(c.hover)))
         .child(
-            row().flex_shrink_0().gap(px(1.)).children(
+            row().flex_shrink_0().gap(px(2.)).children(
                 agents
                     .iter()
                     .take(5)
@@ -381,13 +385,25 @@ impl Desktop {
         } else {
             details
         };
+        let answer_prefix = worker.answer.trim().trim_end_matches('…').trim();
+        let has_matching_answer = !answer_prefix.is_empty()
+            && timeline.messages.iter().any(|m| {
+                m.role == Role::Agent
+                    && !m.text.trim().is_empty()
+                    && (m.text.trim() == answer_prefix || m.text.trim().starts_with(answer_prefix))
+            });
         let final_answer = (!worker.status.active())
             .then(|| {
-                timeline.messages.iter().rposition(|item| {
-                    item.role == Role::Agent
-                        && !item.text.trim().is_empty()
-                        && (worker.answer.is_empty() || item.text.trim() == worker.answer.trim())
-                })
+                (!answer_prefix.is_empty())
+                    .then(|| {
+                        timeline.messages.iter().rposition(|item| {
+                            item.is_answer()
+                                && (item.text.trim() == answer_prefix
+                                    || item.text.trim().starts_with(answer_prefix))
+                        })
+                    })
+                    .flatten()
+                    .or_else(|| timeline.messages.iter().rposition(Message::is_answer))
             })
             .flatten();
         if timeline.loading {
@@ -464,6 +480,19 @@ impl Desktop {
                             .child(typography::user_message(("worker-user", i), &item.text)),
                     )
                 }
+                Role::Info | Role::Error => {
+                    block = block.child(
+                        div()
+                            .text_color(rgb(if item.role == Role::Error {
+                                c.bad
+                            } else {
+                                c.muted
+                            }))
+                            .text_size(px(13.))
+                            .child(tr(&item.text).to_owned()),
+                    )
+                }
+                Role::Reasoning => continue,
                 _ if is_work_step(item) => {
                     for group in super::activity::work_groups(&timeline.messages, range) {
                         let (i, first) = group[0];
@@ -473,10 +502,10 @@ impl Desktop {
                             continue;
                         }
                         let items: Vec<_> = group.iter().map(|&(_, item)| item).collect();
-                        if items.iter().all(|item| item.role == Role::Reasoning && item.text.trim().is_empty()) {
+                        if items.iter().all(|item| item.role == Role::Reasoning) {
                             continue;
                         }
-                        let (title, symbol) = self.work_summary(&items);
+                        let (title, symbol) = self.work_summary(&items, None);
                         let title = if items.len() == 1 && first.worker_action == Some(crate::model::WORKER_MESSAGE) {
                             tr("Update from 1 agent").into()
                         } else {
@@ -485,6 +514,11 @@ impl Desktop {
                         let key = format!("activity/{}", first.id);
                         let open = timeline.expanded.contains(&key);
                         let hover_text = if self.prefs().light { c.fg } else { 0xececee };
+                        let icon_color = if symbol == "mcp-badge" {
+                            MCP_ACCENT
+                        } else {
+                            c.muted
+                        };
                         block = block.child(
                             tile(("agent-work", i), cx, move |t, _, _| {
                                 t.toggle_agent_activity(&key)
@@ -498,7 +532,7 @@ impl Desktop {
                             .child(if workers {
                                 worker_icons(self, &items, c)
                             } else {
-                                row().child(icon(symbol, 14., c.muted))
+                                row().child(icon(symbol, 14., icon_color))
                             })
                             .child(label(title).flex_initial())
                             .child(icon(
@@ -508,22 +542,9 @@ impl Desktop {
                             )),
                         );
                         if open {
-                            let mut rows = self.work_group_rows(body_width, workers)
-                        .when(!workers && items.iter().any(|item| item.role == Role::Tool), |rows| {
-                            rows.border_l_1().border_color(rgb(0x2c2c32)).pl(px(10.))
-                        });
-                            if items.iter().all(|item| item.role == Role::Reasoning) {
-                                let text = items
-                                    .iter()
-                                    .map(|item| item.text.as_str())
-                                    .filter(|text| !text.trim().is_empty())
-                                    .collect::<Vec<_>>()
-                                    .join("\n\n");
-                                rows = rows.child(self.agent_activity_output(i, text, c, false));
-                            } else {
-                                for (j, item) in group {
-                                    rows = rows.child(self.agent_activity_row(item, j, c, cx));
-                                }
+                            let mut rows = self.work_group_rows(body_width, workers);
+                            for (j, item) in group {
+                                rows = rows.child(self.agent_activity_row(item, j, c, cx));
                             }
                             block = block.child(rows);
                         }
@@ -533,12 +554,7 @@ impl Desktop {
             }
             feed = feed.child(block)
         }
-        if !worker.answer.is_empty()
-            && !timeline
-                .messages
-                .iter()
-                .any(|m| m.role == Role::Agent && m.text.trim() == worker.answer.trim())
-        {
+        if !worker.answer.is_empty() && !has_matching_answer {
             feed = feed
                 .child(
                     label(tr("Result"))
@@ -628,6 +644,12 @@ impl Desktop {
                         .child(icon("message-square", 14., c.muted))
                 } else if workers {
                     worker_icons(self, &[item], c)
+                } else if item.sources.as_ref().is_some_and(|r| r.tool.is_some()) {
+                    row().child(icon(
+                        "mcp-badge",
+                        14.,
+                        if item.failed { c.bad } else { MCP_ACCENT },
+                    ))
                 } else {
                     row().child(icon(item.activity.symbol(), 14., c.muted))
                 })

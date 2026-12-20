@@ -566,7 +566,7 @@ impl Desktop {
                 .w(px(body))
                 .flex_shrink_0()
                 .min_h(px(94.))
-                .rounded(px(22.))
+                .rounded(px(20.))
                 .bg(rgb(c.compose))
                 .border_1()
                 .border_color(rgb(if self.prefs().light {

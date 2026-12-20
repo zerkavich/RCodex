@@ -37,20 +37,78 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Div {
         let c = self.colors();
+        let z = self.prefs().zoom;
         let id = message.id.clone();
-        row().w_full().child(
-            tile(("message-edits", index), cx, move |t, w, cx| {
-                t.inspect_edit(&id, None, w, cx)
-            })
-            .w_full()
-            .h(px(24.))
-            .gap(px(8.))
-            .text_color(rgb(c.muted))
-            .hover(move |s| s.text_color(rgb(c.fg)))
-            .child(icon("file-pen-line", 14., c.muted))
-            .child(label(crate::i18n::activity_title(message)))
-            .child(stats(edits.added, edits.removed, c)),
-        )
+        if edits.files.is_empty() {
+            return row().w_full().child(
+                tile(("message-edits", index), cx, move |t, w, cx| {
+                    t.inspect_edit(&id, None, w, cx)
+                })
+                .w_full()
+                .h(px(24. * z))
+                .gap(px(8.))
+                .text_color(rgb(c.muted))
+                .hover(move |s| s.text_color(rgb(c.strong())))
+                .child(icon("pencil", 14., c.muted))
+                .child(label(crate::i18n::activity_title(message))),
+            );
+        }
+        let hover_fg = c.strong();
+        let mut rows = col().w_full().gap(px(8. * z));
+        for (file_idx, edit) in edits.files.iter().enumerate() {
+            let id = id.clone();
+            let grp = SharedString::from(format!("edit-row-{index}-{file_idx}"));
+            let action = tr(if message.running {
+                "Editing"
+            } else {
+                edit.action()
+            });
+            let name = file_name(edit.file());
+            rows = rows.child(
+                tile(
+                    ("message-edits", index * 512 + file_idx),
+                    cx,
+                    move |t, w, cx| t.inspect_edit(&id, Some(file_idx), w, cx),
+                )
+                .group(grp.clone())
+                .w_full()
+                .h(px(24. * z))
+                .gap(px(7.))
+                .text_color(rgb(c.muted))
+                .hover(move |s| s.text_color(rgb(hover_fg)))
+                .child(icon("pencil", 14., c.muted))
+                .child(label(action).flex_shrink_0())
+                .child(
+                    dotted_name(name, c.dim)
+                        .text_color(rgb(c.muted))
+                        .group_hover(grp.clone(), move |s| s.text_color(rgb(hover_fg))),
+                )
+                .child(
+                    row()
+                        .flex_shrink_0()
+                        .gap(px(4.))
+                        .text_size(px(12.8 * z))
+                        .child(
+                            label(format!("+{}", edit.added))
+                                .text_color(rgb(c.muted))
+                                .group_hover(grp.clone(), move |s| s.text_color(rgb(c.good))),
+                        )
+                        .child(
+                            label(format!("−{}", edit.removed))
+                                .text_color(rgb(c.muted))
+                                .group_hover(grp.clone(), move |s| s.text_color(rgb(c.bad))),
+                        ),
+                )
+                .child(
+                    div()
+                        .opacity(0.)
+                        .flex_shrink_0()
+                        .group_hover(grp, |s| s.opacity(1.))
+                        .child(icon("chevron-right", 12., hover_fg)),
+                ),
+            );
+        }
+        rows
     }
 
     pub(super) fn edit_message(
@@ -96,7 +154,7 @@ impl Desktop {
                 .gap(px(8.))
                 .px(px(2.))
                 .hover(move |s| s.bg(rgb(c.hover)))
-                .child(icon("file-pen-line", 14., tint))
+                .child(icon("pencil", 14., tint))
                 .child(
                     label(title)
                         .flex_initial()
@@ -110,9 +168,15 @@ impl Desktop {
                             .relative()
                             .min_w(px(if width > 364. { 109. } else { 0. }))
                             .child(
-                                stats(edits.added, edits.removed, c).when(width > 364., |s| {
-                                    s.group_hover(group.clone(), |v| v.opacity(0.))
-                                }),
+                                row()
+                                    .flex_shrink_0()
+                                    .gap(px(5.))
+                                    .text_size(px(12.8))
+                                    .child(label(format!("+{}", edits.added)).text_color(rgb(c.muted)))
+                                    .child(label(format!("−{}", edits.removed)).text_color(rgb(c.muted)))
+                                    .when(width > 364., |s| {
+                                        s.group_hover(group.clone(), |v| v.opacity(0.))
+                                    }),
                             )
                             .when(width > 364., |s| {
                                 s.child(
@@ -149,7 +213,7 @@ impl Desktop {
             header = header.child(arrow(
                 index,
                 0,
-                if undo { "Undo" } else { "Reapply" },
+                tr(if undo { "Undo" } else { "Reapply" }),
                 if undo { "undo-2" } else { "redo-2" },
                 c,
                 cx,
@@ -160,7 +224,7 @@ impl Desktop {
             .child(arrow(
                 index,
                 1,
-                "View changed files",
+                tr("View changed files"),
                 "panel-right-open",
                 c,
                 cx,
@@ -169,11 +233,11 @@ impl Desktop {
             .child(arrow(
                 index,
                 2,
-                if expanded {
+                tr(if expanded {
                     "Collapse files"
                 } else {
                     "Expand files"
-                },
+                }),
                 if expanded {
                     "chevron-up"
                 } else {
@@ -253,7 +317,7 @@ impl Desktop {
                             .text_color(rgb(c.muted)),
                     )
                     .when(!edit.complete, |s| {
-                        s.child(label("Partial").text_size(px(12.)).text_color(rgb(c.muted)))
+                        s.child(label(tr("Partial")).text_size(px(12.)).text_color(rgb(c.muted)))
                     })
                     .child(stats(edit.added, edit.removed, c))
                     .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
@@ -274,15 +338,15 @@ impl Desktop {
                     .text_color(rgb(c.muted))
                     .hover(move |s| s.bg(rgb(c.hover)))
                     .child(if all {
-                        "Show fewer files".to_string()
+                        tr("Show fewer files").to_string()
                     } else {
-                        format!("Show {} more files", count - 5)
+                        crate::i18n::message("Show {} more files", count - 5)
                     }),
                 );
             }
             if edits.omitted > 0 {
                 body = body.child(
-                    label(format!("{} files omitted", edits.omitted))
+                    label(crate::i18n::message("{} files omitted", edits.omitted))
                         .text_size(px(12.))
                         .p(px(10.))
                         .text_color(rgb(c.muted)),

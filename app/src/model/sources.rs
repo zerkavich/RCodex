@@ -68,10 +68,33 @@ impl Entry {
         }
     }
 }
+pub fn humanize_tool(raw: &str) -> String {
+    let cleaned = one_line(&raw.replace(['_', '-'], " "), 80);
+    let mut chars = cleaned.chars();
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+pub fn humanize_integration(raw: &str) -> String {
+    raw.split(['-', '_', ' '])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 #[derive(Clone, Debug, Default)]
 pub struct Context {
     pub pages: Vec<Entry>,
     pub tool: Option<String>,
+    pub server: Option<String>,
+    pub tool_name: Option<String>,
     pub search: bool,
 }
 impl Context {
@@ -204,6 +227,8 @@ impl Message {
         );
         let mut resource = Context {
             tool: Some(title),
+            server: (!server.is_empty()).then(|| server.to_owned()),
+            tool_name: (!tool.is_empty()).then(|| humanize_tool(tool)),
             ..Default::default()
         };
         if !item["arguments"].is_null() {
@@ -416,5 +441,12 @@ mod tests {
         let output=Message::parse(&json!({"type":"functionCallOutput","name":"read","output":[{"type":"input_text","text":"read file"}]})).unwrap();
         assert_eq!(output.detail, "read file");
         assert!(pretty(&json!({"data":"α".repeat(10000)}), 4096).len() <= 4102);
+    }
+    #[test]
+    fn mcp_names_are_compact_and_readable() {
+        assert_eq!(humanize_tool("ctx_resume"), "Ctx resume");
+        assert_eq!(humanize_tool("list-files"), "List files");
+        assert_eq!(humanize_integration("context-mode"), "Context Mode");
+        assert_eq!(humanize_integration("my_mcp"), "My Mcp");
     }
 }

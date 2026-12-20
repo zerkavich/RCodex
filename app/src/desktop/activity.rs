@@ -131,9 +131,23 @@ pub(super) fn work_groups(
 }
 
 impl Desktop {
-    pub(super) fn work_summary(&self, items: &[&Message]) -> (String, &'static str) {
+    pub(super) fn work_summary(
+        &self,
+        items: &[&Message],
+        live_phase: Option<&str>,
+    ) -> (String, &'static str) {
         let worker_group = crate::model::is_worker_step(items[0]);
         let active = items.iter().rev().find(|m| m.running);
+        let mut integrations = Vec::new();
+        for server in items
+            .iter()
+            .filter_map(|m| m.sources.as_ref().and_then(|s| s.server.as_deref()))
+        {
+            let name = crate::model::sources::humanize_integration(server);
+            if !name.is_empty() && !integrations.contains(&name) {
+                integrations.push(name);
+            }
+        }
         let files = items
             .iter()
             .filter(|m| !m.failed)
@@ -145,7 +159,14 @@ impl Desktop {
             .iter()
             .filter(|m| m.command.is_some() && m.activity.is_shell())
             .count();
-        let steps = [
+        let mut steps = Vec::new();
+        if !integrations.is_empty() {
+            steps.push(crate::i18n::message(
+                "Used {} integration",
+                integrations.join(", "),
+            ));
+        }
+        for (n, one, many, forms) in [
             (
                 files,
                 "Edited {} file",
@@ -158,13 +179,17 @@ impl Desktop {
                 "Ran {} commands",
                 ["команду", "команды", "команд"],
             ),
-        ]
-        .into_iter()
-        .filter(|(n, ..)| *n > 0)
-        .map(|(n, one, many, forms)| crate::i18n::counted_action(n, one, many, forms))
-        .collect::<Vec<_>>();
+        ] {
+            if n > 0 {
+                steps.push(crate::i18n::counted_action(n, one, many, forms));
+            }
+        }
         let title = if worker_group {
             self.worker_summary(items)
+        } else if let Some(phase) = live_phase.filter(|p| !p.trim().is_empty())
+            && active.is_some()
+        {
+            phase.to_owned()
         } else if let Some(active) = active {
             self.activity_title(active)
         } else if steps.is_empty() {
@@ -185,10 +210,12 @@ impl Desktop {
         };
         let symbol = if active.is_some() {
             "clock"
+        } else if !integrations.is_empty() {
+            "mcp-badge"
+        } else if files != 0 {
+            "pencil"
         } else if commands != 0 {
             "square-terminal"
-        } else if files != 0 {
-            "file-pen-line"
         } else if worker_group {
             "users-round"
         } else {
@@ -210,26 +237,31 @@ impl Desktop {
                 }
             }
         }
-        match finished.split_last() {
-            Some((name, [])) => crate::i18n::message("{} finished", name),
-            Some((last, earlier)) => crate::i18n::message(
-                "{} finished working",
-                format!("{} {} {}", earlier.join(", "), tr("and"), last),
-            ),
-            None => {
-                let mut seen = HashSet::new();
-                let names: Vec<_> = items
-                    .iter()
-                    .flat_map(|item| &item.workers)
-                    .filter(|worker| seen.insert(worker.id.as_str()))
-                    .map(|worker| self.worker_display_title(worker))
-                    .collect();
-                if names.is_empty() {
-                    tr("Subagents").to_owned()
-                } else {
-                    format!("{} · {}", tr("Subagents"), names.join(", "))
-                }
+        let join_names = |names: &[String]| -> String {
+            match names.split_last() {
+                Some((last, [])) => last.clone(),
+                Some((last, earlier)) => format!("{} {} {}", earlier.join(", "), tr("and"), last),
+                None => String::new(),
             }
+        };
+        if !finished.is_empty() {
+            return if finished.len() == 1 {
+                crate::i18n::message("{} finished", &finished[0])
+            } else {
+                crate::i18n::message("{} finished working", join_names(&finished))
+            };
+        }
+        let mut seen = HashSet::new();
+        let names: Vec<_> = items
+            .iter()
+            .flat_map(|item| &item.workers)
+            .filter(|worker| seen.insert(worker.id.as_str()))
+            .map(|worker| self.worker_display_title(worker))
+            .collect();
+        match names.len() {
+            0 => tr("Subagents").to_owned(),
+            1 => crate::i18n::message("{} started", &names[0]),
+            _ => crate::i18n::message("{} started working", join_names(&names)),
         }
     }
 
@@ -243,7 +275,13 @@ impl Desktop {
             .flex_shrink_0()
             .text_color(rgb(c.muted))
             .text_size(px(14.08 * self.prefs().zoom));
-        let text = tr("Thinking");
+        let text: SharedString = self
+            .chat()
+            .live_phase
+            .clone()
+            .filter(|p| !p.trim().is_empty())
+            .unwrap_or_else(|| tr("Thinking").to_owned())
+            .into();
         if self.motion.reduced {
             return words.child(text);
         }
@@ -260,7 +298,7 @@ impl Desktop {
         };
         let layout = w
             .text_system()
-            .shape_line(text.into(), px(size), &[run], None);
+            .shape_line(text.clone(), px(size), &[run], None);
         let width = f32::from(layout.width).max(1.);
         let samples = text
             .char_indices()
@@ -295,7 +333,7 @@ impl Desktop {
                             },
                         )
                     });
-                    node.child(StyledText::new(text).with_highlights(highlights))
+                    node.child(StyledText::new(text.clone()).with_highlights(highlights))
                 },
             ),
         )
@@ -321,27 +359,32 @@ impl Desktop {
             )
             .into_any_element()
     }
-    pub(super) fn work_group_rows(&self, width: f32, workers: bool) -> Div {
-        let inset = if workers { 8. } else { 19. };
+    pub(super) fn work_group_rows(&self, width: f32, _workers: bool) -> Div {
+        let border = if self.prefs().light {
+            self.colors().border
+        } else {
+            0x2a2a30
+        };
         col()
             .flex_shrink_0()
             .mt(px(4. * self.prefs().zoom))
-            .ml(px(inset))
-            .w(px((width - inset).max(0.)))
+            .ml(px(7.))
+            .w(px((width - 7.).max(0.)))
+            .border_l_1()
+            .border_color(rgb(border))
+            .pl(px(12.))
             .gap(px(8. * self.prefs().zoom))
-            .when(workers, |rows| {
-                rows.border_l_1()
-                    .border_color(rgb(if self.prefs().light {
-                        self.colors().border
-                    } else {
-                        0x28282e
-                    }))
-                    .pl(px(10.))
-            })
     }
 
     pub(super) fn commands(&self, range: Range<usize>, width: f32, w: &Win, cx: &mut Cx) -> Div {
         let groups = work_groups(&self.chat().messages, range.clone());
+        let last_non_worker = (self.chat().turn.is_some() && range.end == self.chat().messages.len())
+            .then(|| {
+                groups
+                    .iter()
+                    .rposition(|g| !crate::model::is_worker_step(g[0].1))
+            })
+            .flatten();
         let before_user = self
             .chat()
             .messages
@@ -356,14 +399,22 @@ impl Desktop {
             } else {
                 7.
             }))
-            .children(
-                groups
-                    .iter()
-                    .map(|group| self.command_group(group, width, w, cx)),
-            )
+            .children(groups.iter().enumerate().map(|(gi, group)| {
+                let phase = (last_non_worker == Some(gi))
+                    .then_some(self.chat().live_phase.as_deref())
+                    .flatten();
+                self.command_group(group, width, phase, w, cx)
+            }))
     }
 
-    fn command_group(&self, group: &[(usize, &Message)], width: f32, w: &Win, cx: &mut Cx) -> Div {
+    fn command_group(
+        &self,
+        group: &[(usize, &Message)],
+        width: f32,
+        live_phase: Option<&str>,
+        w: &Win,
+        cx: &mut Cx,
+    ) -> Div {
         let start = group[0].0;
         let c = self.colors();
         let z = self.prefs().zoom;
@@ -379,10 +430,15 @@ impl Desktop {
         let grouped = group.len() > 1 || items[0].role == Role::Reasoning;
         let mut list = col().w_full().flex_shrink_0();
         if grouped {
-            let (title, symbol) = self.work_summary(&items);
+            let (title, symbol) = self.work_summary(&items, live_phase);
             let key = format!("commands/{}", items[0].id);
             let open = self.open_activity(&key);
             let hover_text = if self.prefs().light { c.fg } else { 0xececee };
+            let icon_color = if symbol == "mcp-badge" {
+                MCP_ACCENT
+            } else {
+                c.muted
+            };
             parent = parent.child(
                 tile(("commands", start), cx, move |t, _, _| {
                     t.toggle_activity(&key)
@@ -390,11 +446,11 @@ impl Desktop {
                 .w_full()
                 .h(px(22. * z))
                 .gap(px(6.))
-    .hover(move |s| s.text_color(rgb(hover_text)))
+                .hover(move |s| s.text_color(rgb(hover_text)))
                 .child(if worker_group {
                     super::agents::worker_icons(self, &items, c)
                 } else {
-                    row().child(icon(symbol, 14., c.muted))
+                    row().child(icon(symbol, 14., icon_color))
                 })
                 .child(label(title).flex_initial())
                 .child(icon(
@@ -418,7 +474,7 @@ impl Desktop {
         for &(i, msg) in group {
             if msg.command.is_none() {
                 let row_width = if grouped {
-                    (width - 19.).max(0.)
+                    (width - 20.).max(0.)
                 } else {
                     width
                 };

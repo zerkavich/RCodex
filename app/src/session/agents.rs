@@ -300,6 +300,16 @@ impl Session {
                         Some("The subagent’s conversation is unavailable.".into());
                     return;
                 };
+                let latest_has_final_answer = list(response, "data").first().is_some_and(|turn| {
+                    list(turn, "items").iter().any(|item| {
+                        s(item, "type") == "agentMessage"
+                            && s(item, "phase") == "final_answer"
+                            && !s(item, "text").trim().is_empty()
+                    })
+                });
+                if let Some(worker) = board.agents.iter().find(|w| w.id == id) {
+                    board.timeline.info.active = worker.status.active();
+                }
                 if !older
                     && !board.live.contains(&id)
                     && let Some(turn) = list(response, "data").first()
@@ -308,9 +318,28 @@ impl Session {
                     && let status @ ("inProgress" | "completed" | "failed" | "interrupted") =
                         s(turn, "status")
                 {
-                    worker.status = Status::from_state(status);
+                    let keep_status = status == "interrupted"
+                        && (worker.status.active()
+                            || worker.status == Status::Done
+                            || !worker.answer.is_empty()
+                            || latest_has_final_answer);
+                    if !keep_status {
+                        worker.status = Status::from_state(status);
+                    }
                 }
                 board.timeline.merge_older(response);
+                if board.agents.iter().any(|w| w.id == id && w.status == Status::Done)
+                    && let Some(turn) = list(response, "data").first()
+                    && s(turn, "status") == "interrupted"
+                    && board
+                        .timeline
+                        .messages
+                        .iter()
+                        .any(|m| m.turn_id() == Some(s(turn, "id")) && m.is_answer())
+                {
+                    let interrupted_id = format!("interrupted-{}", s(turn, "id"));
+                    board.timeline.messages.retain(|m| m.id != interrupted_id);
+                }
                 if let Some(cursor) = &board.timeline.older
                     && (!board.history_cursors.insert(cursor.clone())
                         || board.timeline.messages.len() > 2400)

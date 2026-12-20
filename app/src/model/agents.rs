@@ -261,7 +261,7 @@ impl Message {
                         "Started"
                     }
                 }
-                "wait" => {
+                "wait" | "waitAgent" | "wait_agent" => {
                     if self.running {
                         "Waiting for"
                     } else {

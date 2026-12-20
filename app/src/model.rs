@@ -673,7 +673,56 @@ pub fn is_worker_step(m: &Message) -> bool {
 }
 
 pub fn is_worker_update(message: &Message) -> bool {
-    message.worker_action == Some("Updated {}")
+    matches!(
+        message.worker_action,
+        Some("Updated {}" | "Waited for {}" | "Waiting for {}")
+    )
+}
+
+pub fn extract_reasoning_phase(text: &str) -> Option<String> {
+    let mut latest = None;
+    let mut rest = text;
+    while let Some(start) = rest.find("**") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("**") else {
+            break;
+        };
+        let heading = one_line(after[..end].trim(), 96);
+        if !heading.is_empty() {
+            latest = Some(heading);
+        }
+        rest = &after[end + 2..];
+    }
+    latest
+}
+
+pub fn extract_server_phase(value: &Value) -> Option<String> {
+    for key in ["phase", "statusText", "title", "progressMessage"] {
+        let raw = s(value, key).trim();
+        if raw.is_empty()
+            || matches!(
+                raw,
+                "active"
+                    | "idle"
+                    | "inProgress"
+                    | "running"
+                    | "completed"
+                    | "failed"
+                    | "interrupted"
+                    | "commentary"
+                    | "final_answer"
+                    | "notLoaded"
+                    | "shutdown"
+            )
+        {
+            continue;
+        }
+        let cleaned = one_line(raw, 96);
+        if !cleaned.is_empty() {
+            return Some(cleaned);
+        }
+    }
+    None
 }
 
 pub fn timeline_runs(
@@ -902,6 +951,53 @@ mod turn_work_tests {
             HashMap::from([("a".to_owned(), Duration::from_secs(23))])
         );
     }
+
+    #[test]
+    fn reasoning_phase_extracts_latest_completed_heading() {
+        assert_eq!(
+            extract_reasoning_phase("**Checking activity.rs**\nDetails\n**Checking changes.rs**"),
+            Some("Checking changes.rs".into())
+        );
+        assert_eq!(extract_reasoning_phase("**Checking"), None);
+        assert_eq!(extract_reasoning_phase("Plain text"), None);
+        assert_eq!(extract_server_phase(&json!({"phase": "final_answer"})), None);
+        assert_eq!(
+            extract_server_phase(&json!({"statusText": "Checking diff…"})),
+            Some("Checking diff…".into())
+        );
+    }
+
+    #[test]
+    fn interrupted_status_suppressed_for_active_or_answered_turns() {
+        let mut active_chat = Chat::default();
+        active_chat.info.active = true;
+        active_chat.merge_older(&json!({"data": [{
+            "id": "live",
+            "status": "interrupted",
+            "items": [{"id": "u", "type": "userMessage", "content": [{"type": "text", "text": "Hi"}]}]
+        }]}));
+        assert!(!active_chat.messages.iter().any(|m| m.text == "Turn interrupted"));
+
+        let mut answered = Chat::default();
+        answered.merge_older(&json!({"data": [{
+            "id": "done",
+            "status": "interrupted",
+            "items": [
+                {"id": "u", "type": "userMessage", "content": [{"type": "text", "text": "Hi"}]},
+                {"id": "a", "type": "agentMessage", "phase": "final_answer", "text": "Done."}
+            ]
+        }]}));
+        assert!(!answered.messages.iter().any(|m| m.text == "Turn interrupted"));
+        assert!(answered.completed_turns.contains_key("done"));
+
+        let mut real = Chat::default();
+        real.merge_older(&json!({"data": [{
+            "id": "stop",
+            "status": "interrupted",
+            "items": [{"id": "u", "type": "userMessage", "content": [{"type": "text", "text": "Hi"}]}]
+        }]}));
+        assert!(real.messages.iter().any(|m| m.text == "Turn interrupted"));
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -1059,6 +1155,7 @@ pub struct Chat {
     pub resumed: bool,
     pub older: Option<String>,
     pub turn: Option<String>,
+    pub live_phase: Option<String>,
     pub started: Option<Instant>,
     pub work_started: Option<(String, Instant)>,
     pub completed_turns: HashMap<String, Option<Duration>>,
@@ -1214,9 +1311,12 @@ impl Chat {
             .filter(|(_, m)| m.running)
             .map(|(i, m)| (m.id.clone(), i))
             .collect();
-        for turn in list(resp, "data").iter().rev() {
+        let turns = list(resp, "data");
+        for (idx_from_newest, turn) in turns.iter().enumerate().rev() {
             let turn_id = s(turn, "id");
-            if !turn_id.is_empty() && turn["status"] == "completed" {
+            let status = s(turn, "status");
+            let interrupted_id = (!turn_id.is_empty()).then(|| format!("interrupted-{turn_id}"));
+            if !turn_id.is_empty() && status == "completed" {
                 let duration = self.completed_turns.entry(turn_id.to_owned()).or_default();
                 if duration.is_none() {
                     *duration = work_duration(turn).or_else(|| {
@@ -1229,9 +1329,17 @@ impl Chat {
                     });
                 }
             }
+            let mut turn_has_final_answer = false;
+            let mut turn_has_running = false;
             for item in list(turn, "items") {
                 if let Some(mut msg) = Message::parse(item) {
-                    msg.id = item_key(s(turn, "id"), &msg.id);
+                    if msg.is_answer() && s(item, "phase") == "final_answer" {
+                        turn_has_final_answer = true;
+                    }
+                    if msg.running {
+                        turn_has_running = true;
+                    }
+                    msg.id = item_key(turn_id, &msg.id);
                     if !msg.running
                         && let Some(i) = running.remove(&msg.id)
                     {
@@ -1243,17 +1351,34 @@ impl Chat {
                     }
                 }
             }
-            if turn["status"] == "failed" {
+            if let Some(id) = &interrupted_id
+                && (matches!(status, "completed" | "inProgress") || turn_has_final_answer)
+            {
+                self.messages.retain(|m| &m.id != id);
+            }
+            if status == "failed" {
                 let err = s(&turn["error"], "message");
                 if !err.is_empty() {
-                    let id = format!("failed-{}", s(turn, "id"));
+                    let id = format!("failed-{turn_id}");
                     if seen.insert(id.clone()) {
                         more.push(Message::new(&id, Role::Error, err))
                     }
                 }
-            } else if turn["status"] == "interrupted" {
-                let id = format!("interrupted-{}", s(turn, "id"));
-                if seen.insert(id.clone()) {
+            } else if status == "interrupted" {
+                if turn_has_final_answer || self.completed_turns.contains_key(turn_id) {
+                    if !turn_id.is_empty() {
+                        let duration = self.completed_turns.entry(turn_id.to_owned()).or_default();
+                        if duration.is_none() {
+                            *duration = work_duration(turn);
+                        }
+                    }
+                } else if self.turn.as_deref() == Some(turn_id)
+                    || (idx_from_newest == 0 && (self.info.active || turn_has_running))
+                {
+                    // Active or in-flight turn reported transiently as interrupted.
+                } else if let Some(id) = interrupted_id
+                    && seen.insert(id.clone())
+                {
                     more.push(Message::new(&id, Role::Info, "Turn interrupted"))
                 }
             }

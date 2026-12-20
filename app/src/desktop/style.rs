@@ -72,7 +72,7 @@ impl Colors {
                 hover: 0x232327,
                 selected: 0x28282c,
                 raised: 0x222226,
-                compose: 0x252528,
+                compose: 0x2b2b2e,
                 pop: 0x212125,
                 pop_border: 0x34343b,
                 pop_hover: 0x2e2e34,
@@ -100,12 +100,45 @@ pub(super) fn chat_code_style(view: TextView) -> TextView {
     )
 }
 
+pub(super) const MCP_ACCENT: u32 = 0xe08b26;
+
 pub(super) fn composer_border(light: bool, focused: bool) -> u32 {
     match (light, focused) {
         (true, _) => 0xd8d8d8,
-        (false, true) => 0x52525a,
-        (false, false) => 0x36363c,
+        (false, true) => 0x43434a,
+        (false, false) => 0x35353a,
     }
+}
+
+pub(super) fn dotted_name(name: impl Into<SharedString>, dot_color: u32) -> Div {
+    div()
+        .relative()
+        .pb(px(1.))
+        .min_w_0()
+        .child(label(name))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, w, _| {
+                    let y = bounds.bottom() - px(1.);
+                    let mut x = bounds.left();
+                    let right = bounds.right();
+                    while x + px(1.) <= right {
+                        let dot_w = (right - x).min(px(1.5));
+                        w.paint_quad(gpui::fill(
+                            Bounds::new(point(x, y), size(dot_w, px(1.))),
+                            rgb(dot_color),
+                        ));
+                        x += px(3.5);
+                    }
+                },
+            )
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .h(px(1.)),
+        )
 }
 
 pub(super) fn row() -> Div {

@@ -174,21 +174,14 @@ pub fn activity_title_with(
     if item.role == Role::Reasoning {
         return tr("Reasoning").to_owned();
     }
-    if let Some(tool) = item
-        .sources
-        .as_ref()
-        .and_then(|source| source.tool.as_deref())
+    if let Some(source) = item.sources.as_ref()
+        && let Some(tool) = source.tool_name.as_deref().or(source.tool.as_deref())
     {
-        return message(
-            if item.running {
-                "Using {}"
-            } else if item.failed {
-                "Failed to use {}"
-            } else {
-                "Used {}"
-            },
-            tool,
-        );
+        return if item.failed {
+            message("Failed to use {}", tool)
+        } else {
+            tool.to_owned()
+        };
     }
     let translated = tr(&item.text);
     if translated != item.text {
@@ -1569,6 +1562,23 @@ const TEXT: &[(&str, &str)] = &[
     ("Файл проекта", "Project file"),
     ("Нет подключённых серверов MCP", "No MCP servers connected"),
     ("Свободно", "Available"),
+    ("{} начали работу", "{} started working"),
+    ("Использовал интеграцию {}", "Used {} integration"),
+    ("Редактирование", "Edited"),
+    ("Редактирование", "Editing"),
+    ("Добавление", "Added"),
+    ("Удаление", "Deleted"),
+    ("Перемещение", "Moved"),
+    ("Повторить изменения", "Reapply"),
+    ("Показать изменённые файлы", "View changed files"),
+    ("Свернуть файлы", "Collapse files"),
+    ("Развернуть файлы", "Expand files"),
+    ("Частично", "Partial"),
+    ("Показать меньше файлов", "Show fewer files"),
+    ("Показать ещё {} файлов", "Show {} more files"),
+    ("Пропущено файлов: {}", "{} files omitted"),
+    ("Показать все источники", "View all sources"),
+    ("Проверка изменений…", "Checking changes…"),
 ];
 
 #[cfg(test)]

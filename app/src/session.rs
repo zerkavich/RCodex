@@ -1560,6 +1560,7 @@ impl Session {
                     chat.reset_queue();
                     chat.review_turn = false;
                     chat.turn = None;
+                    chat.live_phase = None;
                     chat.started = None;
                     chat.loading = false;
                     chat.goal_pending = false;
@@ -1601,6 +1602,11 @@ impl Session {
             "thread/status/changed" => {
                 self.workers.status(key, &p["status"]);
                 self.update_status(key, &p["status"]);
+                if let Some(chat) = self.chats.get_mut(key)
+                    && let Some(phase) = extract_server_phase(&p)
+                {
+                    chat.live_phase = Some(phase);
+                }
                 return;
             }
             "thread/readState/changed" => {
@@ -1677,30 +1683,49 @@ impl Session {
                 }
                 c.suggestion.dismiss();
                 c.timeline_revision += 1;
+                let interrupted_id = format!("interrupted-{id}");
+                c.messages.retain(|m| m.id != interrupted_id);
                 if c.work_started.as_ref().is_none_or(|(turn, _)| turn != id) {
                     c.work_started = Some((id.to_owned(), Instant::now()));
                 }
+                c.live_phase = extract_server_phase(&p["turn"]);
                 c.turn = Some(id.into());
                 c.started.get_or_insert_with(Instant::now);
+            }
+            "turn/status/updated" | "turn/progress" => {
+                if let Some(phase) = extract_server_phase(&p)
+                    .or_else(|| extract_server_phase(&p["turn"]))
+                {
+                    c.live_phase = Some(phase);
+                }
             }
             "turn/completed" => {
                 let id = s(&p["turn"], "id");
                 if c.turn.as_deref().is_some_and(|turn| turn != id) {
                     return;
                 }
-                if s(&p["turn"], "status") != "completed" || c.cancel_requested {
+                let turn_status = s(&p["turn"], "status");
+                let has_final_answer = !id.is_empty()
+                    && c.messages
+                        .iter()
+                        .any(|m| m.turn_id() == Some(id) && m.is_answer());
+                let controlled =
+                    c.cancel_requested || c.turn.as_deref() == Some(id) || self.client.controls(key);
+                if turn_status != "completed" || c.cancel_requested {
                     c.queue.paused = true
                 }
                 let suggest = c.turn.as_deref() == Some(id)
                     && !c.review_turn
                     && !c.cancel_requested
-                    && s(&p["turn"], "status") == "completed";
+                    && turn_status == "completed";
                 let elapsed = c
                     .work_started
                     .take()
                     .filter(|(turn, _)| turn == id)
                     .map(|(_, started)| started.elapsed());
-                if !id.is_empty() && s(&p["turn"], "status") == "completed" {
+                if !id.is_empty() && (turn_status == "completed" || has_final_answer) {
+                    let interrupted_id = format!("interrupted-{id}");
+                    c.messages.retain(|m| m.id != interrupted_id);
                     c.completed_turns
                         .entry(id.to_owned())
                         .and_modify(|duration| *duration = duration.or(elapsed))
@@ -1709,7 +1734,7 @@ impl Session {
                 }
                 c.last_finished = Some(id.to_owned());
                 if !id.is_empty() && !c.cancel_requested && self.client.controls(key) {
-                    match s(&p["turn"], "status") {
+                    match turn_status {
                         "completed" => self.alerts.add(c, alerts::Kind::Complete, id.into()),
                         "failed" => self.alerts.add(c, alerts::Kind::Failed, id.into()),
                         _ => {}
@@ -1717,21 +1742,24 @@ impl Session {
                 }
                 c.review_turn = false;
                 c.turn = None;
+                c.live_phase = None;
                 c.started = None;
                 c.requests.clear();
-                c.cancel_requested = false;
+                let was_cancelled = std::mem::replace(&mut c.cancel_requested, false);
                 // A steer can be rejected after the original turn completed. Keep its
                 // draft until the matching response arrives so it remains recoverable.
                 if key != self.active {
                     c.unread = true
                 }
-                match s(&p["turn"], "status") {
+                match turn_status {
                     "failed" => c.notice = Some(s(&p["turn"]["error"], "message").into()),
-                    "interrupted" => c.push(Message::new(
-                        &format!("interrupted-{id}"),
-                        Role::Info,
-                        "Turn interrupted",
-                    )),
+                    "interrupted" if !has_final_answer && (was_cancelled || controlled) => {
+                        c.push(Message::new(
+                            &format!("interrupted-{id}"),
+                            Role::Info,
+                            "Turn interrupted",
+                        ))
+                    }
                     _ => {}
                 }
                 if !c.queue.rows.is_empty() || c.queue.incoming.is_some() {
@@ -1744,7 +1772,10 @@ impl Session {
                 if let Some(mut m) = Message::parse(&p["item"]) {
                     m.id = item_key(&turn_id, &m.id);
                     if method == "item/completed" {
-                        m.running = false
+                        m.running = false;
+                        if m.is_answer() && s(&p["item"], "phase") == "final_answer" {
+                            c.live_phase = None;
+                        }
                     } else if matches!(s(&p["item"], "type"), "sleep" | "webSearch") {
                         m.running = true;
                         m.text = m
@@ -1752,6 +1783,13 @@ impl Session {
                             .replacen("Waited", "Waiting", 1)
                             .replacen("Searched", "Searching", 1)
                             .replacen("Opened", "Opening", 1)
+                    }
+                    if m.role == Role::Reasoning {
+                        if let Some(phase) = extract_reasoning_phase(&m.text) {
+                            c.live_phase = Some(phase);
+                        }
+                    } else if let Some(phase) = extract_server_phase(&p["item"]) {
+                        c.live_phase = Some(phase);
                     }
                     let ask = m.questions.first().map(|p| p.id.clone());
                     self.workers.on_parent_item(key, &m);
@@ -1776,10 +1814,23 @@ impl Session {
             }
             "item/agentMessage/delta" => c.delta(item, Role::Agent, s(&p, "delta")),
             "item/plan/delta" => c.delta(item, Role::Plan, s(&p, "delta")),
-            "item/reasoning/summaryTextDelta" => c.delta(item, Role::Reasoning, s(&p, "delta")),
+            "item/reasoning/summaryTextDelta" => {
+                c.delta(item, Role::Reasoning, s(&p, "delta"));
+                if let Some(phase) = c
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|m| m.id == item)
+                    .and_then(|m| extract_reasoning_phase(&m.text))
+                {
+                    c.live_phase = Some(phase);
+                }
+            }
             "item/mcpToolCall/progress" => {
-                if !s(&p, "message").is_empty() {
-                    c.delta(item, Role::Tool, &format!("\n{}", s(&p, "message")))
+                let message = s(&p, "message");
+                if !message.is_empty() {
+                    c.live_phase = Some(one_line(message, 96));
+                    c.delta(item, Role::Tool, &format!("\n{message}"))
                 }
             }
             "item/commandExecution/outputDelta" | "item/fileChange/outputDelta" => {

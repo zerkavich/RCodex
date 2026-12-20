@@ -72,20 +72,33 @@ pub fn summarize(items: &[&Message]) -> (&'static str, &'static str) {
         },
     )
 }
+fn unwrap_command(command: &str) -> String {
+    let tail = ["-Command ", "-command ", "-lc "]
+        .into_iter()
+        .find_map(|flag| command.split_once(&format!(" {flag}")).map(|(_, t)| t))
+        .unwrap_or(command)
+        .trim();
+    if tail.len() >= 2 {
+        if let Some(inner) = tail.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+            return inner.replace("'\\''", "'");
+        }
+        if let Some(inner) = tail.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            return inner.to_owned();
+        }
+    }
+    tail.to_owned()
+}
 impl Message {
     pub(super) fn shell_item(&mut self, data: &Value) {
         let command = s(data, "command");
-        let brief = command
-            .split_once(" -Command ")
-            .map_or(command, |(_, tail)| tail)
-            .trim_matches('"');
-        self.command = Some(brief.into());
+        let brief = unwrap_command(command);
+        self.command = Some(brief.clone());
         self.exit_code = data["exitCode"].as_i64();
         self.failed |= self.exit_code.is_some_and(|n| n != 0);
         self.append_output(s(data, "aggregatedOutput"));
         self.elapsed_ms = data["durationMs"].as_u64();
         let running = self.running;
-        let short = one_line(brief, 180);
+        let short = one_line(&brief, 180);
         let prefix = if running {
             "Running"
         } else if s(data, "status") == "declined" {
@@ -190,6 +203,21 @@ mod tests {
         assert_eq!(
             summarize(&[&read, &compound]).1,
             "Read files and ran a command"
+        );
+    }
+    #[test]
+    fn powershell_outer_quotes_are_unwrapped_once() {
+        assert_eq!(
+            unwrap_command("powershell.exe -NoProfile -Command 'Get-Content app/src/desktop/reasoning_picker.rs -TotalCount 365'"),
+            "Get-Content app/src/desktop/reasoning_picker.rs -TotalCount 365"
+        );
+        assert_eq!(
+            unwrap_command("pwsh -Command \"rg -n 'foo' src\""),
+            "rg -n 'foo' src"
+        );
+        assert_eq!(
+            unwrap_command("pwsh -Command 'echo '\\''hi'\\'''"),
+            "echo 'hi'"
         );
     }
 }

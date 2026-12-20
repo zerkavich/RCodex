@@ -891,10 +891,11 @@ impl Desktop {
                 );
             }
             Role::Tool | Role::Reasoning => {
+                let is_mcp = m.sources.as_ref().is_some_and(|r| r.tool.is_some());
                 let name = if m.role == Role::Reasoning {
                     "brain"
                 } else if txt.starts_with("Edited") || txt.starts_with("Editing") {
-                    "file-pen-line"
+                    "pencil"
                 } else if txt.starts_with("Search") {
                     "search"
                 } else if txt.starts_with("Open") {
@@ -903,9 +904,9 @@ impl Desktop {
                     "clock"
                 } else if txt.starts_with("Viewed") {
                     "image"
-                } else if m.sources.as_ref().is_some_and(|r| r.tool.is_some())
-                    || txt.starts_with("Used")
-                {
+                } else if is_mcp {
+                    "mcp-badge"
+                } else if txt.starts_with("Used") {
                     "blocks"
                 } else {
                     "square-terminal"
@@ -923,6 +924,11 @@ impl Desktop {
                 } else {
                     c.muted
                 };
+                let icon_tint = if is_mcp && !m.failed {
+                    MCP_ACCENT
+                } else {
+                    tint
+                };
                 let mut wrap = inner.px(px(1.)).mb(px(14. * z)).child(
                     tile(("tool", i), cx, move |t, _, _| {
                         let set = &mut t.session.chat_mut().expanded;
@@ -935,7 +941,7 @@ impl Desktop {
                     .gap(px(9.))
                     .text_color(rgb(tint))
                     .hover(move |s| s.text_color(rgb(c.fg)))
-                    .child(icon(name, 14., tint))
+                    .child(icon(name, 14., icon_tint))
                     .child(
                         label(crate::i18n::activity_title(m))
                             .flex_1()
@@ -1107,7 +1113,7 @@ impl Desktop {
                 self.prefs().light,
                 self.editor.focus_handle(cx).is_focused(w),
             )))
-            .rounded(px(22.))
+            .rounded(px(20.))
             .pt(px(11.))
             .pb(px(6.))
             .px(px(8.))
@@ -1259,7 +1265,7 @@ impl Desktop {
         let add_fill = if self.prefs().light {
             c.hover
         } else {
-            0x36363a
+            0x3a3a3f
         };
         let add_bounds = self.composer_add_bounds.clone();
         let access_bounds = self.composer_access_bounds.clone();
@@ -1305,7 +1311,7 @@ impl Desktop {
                     .h(px(28.))
                     .gap(px(6.))
                     .flex_shrink_0()
-                    .hover(move |s| s.bg(rgb(c.badge)))
+                    .hover(move |s| s.bg(rgb(add_fill)))
                     .child(
                         canvas(
                             |_, _, _| (),

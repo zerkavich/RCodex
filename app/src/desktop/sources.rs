@@ -103,7 +103,7 @@ impl Desktop {
                 .p(px(6.))
                 .text_color(rgb(c.subtle))
                 .text_size(px(13.))
-                .child("View all sources"),
+                .child(tr("View all sources")),
             )
         }
         Some(out)

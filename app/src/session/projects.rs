@@ -185,7 +185,16 @@ impl Session {
             thread.set_status(status)
         }
         if let Some(chat) = self.chats.get_mut(key) {
-            chat.info.set_status(status)
+            chat.info.set_status(status);
+            if chat.info.active
+                && chat
+                    .messages
+                    .last()
+                    .is_some_and(|m| m.role == Role::Info && m.id.starts_with("interrupted-"))
+            {
+                chat.messages.pop();
+                chat.timeline_revision += 1;
+            }
         }
     }
     pub(super) fn project_result(&mut self, req: ProjectRequest, r: &Value) {

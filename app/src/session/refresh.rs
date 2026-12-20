@@ -46,8 +46,19 @@ impl Session {
         {
             return;
         }
-        let mut page = Chat::default();
+        let mut page = Chat {
+            info: chat.info.clone(),
+            turn: chat.turn.clone(),
+            completed_turns: chat.completed_turns.clone(),
+            ..Default::default()
+        };
         page.merge_older(data);
+        for (turn_id, elapsed) in page.completed_turns {
+            chat.completed_turns
+                .entry(turn_id)
+                .and_modify(|cur| *cur = cur.or(elapsed))
+                .or_insert(elapsed);
+        }
         // Keep an already loaded older prefix if this page has a turn in
         // common with it. Replacing the entire overlapping turn may remove a
         // stale command that is no longer present in the authoritative page.
