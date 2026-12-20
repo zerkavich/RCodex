@@ -76,7 +76,7 @@ impl Desktop {
         .child(
             label(effort)
                 .text_color(rgb(c.muted))
-                .text_size(px(12.8 * zoom)),
+                .text_size(px(13. * zoom)),
         )
     }
 

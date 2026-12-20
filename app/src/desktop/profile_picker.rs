@@ -74,7 +74,7 @@ impl Desktop {
         .aria_expanded(self.profile_picker.open())
         .child(icon("settings", 12., c.muted))
         .when(width >= 490., |s| {
-            s.child(label(profile.label().to_owned()).max_w(px(74.)).truncate().text_size(px(12.)).text_color(rgb(c.muted)))
+            s.child(label(profile.label().to_owned()).max_w(px(74.)).truncate().text_size(px(13. * self.prefs().zoom)).text_color(rgb(c.muted)))
         })
         .child(canvas(|_, _, _| (), move |bounds, _, _, _| anchor.set(Some(bounds)))
             .absolute().top_0().left_0().size_full())

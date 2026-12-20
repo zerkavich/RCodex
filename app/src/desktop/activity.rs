@@ -340,7 +340,7 @@ impl Desktop {
             .pb(px(tail))
             .flex_shrink_0()
             .text_color(rgb(c.muted))
-            .text_size(px(14.08 * self.prefs().zoom));
+            .text_size(px(14. * self.prefs().zoom));
         let text: SharedString = self
             .chat()
             .live_phase
@@ -489,7 +489,7 @@ impl Desktop {
         let mut parent = col()
             .w(px(width))
             .flex_shrink_0()
-            .text_size(px(14.03 * z))
+            .text_size(px(14. * z))
             .line_height(px(22. * z))
             .text_color(rgb(c.muted));
         let items: Vec<_> = group.iter().map(|&(_, item)| item).collect();

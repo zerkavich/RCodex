@@ -180,7 +180,7 @@ impl Desktop {
                             .min_w_0()
                             .font_weight(FontWeight::NORMAL)
                             .text_color(rgb(c.fg))
-                            .text_size(px(13. * z)),
+                            .text_size(px(14. * z)),
                     )
                     .child(icon("chevron-down", 12., c.subtle).flex_shrink_0()),
                 )
@@ -359,7 +359,7 @@ impl Desktop {
                                         .child(icon("monitor", 14., c.fg))
                                         .child(
                                             label(tr("Этот компьютер"))
-                                                .text_size(px(12.5 * z))
+                                                .text_size(px(13. * z))
                                                 .text_color(rgb(c.fg)),
                                         ),
                                 )
@@ -375,7 +375,7 @@ impl Desktop {
                                     .text_color(rgb(c.muted))
                                     .hover(move |s| s.bg(rgb(c.hover)))
                                     .child(icon("folder", 14., c.muted))
-                                    .child(label(project_name).text_size(px(12.5 * z))),
+                                    .child(label(project_name).text_size(px(13. * z))),
                                 )
                                 .child(space())
                                 .children(checkout),
@@ -503,7 +503,7 @@ impl Desktop {
                             .self_start()
                             .gap(px(5.))
                             .h(px(27.))
-                            .text_size(px(13. * z))
+                            .text_size(px(14. * z))
                             .text_color(work_fg)
                             .child(title)
                             .child(
@@ -1138,7 +1138,7 @@ impl Desktop {
                             .absolute()
                             .right_0()
                             .bottom(px(-14.))
-                            .text_size(px(11.5))
+                            .text_size(px(12. * z))
                             .text_color(rgb(c.muted))
                             .opacity(0.)
                             .group_hover(group, |v| v.opacity(1.))
@@ -1158,7 +1158,7 @@ impl Desktop {
             actions = actions.child(
                 label(meta_text.clone())
                     .mr(px(4.))
-                    .text_size(px(11.5))
+                    .text_size(px(12. * z))
                     .text_color(rgb(c.muted)),
             );
         }
@@ -1192,7 +1192,7 @@ impl Desktop {
                     s.child(
                         label(meta_text)
                             .ml(px(6.))
-                            .text_size(px(11.5))
+                            .text_size(px(12. * z))
                             .text_color(rgb(c.muted))
                             .opacity(0.)
                             .group_hover(group, |v| v.opacity(1.)),
@@ -1486,7 +1486,7 @@ impl Desktop {
                     .when(width > 595., |s| {
                         s.child(
                             label(chat.access.title())
-                                .text_size(px(12. * z))
+                                .text_size(px(13. * z))
                                 .text_color(rgb(shield_color)),
                         )
                         .child(icon("chevron-down", 11., c.muted))

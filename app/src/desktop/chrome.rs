@@ -340,7 +340,7 @@ impl Desktop {
         } else if self.prefs().show_times || similar {
             entry = entry.child(
                 label(short_time(t.updated))
-                    .text_size(px(11.5))
+                    .text_size(px(12. * z))
                     .text_color(rgb(c.muted)),
             )
         }
@@ -370,7 +370,7 @@ impl Desktop {
             .h_full()
             .flex_shrink_0()
             .text_color(rgb(c.subtle))
-            .text_size(px(13. * z))
+            .text_size(px(14. * z))
             .child(
                 row()
                     .h(px(45.5))
@@ -455,7 +455,7 @@ impl Desktop {
                             .child(space())
                             .child(
                                 label(self.hint("Ctrl+O"))
-                                    .text_size(px(11.))
+                                    .text_size(px(12. * z))
                                     .text_color(rgb(c.dim)),
                             ),
                     ),
@@ -487,7 +487,7 @@ impl Desktop {
         let mut ix = 0;
         let section = |name: &str| {
             label(name.to_string())
-                .text_size(px(12. * z))
+                .text_size(px(13. * z))
                 .text_color(rgb(c.muted))
                 .font_weight(FontWeight::MEDIUM)
                 .flex_shrink_0()

@@ -240,6 +240,130 @@ pub fn mica_supported() -> bool {
     }
 }
 
+/// Clamp maximized bounds to the monitor work area (`rcWork` + invisible resize
+/// frame) so stripping `WS_SYSMENU` never allows a maximized window to extend
+/// underneath the Windows taskbar.
+#[cfg(windows)]
+unsafe extern "system" fn mica_frame_subclass(
+    hwnd: isize,
+    msg: u32,
+    wparam: usize,
+    lparam: isize,
+    id: usize,
+    _ref_data: usize,
+) -> isize {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+    #[repr(C)]
+    struct MinMaxInfo {
+        pt_reserved: Point,
+        pt_max_size: Point,
+        pt_max_position: Point,
+        pt_min_track_size: Point,
+        pt_max_track_size: Point,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct MonitorInfo {
+        cb_size: u32,
+        rc_monitor: Rect,
+        rc_work: Rect,
+        dw_flags: u32,
+    }
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetWindowLongPtrW(hwnd: isize, index: i32) -> isize;
+        fn MonitorFromWindow(hwnd: isize, flags: u32) -> isize;
+        fn GetMonitorInfoW(hmonitor: isize, info: *mut MonitorInfo) -> i32;
+        fn GetDpiForWindow(hwnd: isize) -> u32;
+        fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
+    }
+    #[link(name = "comctl32")]
+    unsafe extern "system" {
+        fn DefSubclassProc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
+        fn RemoveWindowSubclass(
+            hwnd: isize,
+            pfn_subclass: unsafe extern "system" fn(
+                isize,
+                u32,
+                usize,
+                isize,
+                usize,
+                usize,
+            ) -> isize,
+            id_subclass: usize,
+        ) -> i32;
+    }
+    const WM_GETMINMAXINFO: u32 = 0x0024;
+    const WM_NCDESTROY: u32 = 0x0082;
+    const GWL_STYLE: i32 = -16;
+    const WS_THICKFRAME: isize = 0x0004_0000;
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    const SM_CXSIZEFRAME: i32 = 32;
+    const SM_CYSIZEFRAME: i32 = 33;
+    const SM_CXPADDEDBORDER: i32 = 92;
+
+    if msg == WM_NCDESTROY {
+        // SAFETY: Unregistering our own subclass proc during HWND teardown.
+        unsafe {
+            let _ = RemoveWindowSubclass(hwnd, mica_frame_subclass, id);
+            return DefSubclassProc(hwnd, msg, wparam, lparam);
+        }
+    }
+    // SAFETY: Forwarding to the underlying GPUI window proc first preserves ptMinTrackSize.
+    let res = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    if msg == WM_GETMINMAXINFO && lparam != 0 {
+        // SAFETY: `lparam` points to a valid `MINMAXINFO` for `WM_GETMINMAXINFO`.
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            if (style & WS_THICKFRAME) != 0 {
+                let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                if monitor != 0 {
+                    let mut mi = MonitorInfo {
+                        cb_size: std::mem::size_of::<MonitorInfo>() as u32,
+                        rc_monitor: Rect {
+                            left: 0,
+                            top: 0,
+                            right: 0,
+                            bottom: 0,
+                        },
+                        rc_work: Rect {
+                            left: 0,
+                            top: 0,
+                            right: 0,
+                            bottom: 0,
+                        },
+                        dw_flags: 0,
+                    };
+                    if GetMonitorInfoW(monitor, &raw mut mi) != 0 {
+                        let dpi = GetDpiForWindow(hwnd);
+                        let pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                        let bx = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + pad;
+                        let by = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + pad;
+                        let mmi = &mut *(lparam as *mut MinMaxInfo);
+                        mmi.pt_max_position.x = (mi.rc_work.left - mi.rc_monitor.left) - bx;
+                        mmi.pt_max_position.y = (mi.rc_work.top - mi.rc_monitor.top) - by;
+                        mmi.pt_max_size.x = (mi.rc_work.right - mi.rc_work.left) + bx * 2;
+                        mmi.pt_max_size.y = (mi.rc_work.bottom - mi.rc_work.top) + by * 2;
+                    }
+                }
+            }
+        }
+    }
+    res
+}
+
 /// Sync Windows DWM immersive dark mode, frameless caption suppression, and
 /// full-client Mica frame extension so Windows 11 DWM Mica paints seamlessly
 /// from `y = 0` behind the entire DirectComposition surface without the native
@@ -268,6 +392,22 @@ pub(super) fn sync_dwm_window(window: &Win, dark: bool, mica: bool) {
             flags: u32,
         ) -> i32;
     }
+    #[link(name = "comctl32")]
+    unsafe extern "system" {
+        fn SetWindowSubclass(
+            hwnd: isize,
+            pfn_subclass: unsafe extern "system" fn(
+                isize,
+                u32,
+                usize,
+                isize,
+                usize,
+                usize,
+            ) -> isize,
+            id_subclass: usize,
+            dw_ref_data: usize,
+        ) -> i32;
+    }
     #[link(name = "dwmapi")]
     unsafe extern "system" {
         fn DwmSetWindowAttribute(
@@ -278,6 +418,7 @@ pub(super) fn sync_dwm_window(window: &Win, dark: bool, mica: bool) {
         ) -> i32;
         fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
     }
+    const MICA_SUBCLASS_ID: usize = 0xC0DE_5123;
     const GWL_STYLE: i32 = -16;
     const WS_SYSMENU: isize = 0x0008_0000;
     const WS_CAPTION: isize = 0x00C0_0000;
@@ -322,8 +463,10 @@ pub(super) fn sync_dwm_window(window: &Win, dark: bool, mica: bool) {
         unsafe {
             // Strip WS_SYSMENU / WS_CAPTION while keeping WS_THICKFRAME | WS_MINIMIZEBOX |
             // WS_MAXIMIZEBOX so DWM never paints native caption buttons behind our custom
-            // translucent titlebar (gpui-pre-windows handles HTMIN/HTMAX/HTCLOSE itself).
+            // translucent titlebar, and clamp maximized WM_GETMINMAXINFO to `rcWork` so the
+            // maximized window never slides underneath the Windows taskbar.
             if mica {
+                let _ = SetWindowSubclass(hwnd, mica_frame_subclass, MICA_SUBCLASS_ID, 0);
                 let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
                 let stripped = style & !(WS_SYSMENU | WS_CAPTION);
                 if stripped != style {
