@@ -10,6 +10,7 @@ pub struct Mention {
     pub name: String,
     pub description: String,
     pub path: String,
+    pub brand_color: Option<u32>,
 }
 #[derive(Debug, Clone)]
 pub(super) enum CatalogRequest {
@@ -205,6 +206,7 @@ impl Session {
                             name: name.to_owned(),
                             description: "Connected app".into(),
                             path: format!("app://{id}"),
+                            brand_color: None,
                         })
                     })
                     .collect();
@@ -228,12 +230,18 @@ impl Session {
                 if name.is_empty() || self.plugins.iter().any(|m| m.path == path) {
                     continue;
                 }
+                let brand_color = extensions::parse_hex_color(s(&v["interface"], "brandColor"))
+                    .or_else(|| extensions::default_plugin_color(short));
                 self.plugins.push(Mention {
                     name: name.into(),
                     path,
                     description: one_line(s(&v["interface"], "shortDescription"), 180),
+                    brand_color,
                 });
             }
+        }
+        if !self.client.is_fixture() {
+            self.merge_local_plugins_and_mcp();
         }
         self.plugins.sort_by_key(|m| m.name.to_lowercase());
     }

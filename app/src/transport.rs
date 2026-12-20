@@ -190,6 +190,9 @@ impl Client {
             rx,
         )
     }
+    pub fn is_fixture(&self) -> bool {
+        self.fixture
+    }
     pub fn profile(&self) -> Profile {
         self.profile.clone()
     }

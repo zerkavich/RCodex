@@ -273,7 +273,7 @@ impl Desktop {
                             "local mode"=>{until!(t.chat().draft.empty());t.popup(Menu::Location)}
                             "choose local"=>{require!(t.menu==Some(Menu::Location));key!("down")}
                             "keep here"=>key!("enter"),
-                            "local only"=>{require!(t.menu.is_none()&&t.session.active==home&&t.chat().draft.empty()&&t.chat().access==Access::Workspace&&t.panel.is_none());require!(effort_label("xhigh")=="Макс"&&effort_label("low")=="Низкое")}
+                            "local only"=>{require!(t.menu.is_none()&&t.session.active==home&&t.chat().draft.empty()&&t.chat().access==Access::Workspace&&t.panel.is_none());require!(effort_label("xhigh")=="Очень высокое"&&effort_label("low")=="Лёгкое")}
                             "type slash"=>{until!(t.editor.focus_handle(cx).is_focused(w));key!("/")}
                             "type p"=>{require!(t.chat().draft.text=="/");key!("p")}
                             "type l"=>key!("l"),

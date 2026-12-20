@@ -1234,75 +1234,329 @@ impl Desktop {
                 ));
             }
             Menu::Add => {
+                let add_row = |num: usize,
+                               selected: bool,
+                               img: &'static str,
+                               tint: Option<u32>,
+                               title: String,
+                               desc: String,
+                               right_text: String,
+                               right_accent: Option<u32>,
+                               action: MenuAction,
+                               cx: &mut Cx|
+                 -> AnyElement {
+                    let badge_el: AnyElement = if let Some(color) = tint {
+                        row()
+                            .size(px(24.))
+                            .rounded(px(7.))
+                            .justify_center()
+                            .flex_shrink_0()
+                            .bg(rgba((color << 8) | 0x26))
+                            .child(icon(img, 14., color))
+                            .into_any_element()
+                    } else {
+                        row()
+                            .size(px(24.))
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(icon(img, 15.5, c.subtle))
+                            .into_any_element()
+                    };
+                    tile(("menu-option", num), cx, move |t, w, cx| action(t, w, cx))
+                        .when(selected, |s| s.bg(rgb(c.pop_hover)))
+                        .gap(px(9.))
+                        .w_full()
+                        .h(px(36.))
+                        .px(px(8.))
+                        .flex_shrink_0()
+                        .rounded(px(10.))
+                        .hover(move |s| s.bg(rgb(c.pop_hover)))
+                        .child(badge_el)
+                        .child(
+                            label(title)
+                                .text_size(px(13.2))
+                                .when(desc.is_empty(), |s| s.flex_1()),
+                        )
+                        .when(!desc.is_empty(), |s| {
+                            s.child(
+                                label(desc)
+                                    .flex_1()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(c.muted)),
+                            )
+                        })
+                        .when(!right_text.is_empty(), |s| {
+                            s.child(
+                                label(right_text)
+                                    .flex_shrink_0()
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(right_accent.unwrap_or(c.muted)))
+                                    .rounded(px(6.))
+                                    .px(px(6.))
+                                    .py(px(2.))
+                                    .bg(if let Some(col_hex) = right_accent {
+                                        rgba((col_hex << 8) | 0x22)
+                                    } else {
+                                        rgb(c.pop_border)
+                                    }),
+                            )
+                        })
+                        .into_any_element()
+                };
+                macro_rules! push_add {
+                    ($icon:expr, $tint:expr, $title:expr, $desc:expr, $right:expr, $right_accent:expr, $action:expr) => {{
+                        let num = children.len();
+                        let index = self.menu_keys.callbacks.borrow().len();
+                        let action: MenuAction = Rc::new($action);
+                        self.menu_keys
+                            .callbacks
+                            .borrow_mut()
+                            .push((num, Rc::clone(&action)));
+                        let selected = self.menu_keys.selected == Some(index);
+                        children.push(add_row(
+                            num,
+                            selected,
+                            $icon,
+                            $tint,
+                            ($title).to_string(),
+                            ($desc).to_string(),
+                            ($right).to_string(),
+                            $right_accent,
+                            action,
+                            cx,
+                        ));
+                        total += 36.;
+                    }};
+                }
+
+                // Section 1: Add (Добавить)
                 heading!(tr("Add"));
-                item!(
+                push_add!(
                     "paperclip",
-                    tr("Add files…"),
-                    "Ctrl+U",
-                    |t, w, cx| t.picker(false, w, cx),
-                    tr("Attach files to this message")
+                    None,
+                    tr("Файлы и папки"),
+                    tr("Прикрепите файлы к сообщению"),
+                    self.hint("Ctrl+U"),
+                    None,
+                    |t, w, cx| t.picker(false, w, cx)
                 );
-                item!(
-                    "git-branch",
-                    "Cascade",
-                    "",
-                    |t, w, cx| t.open_hud_solver("cascade", w, cx),
-                    tr("Escalate automatically based on tests")
-                );
-                item!(
-                    "list-checks",
-                    "Best-of-3",
-                    "",
-                    |t, w, cx| t.open_hud_solver("best-of-3", w, cx),
-                    tr("Choose the best of 3 attempts")
+                let plan_on = self.chat().planning == Some(true);
+                push_add!(
+                    if plan_on { "check" } else { "list-checks" },
+                    plan_on.then_some(c.good),
+                    tr("Режим планирования"),
+                    if plan_on {
+                        tr("Выключить режим «План»")
+                    } else {
+                        tr("Спланируйте изменения перед выполнением")
+                    },
+                    if plan_on {
+                        format!("{} · {}", tr("Вкл"), self.hint("Shift+Tab"))
+                    } else {
+                        self.hint("Shift+Tab")
+                    },
+                    plan_on.then_some(c.good),
+                    |t, w, cx| t.toggle_planning(w, cx)
                 );
                 if self.session.stored() {
-                    item!(
+                    let goal_active = self.chat().goal.is_some();
+                    push_add!(
                         "target",
-                        tr("Goal"),
-                        "",
-                        |t, w, cx| t.show_modal(Modal::Goal, w, cx),
-                        tr("Set a goal to work toward")
+                        goal_active.then_some(0x3b82f6),
+                        tr("Цель"),
+                        tr("Поставьте цель, к которой будете двигаться"),
+                        if goal_active { tr("Активно") } else { "" },
+                        goal_active.then_some(0x3b82f6),
+                        |t, w, cx| t.show_modal(Modal::Goal, w, cx)
                     );
                 }
-                item!(
-                    if self.chat().planning == Some(true) {
-                        "check"
-                    } else {
-                        "list-checks"
-                    },
-                    tr("Plan mode"),
-                    "Shift+Tab",
-                    |t, w, cx| t.toggle_planning(w, cx),
-                    tr("Plan changes before making them")
+                push_add!(
+                    "git-branch",
+                    None,
+                    "Cascade",
+                    tr("Автоэскалация по тесту"),
+                    "",
+                    None,
+                    |t, w, cx| t.open_hud_solver("cascade", w, cx)
+                );
+                push_add!(
+                    "layers",
+                    None,
+                    "Best-of-3",
+                    tr("3 попытки с выбором лучшей"),
+                    "",
+                    None,
+                    |t, w, cx| t.open_hud_solver("best-of-3", w, cx)
                 );
                 if self.session.can_side_chat() {
-                    item!(
+                    push_add!(
                         "messages-square",
-                        tr("Open side chat"),
-                        "Ctrl+Alt+S",
-                        |t, w, cx| t.show_side_chat(false, w, cx),
-                        tr("Ask a follow-up in the side panel")
+                        None,
+                        tr("Открыть дополнительный чат"),
+                        tr("Задайте уточнение в боковой панели"),
+                        self.hint("Ctrl+Alt+S"),
+                        None,
+                        |t, w, cx| t.show_side_chat(false, w, cx)
                     );
                 }
-                item!("folder-open", tr("Browse project files"), "", |t, w, cx| t
-                    .open_panel(Panel::Files, w, cx));
                 if self.browser.current().is_some_and(|t| !t.url.is_empty()) {
-                    item!("globe", tr("Add current URL"), "", |t, w, cx| t
-                        .attach_url(w, cx));
+                    push_add!(
+                        "globe",
+                        None,
+                        tr("Добавить текущий URL"),
+                        "",
+                        "",
+                        None,
+                        |t, w, cx| t.attach_url(w, cx)
+                    );
                 }
-                heading!(tr("Plugins"));
-                item!(
+
+                // Section 2: Plugins & MCP (Плагины)
+                let extra_servers: Vec<_> = self
+                    .session
+                    .extensions
+                    .servers
+                    .iter()
+                    .filter(|srv| {
+                        !self
+                            .session
+                            .plugins
+                            .iter()
+                            .any(|p| p.name.eq_ignore_ascii_case(&srv.name))
+                    })
+                    .collect();
+                let has_plugins = !self.session.plugins.is_empty()
+                    || !self.session.catalog.apps.is_empty()
+                    || !extra_servers.is_empty();
+                bar!();
+                heading!(tr("Плагины"));
+                if has_plugins {
+                    // Prioritize context-mode first, then remaining plugins and apps
+                    let mut ordered_plugins: Vec<_> = self
+                        .session
+                        .plugins
+                        .iter()
+                        .chain(&self.session.catalog.apps)
+                        .collect();
+                    ordered_plugins.sort_by_key(|m| {
+                        let is_ctx = m.name.eq_ignore_ascii_case("context-mode");
+                        (!is_ctx, m.name.to_lowercase())
+                    });
+                    for plug in ordered_plugins {
+                        let pname = plug.name.clone();
+                        let ppath = plug.path.clone();
+                        let attached = self
+                            .chat()
+                            .draft
+                            .skills
+                            .iter()
+                            .any(|(_, p)| p == &ppath);
+                        let tint = plug.brand_color.or_else(|| {
+                            plug.name
+                                .eq_ignore_ascii_case("context-mode")
+                                .then_some(0xf59e0b)
+                        });
+                        let right = if attached {
+                            "✓".to_owned()
+                        } else if plug.path.starts_with("app://") {
+                            tr("Приложения").to_owned()
+                        } else {
+                            String::new()
+                        };
+                        push_add!(
+                            integrations::plugin_icon(&plug.name),
+                            tint,
+                            plug.name,
+                            plug.description,
+                            right,
+                            attached.then_some(c.good),
+                            move |t, w, cx| t.insert_plugin_or_mcp(&pname, &ppath, w, cx)
+                        );
+                    }
+                    for srv in extra_servers {
+                        let sname = srv.name.clone();
+                        let spath = format!("mcp://{}", srv.name);
+                        let tool_desc = if srv.tools.is_empty() {
+                            tr(&srv.runtime).to_owned()
+                        } else {
+                            format!("{} · {} tools", tr(&srv.runtime), srv.tools.len())
+                        };
+                        let connected = srv.runtime == "Connected";
+                        push_add!(
+                            "mcp-badge",
+                            Some(MCP_ACCENT),
+                            srv.name,
+                            tool_desc,
+                            "MCP",
+                            Some(if connected { c.good } else { MCP_ACCENT }),
+                            move |t, w, cx| t.insert_plugin_or_mcp(&sname, &spath, w, cx)
+                        );
+                    }
+                }
+                push_add!(
                     "puzzle",
-                    tr("Приложения и плагины"),
+                    None,
+                    tr("Управление плагинами…"),
                     "",
-                    |t, w, cx| t.show_modal(Modal::Plugins, w, cx)
+                    "",
+                    None,
+                    |t, w, cx| t.open_integrations_page(settings::Page::Plugins, w, cx)
                 );
-                item!("blocks", tr("Skills"), "", |t, w, cx| t.show_modal(
-                    Modal::Skills,
-                    w,
-                    cx
-                ));
+
+                // Section 3: Skills (Скиллы)
+                bar!();
+                heading!(tr("Скиллы"));
+                let mut ordered_skills: Vec<_> = self.session.skills.iter().collect();
+                ordered_skills.sort_by_key(|sk| {
+                    let scope = self
+                        .session
+                        .extensions
+                        .skills
+                        .iter()
+                        .find(|inst| inst.path == sk.path)
+                        .map(|inst| inst.source.as_str())
+                        .unwrap_or("Personal");
+                    let rank = match scope {
+                        "Project" => 0u8,
+                        "Personal" => 1,
+                        "Plugin" => 2,
+                        _ => 3,
+                    };
+                    (rank, sk.name.to_lowercase())
+                });
+                for skill in ordered_skills {
+                    let sname = skill.name.clone();
+                    let spath = skill.path.clone();
+                    let attached = self
+                        .chat()
+                        .draft
+                        .skills
+                        .iter()
+                        .any(|(_, p)| p == &spath);
+                    let badge_txt = if attached {
+                        format!("✓ ${}", skill.name)
+                    } else {
+                        format!("${}", skill.name)
+                    };
+                    push_add!(
+                        "blocks",
+                        Some(c.purple),
+                        skill.name,
+                        skill.description,
+                        badge_txt,
+                        attached.then_some(c.good),
+                        move |t, w, cx| t.insert_skill_token(&sname, &spath, w, cx)
+                    );
+                }
+                push_add!(
+                    "blocks",
+                    None,
+                    tr("Управление скиллами…"),
+                    "",
+                    "",
+                    None,
+                    |t, w, cx| t.open_integrations_page(settings::Page::Skills, w, cx)
+                );
             }
             Menu::Location => {
                 heading!(tr("Where should this chat run?"));
@@ -1823,9 +2077,12 @@ impl Desktop {
             }
         }
         let max_h = if let Some(anchor) = add.or_else(|| {
-            (menu == Menu::ComposerAccess).then(|| self.composer_access_bounds.get()).flatten()
+            (menu == Menu::ComposerAccess)
+                .then(|| self.composer_access_bounds.get())
+                .flatten()
         }) {
-            total.min(320.).min((f32::from(anchor.top()) - 16.).max(0.))
+            let cap = if menu == Menu::Add { 380. } else { 320. };
+            total.min(cap).min((f32::from(anchor.top()) - 16.).max(0.))
         } else {
             total.min(height - 26.)
         };
@@ -1838,9 +2095,18 @@ impl Desktop {
         };
         let enter = self.motion.menu_opacity;
         let dy = if y < self.menu_xy.1 { 5. } else { -5. };
-        col()
+        let is_add = menu == Menu::Add;
+        let pop_border = if is_add {
+            rgba(if self.prefs().light {
+                0x00000018
+            } else {
+                0xffffff1c
+            })
+        } else {
+            rgb(c.pop_border)
+        };
+        let mut popup = col()
             .id("popup-menu")
-            .track_scroll(&self.menu_keys.scroll)
             .opacity(enter)
             .when(matches!(menu, Menu::Add | Menu::ComposerAccess), |popup| {
                 popup.relative().top(px(5. * (1. - enter)))
@@ -1850,17 +2116,15 @@ impl Desktop {
             })
             .w(px(menu_w))
             .max_h(px(max_h))
-            .overflow_y_scroll()
-            .rounded(px(14.))
+            .rounded(px(if is_add { 16. } else { 14. }))
             .border_1()
-            .border_color(rgb(c.pop_border))
+            .border_color(pop_border)
             .bg(rgb(c.pop))
-            .p(px(5.))
+            .p(px(if is_add { 6. } else { 5. }))
             .shadow_lg()
             .text_size(px(13.4))
             .text_color(rgb(c.fg))
             .when(self.menu.is_some(), |popup| popup.occlude())
-            .children(children)
             .on_mouse_down_out(cx.listener(move |t, event: &MouseDownEvent, _, cx| {
                 if t.menu.is_none() {
                     return;
@@ -1875,6 +2139,34 @@ impl Desktop {
                 }
                 t.menu = None;
                 cx.notify()
-            }))
+            }));
+        if is_add {
+            let inner_h = (max_h - 12.).max(40.);
+            popup = popup.child(
+                div()
+                    .relative()
+                    .w_full()
+                    .child(
+                        col()
+                            .id("add-menu-scroll")
+                            .w_full()
+                            .max_h(px(inner_h))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.menu_keys.scroll)
+                            .pr(px(5.))
+                            .children(children),
+                    )
+                    .child(typography::scrollbar(
+                        &self.menu_keys.scroll,
+                        self.prefs().light,
+                    )),
+            );
+        } else {
+            popup = popup
+                .track_scroll(&self.menu_keys.scroll)
+                .overflow_y_scroll()
+                .children(children);
+        }
+        popup
     }
 }

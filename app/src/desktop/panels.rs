@@ -234,6 +234,48 @@ impl Desktop {
             .py(px(12.))
             .gap(px(3.))
             .child(self.mcp_sources(false, c, cx));
+        if !self.session.plugins.is_empty() || !self.session.skills.is_empty() {
+            out = out
+                .child(summary_heading("Плагины и MCP", c).mt(px(11.)))
+                .child(
+                    tile("sources-plugins", cx, |t, w, cx| {
+                        t.open_integrations_page(settings::Page::Plugins, w, cx)
+                    })
+                    .w_full()
+                    .flex_shrink_0()
+                    .h(px(31.))
+                    .px(px(6.))
+                    .gap(px(7.))
+                    .rounded_md()
+                    .hover(move |s| s.bg(rgb(c.hover)))
+                    .child(icon("puzzle", 15., c.subtle))
+                    .child(label(tr("Плагины")).flex_1().text_size(px(13.)))
+                    .child(
+                        label(self.session.plugins.len().to_string())
+                            .text_size(px(12.))
+                            .text_color(rgb(c.muted)),
+                    ),
+                )
+                .child(
+                    tile("sources-skills", cx, |t, w, cx| {
+                        t.open_integrations_page(settings::Page::Skills, w, cx)
+                    })
+                    .w_full()
+                    .flex_shrink_0()
+                    .h(px(31.))
+                    .px(px(6.))
+                    .gap(px(7.))
+                    .rounded_md()
+                    .hover(move |s| s.bg(rgb(c.hover)))
+                    .child(icon("blocks", 15., c.purple))
+                    .child(label(tr("Скиллы")).flex_1().text_size(px(13.)))
+                    .child(
+                        label(self.session.skills.len().to_string())
+                            .text_size(px(12.))
+                            .text_color(rgb(c.muted)),
+                    ),
+                );
+        }
         if !entries.is_empty() {
             out = out.child(summary_heading("Chat sources", c).mt(px(11.)));
         }

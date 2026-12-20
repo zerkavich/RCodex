@@ -506,7 +506,63 @@ impl Desktop {
                                     .text_size(px(12. * z))
                                     .text_color(rgb(c.dim)),
                             ),
-                    ),
+                    )
+                    .child({
+                        let count = self.session.plugins.len()
+                            + self.session.catalog.apps.len()
+                            + self
+                                .session
+                                .extensions
+                                .servers
+                                .iter()
+                                .filter(|srv| {
+                                    !self
+                                        .session
+                                        .plugins
+                                        .iter()
+                                        .any(|p| p.name.eq_ignore_ascii_case(&srv.name))
+                                })
+                                .count();
+                        tile("sidebar-plugins", cx, |t, w, cx| {
+                            t.open_integrations_page(settings::Page::Plugins, w, cx)
+                        })
+                        .gap(px(9.))
+                        .px(px(8.))
+                        .h(px(31. * z))
+                        .rounded(px(10.))
+                        .hover(move |s| s.bg(c.chrome_hover()).text_color(rgb(c.fg)))
+                        .child(icon("puzzle", 15., c.subtle))
+                        .child(tr("Плагины"))
+                        .child(space())
+                        .when(count > 0, |s| {
+                            s.child(
+                                label(count.to_string())
+                                    .text_size(px(12. * z))
+                                    .text_color(rgb(c.dim)),
+                            )
+                        })
+                    })
+                    .child({
+                        let count = self.session.skills.len();
+                        tile("sidebar-skills", cx, |t, w, cx| {
+                            t.open_integrations_page(settings::Page::Skills, w, cx)
+                        })
+                        .gap(px(9.))
+                        .px(px(8.))
+                        .h(px(31. * z))
+                        .rounded(px(10.))
+                        .hover(move |s| s.bg(c.chrome_hover()).text_color(rgb(c.fg)))
+                        .child(icon("blocks", 15., c.subtle))
+                        .child(tr("Скиллы"))
+                        .child(space())
+                        .when(count > 0, |s| {
+                            s.child(
+                                label(count.to_string())
+                                    .text_size(px(12. * z))
+                                    .text_color(rgb(c.dim)),
+                            )
+                        })
+                    }),
             );
         let mut scroll = col()
             .id("sidebar-scroll")

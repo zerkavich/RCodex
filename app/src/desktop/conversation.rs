@@ -1701,7 +1701,20 @@ impl Desktop {
                     ),
                 )
             }
-            for (i, (name, _)) in chat.draft.skills.iter().enumerate() {
+            for (i, (name, path)) in chat.draft.skills.iter().enumerate() {
+                let is_plugin = path.starts_with("plugin://") || path.starts_with("app://");
+                let (chip_icon, chip_color, prefix) = if is_plugin {
+                    let tint = self
+                        .session
+                        .plugins
+                        .iter()
+                        .find(|p| p.path == *path)
+                        .and_then(|p| p.brand_color)
+                        .unwrap_or(MCP_ACCENT);
+                    (integrations::plugin_icon(name), tint, "@")
+                } else {
+                    ("blocks", c.purple, "$")
+                };
                 files = files.child(
                     tile(("skill", i), cx, move |t, _, _| {
                         t.session.chat_mut().draft.skills.remove(i);
@@ -1712,8 +1725,8 @@ impl Desktop {
                     .bg(rgb(c.raised))
                     .px(px(8.))
                     .gap(px(7.))
-                    .child(icon("blocks", 13., c.purple))
-                    .child(label(name.clone()).text_size(px(12.)))
+                    .child(icon(chip_icon, 13., chip_color))
+                    .child(label(format!("{prefix}{name}")).text_size(px(12.)))
                     .child(icon("x", 13., c.muted)),
                 )
             }
@@ -1792,7 +1805,30 @@ impl Desktop {
                     .on_click(cx.listener(|t, e: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         t.click_xy = (e.position().x.into(), e.position().y.into());
+                        let opening = t.menu != Some(Menu::Add);
                         t.popup(Menu::Add);
+                        if opening && !t.session.client.is_fixture() {
+                            if t.session.plugins.is_empty() && t.session.skills.is_empty() {
+                                t.session.merge_local_extensions();
+                            }
+                            if t.session.ready {
+                                if t.session.extensions.skills.is_empty()
+                                    && !t.session.catalog.loading_skills
+                                {
+                                    t.session.skills();
+                                }
+                                if t.session.plugins.is_empty()
+                                    && !t.session.catalog.loading_plugins
+                                {
+                                    t.session.plugins();
+                                }
+                                if t.session.extensions.servers.is_empty()
+                                    && !t.session.extensions.reading
+                                {
+                                    t.session.server_status();
+                                }
+                            }
+                        }
                         cx.notify();
                     }))
                     .size(px(26.))

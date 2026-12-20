@@ -62,11 +62,15 @@ pub fn file_name(path: &str) -> String {
 pub fn effort_label(s: &str) -> String {
     use crate::i18n::tr;
     match s {
+        "none" => tr("Ничего").into(),
         "minimal" => tr("Минимальное").into(),
-        "low" => tr("Низкое").into(),
+        "low" => tr("Лёгкое").into(),
         "medium" => tr("Среднее").into(),
         "high" => tr("Высокое").into(),
-        "xhigh" | "persistent" | "max" => tr("Max").into(),
+        "xhigh" => tr("Очень высокое").into(),
+        "max" => "Max".into(),
+        "ultra" => "Ultra".into(),
+        "persistent" => "Persistent".into(),
         "" => tr("По умолчанию").into(),
         s => {
             let mut c = s.chars();
@@ -342,11 +346,16 @@ impl Model {
             } else {
                 s(v, "displayName").into()
             },
-            efforts: list(v, "supportedReasoningEfforts")
-                .iter()
-                .map(|a| s(a, "reasoningEffort").to_owned())
-                .collect(),
-            default_effort: s(v, "defaultReasoningEffort").into(),
+            efforts: {
+                let mut seen = HashSet::new();
+                list(v, "supportedReasoningEfforts")
+                    .iter()
+                    .map(|a| s(a, "reasoningEffort").trim())
+                    .filter(|effort| !effort.is_empty() && seen.insert(*effort))
+                    .map(str::to_owned)
+                    .collect()
+            },
+            default_effort: s(v, "defaultReasoningEffort").trim().into(),
             is_default: v["isDefault"] == true,
         }
     }

@@ -98,21 +98,38 @@ fn note(value: impl Into<String>, c: Colors) -> Div {
         .child(value.into())
 }
 fn badge(symbol: &'static str, c: Colors) -> Div {
+    colored_badge(symbol, None, c)
+}
+fn colored_badge(symbol: &'static str, tint: Option<u32>, c: Colors) -> Div {
+    let (bg, fg) = if let Some(color) = tint {
+        (rgba((color << 8) | 0x24), color)
+    } else {
+        (rgb(c.raised), c.subtle)
+    };
     row()
         .justify_center()
-        .bg(rgb(c.raised))
+        .bg(bg)
         .size(px(34.))
         .rounded(px(10.))
         .flex_shrink_0()
-        .child(icon(symbol, 17., c.subtle))
+        .child(icon(symbol, 17., fg))
 }
 fn title(name: &str, summary: &str, symbol: &'static str, c: Colors) -> Div {
+    colored_title(name, summary, symbol, None, c)
+}
+fn colored_title(
+    name: &str,
+    summary: &str,
+    symbol: &'static str,
+    tint: Option<u32>,
+    c: Colors,
+) -> Div {
     row()
         .w_full()
         .py(px(5.))
         .gap(px(11.))
         .flex_shrink_0()
-        .child(badge(symbol, c))
+        .child(colored_badge(symbol, tint, c))
         .child(
             col()
                 .flex_1()
@@ -164,6 +181,7 @@ fn path_row(path: &str, c: Colors, cx: &mut Cx) -> Div {
 }
 struct Item<'a> {
     symbol: &'static str,
+    tint: Option<u32>,
     heading: &'a str,
     body: &'a str,
     path: &'a str,
@@ -174,6 +192,7 @@ struct Item<'a> {
 fn item(index: usize, entry: Item<'_>, c: Colors, cx: &mut Cx) -> Tile {
     let Item {
         symbol,
+        tint,
         heading,
         body,
         path,
@@ -200,7 +219,7 @@ fn item(index: usize, entry: Item<'_>, c: Colors, cx: &mut Cx) -> Tile {
     .rounded(px(12.))
     .gap(px(12.))
     .hover(move |s| s.bg(rgb(c.hover)))
-    .child(badge(symbol, c))
+    .child(colored_badge(symbol, tint, c))
     .child(
         col()
             .flex_1()
@@ -229,12 +248,12 @@ fn item(index: usize, entry: Item<'_>, c: Colors, cx: &mut Cx) -> Tile {
             .text_size(px(12.5))
             .hover(move |v| v.text_color(rgb(c.fg)).opacity(0.82))
             .child(icon("plus", 13., c.subtle))
-            .child("Use"),
+            .child(tr("Использовать")),
         )
     })
     .when(!enabled, |s| {
         s.child(
-            label("Disabled")
+            label(tr("Отключён"))
                 .text_size(px(12.))
                 .text_color(rgb(c.muted)),
         )
@@ -284,6 +303,89 @@ impl Desktop {
         });
         true
     }
+    pub(super) fn open_integrations_page(&mut self, page: Page, w: &mut Win, cx: &mut Cx) {
+        self.show_modal(Modal::Settings, w, cx);
+        self.select_page(page, cx);
+    }
+    pub(super) fn insert_skill_token(
+        &mut self,
+        name: &str,
+        path: &str,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        let valid = self
+            .session
+            .skills
+            .iter()
+            .any(|m| m.name == name && m.path == path);
+        if !valid {
+            return;
+        }
+        let token = format!("${name}");
+        let chat = self.session.chat_mut();
+        if !chat.draft.skills.iter().any(|v| v.1 == path) {
+            chat.draft.skills.push((name.to_owned(), path.to_owned()));
+        }
+        if !chat.draft.text.split_whitespace().any(|w| w == token) {
+            if !chat.draft.text.is_empty() && !chat.draft.text.ends_with([' ', '\n', '\t']) {
+                chat.draft.text.push(' ');
+            }
+            chat.draft.text.push_str(&token);
+            chat.draft.text.push(' ');
+            chat.draft_version += 1;
+        }
+        if self.panel.is_some() && self.last_bounds.0 < 700. {
+            self.close_panel(w, cx);
+        }
+        self.web_zoom = false;
+        self.sync_editor(w, cx);
+        self.dismiss(w, cx);
+    }
+    pub(super) fn insert_plugin_or_mcp(
+        &mut self,
+        name: &str,
+        path: &str,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        let is_mcp = path.starts_with("mcp://");
+        let valid = if is_mcp {
+            self.session
+                .extensions
+                .servers
+                .iter()
+                .any(|s| s.name == name)
+        } else {
+            self.session
+                .plugins
+                .iter()
+                .chain(&self.session.catalog.apps)
+                .any(|m| m.name == name && m.path == path)
+        };
+        if !valid {
+            return;
+        }
+        let token = format!("@{name}");
+        let chat = self.session.chat_mut();
+        if !is_mcp && !chat.draft.skills.iter().any(|v| v.1 == path) {
+            chat.draft.skills.push((name.to_owned(), path.to_owned()));
+        }
+        if !chat.draft.text.contains(&token) {
+            if !chat.draft.text.is_empty() && !chat.draft.text.ends_with([' ', '\n', '\t']) {
+                chat.draft.text.push(' ');
+            }
+            chat.draft.text.push_str(&token);
+            chat.draft.text.push(' ');
+            chat.draft_version += 1;
+        }
+        if self.panel.is_some() && self.last_bounds.0 < 700. {
+            self.close_panel(w, cx);
+        }
+        self.web_zoom = false;
+        self.sync_editor(w, cx);
+        self.dismiss(w, cx);
+    }
     pub(super) fn mention(
         &mut self,
         name: &str,
@@ -299,7 +401,7 @@ impl Desktop {
                 .chain(&self.session.catalog.apps)
                 .any(|m| m.name == name && m.path == path)
         } else {
-            self.session.extensions.cwd == self.cwd()
+            (self.session.extensions.cwd == self.cwd() || self.session.extensions.cwd.is_empty())
                 && self
                     .session
                     .skills
@@ -683,7 +785,13 @@ impl Desktop {
             .w_full()
             .gap(px(10.))
             .flex_shrink_0()
-            .child(title(&name, &subtitle, "puzzle", c))
+            .child(colored_title(
+                &name,
+                &subtitle,
+                plugin_icon(&name),
+                p.brand_color,
+                c,
+            ))
             .child(div().text_size(px(14.)).line_height(px(21.)).child(
                 if p.description.is_empty() {
                     info.description.clone()
@@ -867,7 +975,7 @@ impl Desktop {
                             continue;
                         }
                         if heading {
-                            out = out.child(category(scope, c));
+                            out = out.child(category(tr(scope), c));
                             heading = false
                         }
                         let caption = if skill.title.is_empty() {
@@ -879,6 +987,7 @@ impl Desktop {
                             count,
                             Item {
                                 symbol: "blocks",
+                                tint: None,
                                 heading: caption,
                                 body: &one_line(&skill.detail, 170),
                                 path: &skill.path,
@@ -905,14 +1014,19 @@ impl Desktop {
                             continue;
                         }
                         if heading {
-                            out = out.child(category(group, c));
+                            out = out.child(category(tr(group), c));
                             heading = false
                         }
                         let plugin = m.path.starts_with("plugin://");
                         out = out.child(item(
                             count,
                             Item {
-                                symbol: if plugin { "puzzle" } else { "layout-grid" },
+                                symbol: if plugin {
+                                    plugin_icon(&m.name)
+                                } else {
+                                    "layout-grid"
+                                },
+                                tint: m.brand_color,
                                 heading: &m.name,
                                 body: &m.description,
                                 path: &m.path,
@@ -1051,20 +1165,36 @@ impl Desktop {
             _ => {}
         }
         if loading {
-            out = out.child(note("Loading…", c).mt(px(14.)))
+            out = out.child(note(tr("Loading…"), c).mt(px(14.)))
         } else if count == 0 {
             let message = if !query.is_empty() {
-                "No results"
+                tr("No results")
             } else if page == Page::Mcp {
-                "No MCP servers connected"
+                tr("No MCP servers connected")
             } else if page == Page::Plugins {
-                "No apps or plugins enabled"
+                tr("No apps or plugins enabled")
             } else {
-                "No skills found"
+                tr("No skills found")
             };
             out = out.child(note(message, c).mt(px(24.)))
         }
         out
+    }
+}
+
+pub(super) fn plugin_icon(name: &str) -> &'static str {
+    match name.to_ascii_lowercase().as_str() {
+        "context-mode" => "mcp-badge",
+        "browser" | "chrome" => "globe",
+        "computer use" | "computer-use" => "monitor",
+        "visualize" => "sparkles",
+        "plan" => "list-checks",
+        "documents" | "pdf" | "latex" => "file-text",
+        "spreadsheets" => "table",
+        "presentations" => "layout-grid",
+        "template creator" | "template-creator" => "blocks",
+        "deep research" | "deep-research" => "search",
+        _ => "puzzle",
     }
 }
 

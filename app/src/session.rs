@@ -163,6 +163,11 @@ impl Session {
         self.sections(false);
         self.projects();
         self.index(false, false);
+        if !self.client.is_fixture() {
+            self.skills();
+            self.plugins();
+            self.server_status();
+        }
     }
     pub fn with_client(client: Client, prefs: Settings) -> Self {
         let mut session = Self {
@@ -216,6 +221,9 @@ impl Session {
             seq: 0,
         };
         session.new_chat(String::new());
+        if !session.client.is_fixture() {
+            session.merge_local_extensions();
+        }
         session
     }
     pub fn profile(&self) -> Profile {

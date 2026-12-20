@@ -24,8 +24,12 @@ fn name(model: &str) -> &str {
     model.strip_prefix("GPT-").unwrap_or(model)
 }
 
-fn is_ultra_effort(effort: &str) -> bool {
-    matches!(effort, "ultra" | "xhigh" | "max" | "persistent")
+pub(crate) fn is_ultra_effort(effort: &str) -> bool {
+    effort == "ultra"
+}
+
+pub(crate) fn should_show_reset(model: &Model, selected_effort: &str) -> bool {
+    !model.default_effort.is_empty() && selected_effort != model.default_effort
 }
 
 // 1:1 specs from official Codex Desktop (DesktopReasoning-VE8IAr, Track-eoFI82, ThumbScale-Hvw8Fr, eN=32/28)
@@ -34,13 +38,16 @@ const SLIDER_HEIGHT: f32 = 32.;
 const TRACK_HEIGHT: f32 = 24.;
 const TRACK_RADIUS: f32 = TRACK_HEIGHT / 2.;
 const THUMB_REST: f32 = 28.;
+const THUMB_EXPANDED: f32 = 32.;
 const THUMB_INSET: f32 = THUMB_REST / 2.;
+const TRACK_PAD_X: f32 = (THUMB_EXPANDED - THUMB_REST) / 2.;
 const BLUE_FILL: u32 = 0x0285ff;
 const PURPLE_ULTRA: u32 = 0x924ff7;
 
 fn ratio_at(track: Bounds<Pixels>, x: Pixels) -> f32 {
-    let travel = (f32::from(track.size.width) - THUMB_REST).max(1.);
-    ((f32::from(x - track.left()) - THUMB_INSET) / travel).clamp(0., 1.)
+    let inner_w = (f32::from(track.size.width) - TRACK_PAD_X * 2.).max(THUMB_REST);
+    let travel = (inner_w - THUMB_REST).max(1.);
+    ((f32::from(x - track.left()) - TRACK_PAD_X - THUMB_INSET) / travel).clamp(0., 1.)
 }
 
 fn step_for_ratio(ratio: f32, count: usize) -> usize {
@@ -311,7 +318,9 @@ impl Desktop {
         let model = self.session.model();
         let model_list = menu == Menu::ReasoningModels;
         let enter = self.motion.menu_opacity;
-        let c = Colors::new(false);
+        let light = self.prefs().light;
+        let c = self.colors();
+        let card_border = rgba(if light { 0x00000018 } else { 0xffffff1c });
         let mut card = col()
             .id("reasoning-card")
             .relative()
@@ -319,22 +328,18 @@ impl Desktop {
             .opacity(enter)
             .w(px(CARD_WIDTH))
             .max_h(px((f32::from(w.viewport_size().height) - 55.)
-                .clamp(140., if model_list { 260. } else { 320. })))
-            .overflow_y_scroll()
-            .when(model_list, |card| {
-                card.track_scroll(&self.reasoning_picker.models_scroll)
-            })
+                .clamp(140., if model_list { 280. } else { 320. })))
             .when(self.menu.is_some(), |card| card.occlude())
             .rounded(px(18.))
             .bg(rgb(c.pop))
             .border_1()
-            .border_color(rgb(c.pop_border))
+            .border_color(card_border)
             .text_color(rgb(c.fg))
             .shadow_lg()
             .px(px(if model_list { 6. } else { 12. }))
             .pt(px(if model_list { 6. } else { 10. }))
             .pb(px(if model_list { 6. } else { 12. }))
-            .gap(px(if model_list { 4. } else { 0. }))
+            .gap(px(if model_list { 2. } else { 0. }))
             .on_mouse_down_out(cx.listener(|t, event: &MouseDownEvent, _, cx| {
                 if t.menu.is_none() {
                     return;
@@ -357,36 +362,66 @@ impl Desktop {
                     t.menu = Some(Menu::Reasoning)
                 })
                 .gap(px(6.))
-                .h(px(26.))
+                .h(px(28.))
                 .flex_shrink_0()
-                .px(px(6.))
+                .px(px(7.))
                 .text_size(px(12.5))
-                .rounded(px(7.))
-                .hover(move |s| s.bg(rgb(c.pop_hover)))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(rgb(c.subtle))
+                .rounded(px(8.))
+                .hover(move |s| s.bg(rgb(c.pop_hover)).text_color(rgb(c.fg)))
                 .child(icon("chevron-left", 14., c.muted))
-                .child(tr("Models")),
+                .child(tr("Выбрать модель")),
             );
+            let mut list_scroll = col()
+                .id("reasoning-models-scroll")
+                .w_full()
+                .max_h(px(228.))
+                .overflow_y_scroll()
+                .track_scroll(&self.reasoning_picker.models_scroll)
+                .gap(px(2.))
+                .pr(px(4.));
             for (index, model) in self.session.models.iter().enumerate() {
-                card = card.child(
+                let is_active = model.id == self.chat().info.model;
+                list_scroll = list_scroll.child(
                     tile(("reasoning-model-choice", index), cx, move |t, _, _| {
                         t.select_picker_model(index)
                     })
-                    .h(px(26.))
+                    .h(px(30.))
                     .flex_shrink_0()
-                    .px(px(6.))
+                    .px(px(8.))
                     .gap(px(6.))
-                    .text_size(px(12.5))
+                    .text_size(px(13.))
                     .rounded(px(8.))
                     .when(index == self.reasoning_picker.selected, |s| {
                         s.bg(rgb(c.pop_hover))
                     })
                     .hover(move |s| s.bg(rgb(c.pop_hover)))
-                    .child(label(name(&model.label).to_owned()).flex_1())
-                    .when(model.id == self.chat().info.model, |s| {
-                        s.child(icon("check", 13., 0x60a5fa))
+                    .child(
+                        label(name(&model.label).to_owned())
+                            .flex_1()
+                            .when(is_active, |s| s.font_weight(FontWeight::SEMIBOLD)),
+                    )
+                    .when(model.is_default && !is_active, |s| {
+                        s.child(
+                            label(tr("По умолчанию"))
+                                .flex_shrink_0()
+                                .text_size(px(11.))
+                                .text_color(rgb(c.muted)),
+                        )
+                    })
+                    .when(is_active, |s| {
+                        s.child(icon("check", 14., BLUE_FILL))
                     }),
                 );
             }
+            card = card.child(
+                div()
+                    .relative()
+                    .w_full()
+                    .child(list_scroll)
+                    .child(typography::scrollbar(&self.reasoning_picker.models_scroll, light)),
+            );
         } else {
             let effort = locked.map_or(self.chat().info.effort.as_str(), |(_, effort)| effort);
             let model_name = model
@@ -405,7 +440,7 @@ impl Desktop {
             let can_choose = locked.is_none() && !self.session.models.is_empty();
             let ultra_selected = is_ultra_effort(selected);
             let ultra_blend = self.motion.effort_ultra_blend;
-            let header_effort_color = animation::lerp_rgb(0x79b8ff, PURPLE_ULTRA, ultra_blend);
+            let header_effort_color = animation::lerp_rgb(c.fg, PURPLE_ULTRA, ultra_blend);
             let effort_label = label(effort_label(selected))
                 .text_size(px(16.))
                 .line_height(px(24.))
@@ -443,7 +478,9 @@ impl Desktop {
             } else {
                 header_content.into_any_element()
             });
-            if let Some(model) = model.filter(|_| locked.is_none()) {
+            if let Some(model) = model
+                .filter(|m| locked.is_none() && should_show_reset(m, selected))
+            {
                 let reset = model.default_effort.clone();
                 header = header.child(
                     tile("reasoning-reset", cx, move |t, _, _| {
@@ -456,24 +493,13 @@ impl Desktop {
                     .size(px(26.))
                     .justify_center()
                     .rounded(px(7.))
-                    .aria_label(tr("Reset"))
+                    .aria_label(tr("Сбросить настройки"))
+                    .tooltip(|w, cx| Tooltip::new(tr("Сбросить настройки")).build(w, cx))
                     .hover(move |s| s.bg(rgb(c.pop_hover)))
                     .child(icon("rotate-ccw", 15., c.muted)),
                 );
             }
             card = card.child(header);
-            if ultra_selected {
-                card = card.child(
-                    row()
-                        .w_full()
-                        .justify_center()
-                        .mt(px(6.))
-                        .mb(px(2.))
-                        .text_size(px(13.))
-                        .text_color(rgb(c.muted))
-                        .child(tr("Быстрее расходует лимит")),
-                );
-            }
             if let Some(model) = model.filter(|m| locked.is_none() && !m.efforts.is_empty()) {
                 let track = self.reasoning_picker.track.clone();
                 let count = model.efforts.len();
@@ -488,7 +514,7 @@ impl Desktop {
                     div()
                         .id("reasoning-slider")
                         .relative()
-                        .mt(px(if ultra_selected { 8. } else { 10. }))
+                        .mt(px(10.))
                         .h(px(SLIDER_HEIGHT))
                         .cursor_pointer()
                         .aria_label(tr("Reasoning effort"))
@@ -536,33 +562,36 @@ impl Desktop {
                                     track.set(Some(bounds));
                                     let track_top =
                                         bounds.top() + px((SLIDER_HEIGHT - TRACK_HEIGHT) / 2.);
+                                    let track_left = bounds.left() + px(TRACK_PAD_X);
+                                    let track_w = (bounds.size.width - px(TRACK_PAD_X * 2.))
+                                        .max(px(THUMB_REST));
                                     let track_bounds = Bounds::new(
-                                        point(bounds.left(), track_top),
-                                        size(bounds.size.width, px(TRACK_HEIGHT)),
+                                        point(track_left, track_top),
+                                        size(track_w, px(TRACK_HEIGHT)),
                                     );
-                                    let travel = (bounds.size.width - px(THUMB_REST)).max(px(1.));
-                                    let end = bounds.left() + px(THUMB_INSET) + travel * ratio;
-                                    let fill_w = (end - bounds.left() + px(TRACK_RADIUS))
-                                        .clamp(px(TRACK_HEIGHT), bounds.size.width);
+                                    let travel = (track_w - px(THUMB_REST)).max(px(1.));
+                                    let end = track_left + px(THUMB_INSET) + travel * ratio;
+                                    let fill_w = (end - track_left + px(TRACK_RADIUS))
+                                        .clamp(px(TRACK_HEIGHT), track_w);
 
-                                    // Unfilled track capsule (24px tall, 12px radius, subtle 10% white bg + 0.5px border)
+                                    // Unfilled track capsule (24px tall, 12px radius)
+                                    let track_bg = rgba(if light { 0x00000014 } else { 0xffffff1a });
+                                    let track_bd = rgba(if light { 0x0000001c } else { 0xffffff22 });
                                     w.paint_quad(gpui::quad(
                                         track_bounds,
                                         px(TRACK_RADIUS),
-                                        rgba(0xffffff1a),
+                                        track_bg,
                                         px(0.5),
-                                        rgba(0xffffff22),
+                                        track_bd,
                                         gpui::BorderStyle::Solid,
                                     ));
 
-                                    // Filled track capsule (#0285ff normal, smoothly blending into blue->purple gradient on Ultra)
+                                    // Filled track capsule: standard #0285ff blue, smoothly blending into #0285ff -> #924ff7 ONLY on Ultra
                                     let fill_bounds = Bounds::new(
                                         track_bounds.origin,
                                         size(fill_w, px(TRACK_HEIGHT)),
                                     );
                                     let fill_bg = if ultra_blend > 0.01 {
-                                        let left_col =
-                                            animation::lerp_rgb(BLUE_FILL, 0x2268f6, ultra_blend);
                                         let right_col = animation::lerp_rgb(
                                             BLUE_FILL,
                                             PURPLE_ULTRA,
@@ -570,7 +599,7 @@ impl Desktop {
                                         );
                                         linear_gradient(
                                             90.,
-                                            linear_color_stop(left_col, 0.),
+                                            linear_color_stop(rgb(BLUE_FILL), 0.),
                                             linear_color_stop(right_col, 1.),
                                         )
                                     } else {
@@ -646,17 +675,19 @@ impl Desktop {
                                         }
                                     }
 
-                                    // 4px step ticks (fade out smoothly when Ultra starfield is active)
+                                    // 4px step ticks (fade out smoothly when Ultra starfield is active; hidden under thumb)
                                     let tick_vis = (1. - ultra_blend).clamp(0., 1.);
                                     if tick_vis > 0.02 {
                                         for i in 0..count {
                                             let dot_ratio =
                                                 i as f32 / count.saturating_sub(1).max(1) as f32;
-                                            let pos = bounds.left()
-                                                + px(THUMB_INSET)
-                                                + travel * dot_ratio;
+                                            let pos = track_left + px(THUMB_INSET) + travel * dot_ratio;
+                                            if (f32::from(pos) - f32::from(end)).abs() < THUMB_INSET - 2. {
+                                                continue;
+                                            }
                                             let filled = dot_ratio <= ratio + 0.01;
-                                            let a = (((if filled { 0.42 } else { 0.36 }) * tick_vis
+                                            let base_rgb = if filled || !light { 0xffffff00 } else { 0x00000000 };
+                                            let a = (((if filled { 0.48 } else { 0.32 }) * tick_vis
                                                 * 255.)
                                                 as u32)
                                                 & 0xff;
@@ -669,14 +700,14 @@ impl Desktop {
                                                         ),
                                                         size(px(4.), px(4.)),
                                                     ),
-                                                    rgba(0xffffff00 | a),
+                                                    rgba(base_rgb | a),
                                                 )
                                                 .corner_radii(px(2.)),
                                             );
                                         }
                                     }
 
-                                    // White circular thumb: 28px resting, expanding smoothly to 32px on hover/press
+                                    // White circular thumb: 28px resting, expanding smoothly to 32px on hover/press without edge clipping
                                     let thumb_d = THUMB_REST * thumb_scale;
                                     let thumb_r = thumb_d / 2.;
                                     let thumb_bounds = Bounds::new(
@@ -688,13 +719,25 @@ impl Desktop {
                                         px(thumb_r),
                                         rgb(0xffffff),
                                         px(0.5),
-                                        rgba(0x0000002a),
+                                        rgba(0x00000033),
                                         gpui::BorderStyle::Solid,
                                     ));
                                 },
                             )
                             .size_full(),
                         ),
+                );
+            }
+            if ultra_selected {
+                card = card.child(
+                    row()
+                        .w_full()
+                        .justify_center()
+                        .mt(px(6.))
+                        .mb(px(1.))
+                        .text_size(px(12.5))
+                        .text_color(rgb(c.muted))
+                        .child(tr("Быстрее расходует лимит")),
                 );
             }
         }
@@ -713,8 +756,14 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{ratio_at, step_at};
+    use super::{is_ultra_effort, ratio_at, should_show_reset, step_at};
+    use crate::{
+        i18n::{self, UiLanguage},
+        model::{Model, effort_label},
+    };
     use gpui::{Bounds, point, px, size};
+    use serde_json::json;
+    use std::collections::HashSet;
 
     #[test]
     fn discrete_positions_snap_and_clamp() {
@@ -728,12 +777,108 @@ mod tests {
 
     #[test]
     fn continuous_drag_ratio_tracks_pointer_smoothly() {
-        let bounds = Bounds::new(point(px(10.), px(0.)), size(px(228.), px(32.)));
-        assert!((ratio_at(bounds, px(24.)) - 0.0).abs() < 1e-4);
-        assert!((ratio_at(bounds, px(124.)) - 0.5).abs() < 1e-4);
-        assert!((ratio_at(bounds, px(174.)) - 0.75).abs() < 1e-4);
-        assert!((ratio_at(bounds, px(224.)) - 1.0).abs() < 1e-4);
+        // Track width 232px -> inner 228px -> travel 200px; left edge at 10 + 2 + 14 = 26, right at 226
+        let bounds = Bounds::new(point(px(10.), px(0.)), size(px(232.), px(32.)));
+        assert!((ratio_at(bounds, px(26.)) - 0.0).abs() < 1e-4);
+        assert!((ratio_at(bounds, px(126.)) - 0.5).abs() < 1e-4);
+        assert!((ratio_at(bounds, px(176.)) - 0.75).abs() < 1e-4);
+        assert!((ratio_at(bounds, px(226.)) - 1.0).abs() < 1e-4);
         assert!((ratio_at(bounds, px(-50.)) - 0.0).abs() < 1e-4);
         assert!((ratio_at(bounds, px(400.)) - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn ultra_styling_applies_strictly_to_ultra_only() {
+        assert!(is_ultra_effort("ultra"));
+        for level in [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "persistent",
+            "",
+        ] {
+            assert!(!is_ultra_effort(level), "{level} must not trigger Ultra");
+        }
+    }
+
+    #[test]
+    fn reasoning_effort_labels_are_unique_and_match_official_locale() {
+        let levels = [
+            "none",
+            "minimal",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max",
+            "ultra",
+            "persistent",
+        ];
+        let prev = i18n::current();
+        i18n::set(UiLanguage::Ru);
+        let ru: Vec<String> = levels.iter().map(|l| effort_label(l)).collect();
+        assert_eq!(
+            ru,
+            [
+                "Ничего",
+                "Минимальное",
+                "Лёгкое",
+                "Среднее",
+                "Высокое",
+                "Очень высокое",
+                "Max",
+                "Ultra",
+                "Persistent",
+            ]
+        );
+        assert_eq!(ru.iter().collect::<HashSet<_>>().len(), levels.len());
+
+        i18n::set(UiLanguage::En);
+        let en: Vec<String> = levels.iter().map(|l| effort_label(l)).collect();
+        assert_eq!(
+            en,
+            [
+                "None",
+                "Minimal",
+                "Light",
+                "Medium",
+                "High",
+                "Extra High",
+                "Max",
+                "Ultra",
+                "Persistent",
+            ]
+        );
+        assert_eq!(en.iter().collect::<HashSet<_>>().len(), levels.len());
+        i18n::set(prev);
+    }
+
+    #[test]
+    fn model_parse_deduplicates_efforts_and_reset_visibility() {
+        let model = Model::parse(&json!({
+            "model": "gpt-6.2-sol",
+            "defaultReasoningEffort": "low",
+            "supportedReasoningEfforts": [
+                {"reasoningEffort": "low"},
+                {"reasoningEffort": "medium"},
+                {"reasoningEffort": "high"},
+                {"reasoningEffort": "xhigh"},
+                {"reasoningEffort": "max"},
+                {"reasoningEffort": "max"},
+                {"reasoningEffort": "ultra"},
+                {"reasoningEffort": ""}
+            ]
+        }));
+        assert_eq!(
+            model.efforts,
+            ["low", "medium", "high", "xhigh", "max", "ultra"]
+        );
+        assert!(!should_show_reset(&model, "low"));
+        assert!(should_show_reset(&model, "max"));
+        assert!(should_show_reset(&model, "ultra"));
     }
 }
