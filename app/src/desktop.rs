@@ -191,6 +191,12 @@ enum Modal {
     BrowserExcerpt,
     StartReview,
     DiscardFile,
+    MessageDetails,
+}
+#[derive(PartialEq, Eq, Copy, Clone, Debug)]
+enum WorkspaceTab {
+    Browser(u64),
+    Panel(Panel),
 }
 #[derive(PartialEq, Eq, Copy, Clone, Debug)]
 enum Drag {
@@ -643,9 +649,12 @@ pub struct Desktop {
     menu: Option<Menu>,
     menu_xy: (f32, f32),
     target: String,
+    details_source: conversation::ChatSource,
     modal: Option<Modal>,
     panel: Option<Panel>,
     hidden_panel: Option<Panel>,
+    workspace_tabs: Vec<WorkspaceTab>,
+    active_workspace_tab: usize,
     drag: Option<Drag>,
     right_drag: Option<animation::RightDrag>,
     saved: bookmarks::SavedPages,
@@ -798,9 +807,12 @@ impl Desktop {
             menu: None,
             menu_xy: (0., 0.),
             target: String::new(),
+            details_source: conversation::ChatSource::Main,
             modal: None,
             panel: None,
             hidden_panel: None,
+            workspace_tabs: Vec::new(),
+            active_workspace_tab: 0,
             drag: None,
             right_drag: None,
             saved: bookmarks::SavedPages::new(window, cx),
@@ -977,6 +989,8 @@ impl Desktop {
                             this.git.dir_reset(window, cx);
                             this.branches = Default::default();
                             this.panel = None;
+                            this.workspace_tabs.clear();
+                            this.active_workspace_tab = 0;
                             this.browser.clear_account();
                             this.downloads = Default::default();
                             this.history = Default::default();
@@ -1643,6 +1657,7 @@ impl Desktop {
             if visible && self.last_bounds.0 >= 700. {
                 self.panel = Some(Panel::Browser)
             }
+            self.sync_workspace_tabs();
             self.reveal_tab(w, cx)
         }
         if self.session.stored() && !self.chat().busy() {
@@ -1690,39 +1705,37 @@ impl Desktop {
         if !self.chat().auto_scroll {
             self.visible_messages = self.visible_messages.max(self.chat().visible_messages)
         }
-        if !self.chat().loading
-            && let Some(anchor) = &mut self.earlier_anchor
-            && !anchor.scheduled
-        {
-            anchor.scheduled = true;
+        if !self.chat().loading && self.earlier_anchor.is_some() {
             let chat_visible = self.chat().visible_messages;
             self.visible_messages = self.visible_messages.max(chat_visible);
-            let handle = self.chat_scroll.clone();
-            let entity = cx.weak_entity();
-            w.on_next_frame(move |_, cx| {
-                let new_max = handle.max_offset().y;
-                let _ = entity.update(cx, |this, cx| {
-                    let Some(mut anchor) = this.earlier_anchor else {
-                        return;
-                    };
-                    let growth = new_max - anchor.prev_max;
-                    if growth > px(0.5) {
-                        let cur = handle.offset().y;
-                        let shifted = (cur - growth).clamp(-new_max, px(0.));
-                        if (shifted - cur).abs() >= px(0.25) {
-                            handle.set_offset(point(px(0.), shifted));
+            // Compensate top-prepended height inside the same GPUI prepaint pass (zero 1-frame flash).
+            self.chat_scroll.preserve_bottom_distance();
+            if let Some(anchor) = &mut self.earlier_anchor
+                && !anchor.scheduled
+            {
+                anchor.scheduled = true;
+                let handle = self.chat_scroll.clone();
+                let entity = cx.weak_entity();
+                w.on_next_frame(move |_, cx| {
+                    let new_max = handle.max_offset().y;
+                    let absorbed = handle.take_preserved_growth();
+                    let _ = entity.update(cx, |this, cx| {
+                        let Some(mut anchor) = this.earlier_anchor else {
+                            return;
+                        };
+                        if absorbed > px(0.5) {
+                            this.motion
+                                .chat_wheel
+                                .shift(-f32::from(absorbed), f32::from(new_max));
                         }
-                        this.motion
-                            .chat_wheel
-                            .shift(-f32::from(growth), f32::from(new_max));
-                    }
-                    anchor.prev_max = new_max;
-                    anchor.scheduled = false;
-                    anchor.settle_frames = anchor.settle_frames.saturating_sub(1);
-                    this.earlier_anchor = (anchor.settle_frames > 0).then_some(anchor);
-                    cx.notify();
+                        anchor.prev_max = new_max;
+                        anchor.scheduled = false;
+                        anchor.settle_frames = anchor.settle_frames.saturating_sub(1);
+                        this.earlier_anchor = (anchor.settle_frames > 0).then_some(anchor);
+                        cx.notify();
+                    });
                 });
-            });
+            }
         }
         let changed =
             (self.prev_view.0 - mid).abs() > 0.05 || (self.prev_view.1 - height).abs() > 0.05;
@@ -1758,12 +1771,12 @@ impl Desktop {
         }
     }
     fn queue_earlier(&mut self, cx: &mut Cx) {
-        let near_top = self.chat_scroll.offset().y >= px(-140.)
+        let near_top = self.chat_scroll.offset().y >= px(-320.)
             || self
                 .motion
                 .chat_wheel
                 .target_y()
-                .is_some_and(|target| target >= -140.);
+                .is_some_and(|target| target >= -320.);
         if !self.session.ready
             || self.chat().loading
             || self.chat().history_error.is_some()
@@ -1776,16 +1789,16 @@ impl Desktop {
         }
         self.earlier_debounce = Some(cx.spawn(async move |weak, cx| {
             cx.background_executor()
-                .timer(Duration::from_millis(120))
+                .timer(Duration::from_millis(50))
                 .await;
             let _ = weak.update(cx, |this, cx| {
                 this.earlier_debounce = None;
-                let still_near_top = this.chat_scroll.offset().y >= px(-140.)
+                let still_near_top = this.chat_scroll.offset().y >= px(-320.)
                     || this
                         .motion
                         .chat_wheel
                         .target_y()
-                        .is_some_and(|target| target >= -140.);
+                        .is_some_and(|target| target >= -320.);
                 if still_near_top
                     && this.earlier_anchor.is_none()
                     && !this.chat().loading
@@ -1810,6 +1823,8 @@ impl Desktop {
             settle_frames: 3,
             scheduled: false,
         });
+        let _ = self.chat_scroll.take_preserved_growth();
+        self.chat_scroll.preserve_bottom_distance();
         self.session.chat_mut().auto_scroll = false;
         if start > 0 {
             self.visible_messages += 60;
@@ -2011,6 +2026,7 @@ impl Desktop {
             self.browser.add()
         }
         self.browser.navigate(url);
+        self.sync_workspace_tabs();
         self.reveal_tab(w, cx);
         w.focus(&self.focus, cx);
         self.sync_url(w, cx);
@@ -2032,33 +2048,31 @@ impl Desktop {
             Annotate => self.toggle_annotation(w, cx),
             CloseOthers => {
                 self.browser.close_others(self.browser.active);
+                self.sync_workspace_tabs();
                 self.reveal_tab(w, cx);
                 self.sync_url(w, cx)
             }
             SelectTab(i) => {
-                let len = self.browser.tabs.len();
-                if i < len || i == 8 {
-                    self.browser
-                        .select(if i == 8 { len.saturating_sub(1) } else { i });
-                    self.reveal_tab(w, cx);
-                    w.focus(&self.focus, cx);
-                    self.sync_url(w, cx)
+                self.sync_workspace_tabs();
+                let len = self.workspace_tabs.len();
+                if len > 0 && (i < len || i == 8) {
+                    let target = if i == 8 { len - 1 } else { i };
+                    self.select_workspace_tab(target, w, cx);
                 }
             }
             Reopen => self.reopen_tab(w, cx),
-            Close => self.close_tab(self.browser.active, w, cx),
+            Close => self.close_workspace_tab(self.active_workspace_tab, w, cx),
             Location => self.address.update(cx, |s, c| {
                 s.focus(w, c);
                 s.select_all(w, c)
             }),
             Next | Previous => {
-                let count = self.browser.tabs.len();
+                self.sync_workspace_tabs();
+                let count = self.workspace_tabs.len();
                 if count > 1 {
                     let off = if key == Next { 1 } else { count - 1 };
-                    self.browser.select((self.browser.active + off) % count);
-                    self.reveal_tab(w, cx);
-                    w.focus(&self.focus, cx);
-                    self.sync_url(w, cx)
+                    let next = (self.active_workspace_tab + off) % count;
+                    self.select_workspace_tab(next, w, cx);
                 }
             }
             FocusChat => {
@@ -2071,6 +2085,178 @@ impl Desktop {
             }
         }
     }
+    fn sync_workspace_tabs(&mut self) {
+        self.workspace_tabs.retain(|tab| match tab {
+            WorkspaceTab::Browser(id) => self.browser.tabs.iter().any(|t| t.id == *id),
+            WorkspaceTab::Panel(Panel::Browser) => false,
+            WorkspaceTab::Panel(_) => true,
+        });
+        for bt in &self.browser.tabs {
+            let entry = WorkspaceTab::Browser(bt.id);
+            if !self.workspace_tabs.contains(&entry) {
+                self.workspace_tabs.push(entry);
+            }
+        }
+        if let Some(panel) = self.panel {
+            if panel == Panel::Browser {
+                if let Some(id) = self.browser.current().map(|t| t.id)
+                    && let Some(pos) = self
+                        .workspace_tabs
+                        .iter()
+                        .position(|t| *t == WorkspaceTab::Browser(id))
+                {
+                    self.active_workspace_tab = pos;
+                }
+            } else {
+                let entry = WorkspaceTab::Panel(panel);
+                if let Some(pos) = self.workspace_tabs.iter().position(|t| *t == entry) {
+                    self.active_workspace_tab = pos;
+                } else {
+                    self.workspace_tabs.push(entry);
+                    self.active_workspace_tab = self.workspace_tabs.len() - 1;
+                }
+            }
+        }
+        if !self.workspace_tabs.is_empty() {
+            self.active_workspace_tab = self
+                .active_workspace_tab
+                .min(self.workspace_tabs.len() - 1);
+        } else {
+            self.active_workspace_tab = 0;
+        }
+    }
+    fn select_workspace_tab(&mut self, index: usize, w: &mut Win, cx: &mut Cx) {
+        self.sync_workspace_tabs();
+        let Some(tab) = self.workspace_tabs.get(index).copied() else {
+            return;
+        };
+        self.active_workspace_tab = index;
+        match tab {
+            WorkspaceTab::Browser(id) => {
+                if let Some(bi) = self.browser.tabs.iter().position(|t| t.id == id) {
+                    self.browser.select(bi);
+                    self.prefer_full_view(Panel::Browser);
+                    self.motion.drawer_open = false;
+                    self.menu = None;
+                    self.clear_modal();
+                    self.panel = Some(Panel::Browser);
+                    self.reveal_tab(w, cx);
+                    w.focus(&self.focus, cx);
+                    self.sync_url(w, cx);
+                    cx.notify();
+                }
+            }
+            WorkspaceTab::Panel(panel) => {
+                self.open_panel(panel, w, cx);
+                self.reveal_tab(w, cx);
+            }
+        }
+    }
+    fn close_workspace_tab(&mut self, index: usize, w: &mut Win, cx: &mut Cx) {
+        self.sync_workspace_tabs();
+        if index >= self.workspace_tabs.len() {
+            return;
+        }
+        let removed = self.workspace_tabs.remove(index);
+        if let WorkspaceTab::Browser(id) = removed
+            && let Some(bi) = self.browser.tabs.iter().position(|t| t.id == id)
+        {
+            self.browser.close(bi);
+            if self.address.focus_handle(cx).is_focused(w) {
+                w.focus(&self.focus, cx);
+            }
+        }
+        if self.workspace_tabs.is_empty() {
+            self.active_workspace_tab = 0;
+            self.close_panel(w, cx);
+            return;
+        }
+        if index < self.active_workspace_tab {
+            self.active_workspace_tab -= 1;
+            self.sync_url(w, cx);
+            cx.notify();
+        } else if index == self.active_workspace_tab {
+            let next = index.min(self.workspace_tabs.len() - 1);
+            self.select_workspace_tab(next, w, cx);
+        } else {
+            cx.notify();
+        }
+    }
+    fn move_workspace_tab(
+        &mut self,
+        from_tab: WorkspaceTab,
+        to_tab: WorkspaceTab,
+    ) -> bool {
+        self.sync_workspace_tabs();
+        let (Some(from), Some(to)) = (
+            self.workspace_tabs.iter().position(|t| *t == from_tab),
+            self.workspace_tabs.iter().position(|t| *t == to_tab),
+        ) else {
+            return false;
+        };
+        if from == to {
+            return false;
+        }
+        let active = self.workspace_tabs.get(self.active_workspace_tab).copied();
+        let moved = self.workspace_tabs.remove(from);
+        self.workspace_tabs.insert(to, moved);
+        if let Some(active) = active
+            && let Some(pos) = self.workspace_tabs.iter().position(|t| *t == active)
+        {
+            self.active_workspace_tab = pos;
+        }
+        if let (WorkspaceTab::Browser(a), WorkspaceTab::Browser(b)) = (from_tab, to_tab) {
+            let _ = self.browser.move_tab(a, b);
+        }
+        true
+    }
+    fn replace_blank_tab_with_panel(
+        &mut self,
+        panel: Panel,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        self.sync_workspace_tabs();
+        if self.panel == Some(Panel::Browser)
+            && let Some(WorkspaceTab::Browser(id)) =
+                self.workspace_tabs.get(self.active_workspace_tab).copied()
+            && self
+                .browser
+                .tabs
+                .iter()
+                .find(|t| t.id == id)
+                .is_some_and(|t| t.url.is_empty())
+        {
+            if let Some(bi) = self.browser.tabs.iter().position(|t| t.id == id) {
+                self.browser.close(bi);
+            }
+            let target = WorkspaceTab::Panel(panel);
+            if let Some(existing) = self.workspace_tabs.iter().position(|t| *t == target) {
+                let blank_pos = self.active_workspace_tab;
+                self.workspace_tabs.remove(blank_pos);
+                self.active_workspace_tab = if blank_pos < existing {
+                    existing - 1
+                } else {
+                    existing
+                };
+            } else {
+                self.workspace_tabs[self.active_workspace_tab] = target;
+            }
+        }
+        self.open_panel(panel, w, cx);
+        self.reveal_tab(w, cx);
+    }
+    fn show_message_details(
+        &mut self,
+        src: conversation::ChatSource,
+        id: String,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        self.details_source = src;
+        self.target = id;
+        self.show_modal(Modal::MessageDetails, w, cx);
+    }
     fn add_tab(&mut self, w: &mut Win, cx: &mut Cx) {
         self.prefer_full_view(Panel::Browser);
         self.launcher = Default::default();
@@ -2078,6 +2264,7 @@ impl Desktop {
         self.motion.drawer_open = false;
         self.panel = Some(Panel::Browser);
         self.browser.add();
+        self.sync_workspace_tabs();
         self.reveal_tab(w, cx);
         self.sync_url(w, cx);
         self.address.update(cx, |s, c| {
@@ -2088,12 +2275,23 @@ impl Desktop {
         cx.notify()
     }
     fn close_tab(&mut self, i: usize, w: &mut Win, cx: &mut Cx) {
+        self.sync_workspace_tabs();
+        if let Some(id) = self.browser.tabs.get(i).map(|t| t.id)
+            && let Some(wi) = self
+                .workspace_tabs
+                .iter()
+                .position(|t| *t == WorkspaceTab::Browser(id))
+        {
+            self.close_workspace_tab(wi, w, cx);
+            return;
+        }
         self.browser.close(i);
+        self.sync_workspace_tabs();
         self.reveal_tab(w, cx);
         if self.address.focus_handle(cx).is_focused(w) {
             w.focus(&self.focus, cx)
         }
-        if self.browser.tabs.is_empty() {
+        if self.workspace_tabs.is_empty() {
             self.close_panel(w, cx)
         } else {
             self.sync_url(w, cx)
@@ -2129,6 +2327,7 @@ impl Desktop {
         self.menu = None;
         self.clear_modal();
         self.panel = Some(panel);
+        self.sync_workspace_tabs();
         // When a compact pane replaces the whole chat, keep a focus target
         // in the drawn tree until the pane moves focus to an editor or tab.
         if self.web_zoom || self.last_bounds.0 < 700. {

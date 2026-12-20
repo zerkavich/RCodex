@@ -191,6 +191,15 @@ impl Desktop {
                         text.clone(),
                         cx
                     ));
+                    let details_id = message.id.clone();
+                    item!("info", tr("Request details"), "", move |t, w, cx| {
+                        t.show_message_details(
+                            conversation::ChatSource::Main,
+                            details_id.clone(),
+                            w,
+                            cx,
+                        );
+                    });
                     if self.session.stored()
                         && !self.chat().info.archived
                         && message

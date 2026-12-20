@@ -77,19 +77,16 @@ impl Desktop {
             .flex_shrink_0()
             .text_size(px(14. * z))
             .text_color(rgb(menu_fg))
-            .child(drag(6.))
-            .child(
-                button(
-                    "sidebar",
-                    "panel-left",
-                    self.hint(tr("Боковая панель · Ctrl+B")),
-                    c,
-                    cx,
-                    |t, _, _| t.toggle_sidebar(),
-                )
-                .text_color(rgb(c.muted)),
-            )
-            .child(div().w(px(7.)))
+            .child(drag(10.))
+            .child(button(
+                "sidebar",
+                "panel-left",
+                self.hint(tr("Боковая панель · Ctrl+B")),
+                c,
+                cx,
+                |t, _, _| t.toggle_sidebar(),
+            ))
+            .child(div().w(px(10.)))
             .child(
                 button(
                     "back",
@@ -100,11 +97,12 @@ impl Desktop {
                     |t, w, cx| t.navigate(true, w, cx),
                 )
                 .opacity(if self.session.back.is_empty() {
-                    0.38
+                    0.35
                 } else {
-                    0.82
+                    0.85
                 }),
             )
+            .child(div().w(px(10.)))
             .child(
                 button(
                     "forward",
@@ -115,12 +113,12 @@ impl Desktop {
                     |t, w, cx| t.navigate(false, w, cx),
                 )
                 .opacity(if self.session.forward.is_empty() {
-                    0.38
+                    0.35
                 } else {
-                    0.82
+                    0.85
                 }),
             )
-            .child(div().w(px(9.5)));
+            .child(div().w(px(12.)));
         for (i, (name, menu)) in [
             (tr("Файл"), Menu::File),
             (tr("Правка"), Menu::Edit),
@@ -379,7 +377,7 @@ impl Desktop {
                     .pr(px(18.5))
                     .child(
                         tile("product", cx, |t, _, _| t.popup(Menu::Product))
-                            .gap(px(6.))
+                            .gap(px(7.))
                             .pl(px(4.))
                             .pr(px(9.))
                             .h(px(34.))
@@ -390,12 +388,16 @@ impl Desktop {
                                 svg()
                                     .path("codex-caption.svg")
                                     .relative()
-                                    .top(px(0.48))
-                                    .w(px(56. * z))
-                                    .h(px(14.4 * z))
-                                    .text_color(rgb(c.subtle)),
+                                    .top(px(0.5))
+                                    .w(px(58. * z))
+                                    .h(px(14.9 * z))
+                                    .text_color(rgb(if self.prefs().light {
+                                        c.fg
+                                    } else {
+                                        0xd0cfd1
+                                    })),
                             )
-                            .child(icon("chevron-down", 12., c.muted)),
+                            .child(icon("chevron-down", 12., c.muted).relative().top(px(2.4))),
                     )
                     .child(space())
                     .child(
@@ -489,13 +491,13 @@ impl Desktop {
         let mut ix = 0;
         let section = |name: &str| {
             label(name.to_string())
-                .text_size(px(13. * z))
+                .text_size(px(15. * z))
                 .text_color(rgb(c.muted))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .flex_shrink_0()
                 .mx(px(8.))
-                .mt(px(14.))
-                .mb(px(5.))
+                .mt(px(16.))
+                .mb(px(6.))
         };
         let mut local: Vec<_> = self
             .session

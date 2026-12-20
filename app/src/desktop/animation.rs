@@ -512,6 +512,13 @@ impl Desktop {
         } else {
             false
         };
+        let absorbed = self.chat_scroll.take_preserved_growth();
+        if absorbed > px(0.5) {
+            fx.chat_wheel.shift(
+                -f32::from(absorbed),
+                f32::from(self.chat_scroll.max_offset().y),
+            );
+        }
         let chat_was_active = fx.chat_wheel.is_active();
         let chat_moving = fx.chat_wheel.step(now, &self.chat_scroll, reduced);
         let chat_finished = chat_was_active && !chat_moving;
@@ -550,7 +557,7 @@ impl Desktop {
         if chat_finished {
             if self.at_end() {
                 self.session.chat_mut().auto_scroll = true;
-            } else if self.chat_scroll.offset().y >= px(-140.) {
+            } else if self.chat_scroll.offset().y >= px(-320.) {
                 self.queue_earlier(cx);
             }
         }

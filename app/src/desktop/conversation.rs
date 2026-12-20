@@ -692,6 +692,13 @@ impl Desktop {
                 if let ScrollDelta::Lines(delta) = e.delta
                     && delta.y.abs() > 0.001
                 {
+                    let absorbed = t.chat_scroll.take_preserved_growth();
+                    if absorbed > px(0.5) {
+                        t.motion.chat_wheel.shift(
+                            -f32::from(absorbed),
+                            f32::from(t.chat_scroll.max_offset().y),
+                        );
+                    }
                     let reduced = t.motion.reduced;
                     let active = t.motion.chat_wheel.absorb_wheel(
                         &t.chat_scroll,
@@ -1431,20 +1438,29 @@ impl Desktop {
             }
         }
         let meta_text = format_message_meta(m.timestamp, m.tokens);
+        let details_id = id.clone();
         if !is_user && !final_answer {
             return inner
                 .relative()
                 .when(!meta_text.is_empty(), |s| {
+                    let details_id = details_id.clone();
                     s.child(
-                        div()
-                            .absolute()
-                            .right_0()
-                            .bottom(px(-14.))
-                            .text_size(px(12. * z))
-                            .text_color(rgb(c.muted))
-                            .opacity(0.)
-                            .group_hover(group, |v| v.opacity(1.))
-                            .child(meta_text),
+                        tile(("msg-meta", id_ix), cx, move |t, w, cx| {
+                            t.show_message_details(src, details_id.clone(), w, cx)
+                        })
+                        .absolute()
+                        .right_0()
+                        .bottom(px(-16.))
+                        .px(px(5.))
+                        .py(px(1.))
+                        .rounded_md()
+                        .text_size(px(12. * z))
+                        .text_color(rgb(c.muted))
+                        .hover(move |v| v.bg(rgb(c.raised)).text_color(rgb(c.fg)))
+                        .opacity(0.)
+                        .group_hover(group, |v| v.opacity(1.))
+                        .tooltip(|w, cx| Tooltip::new(tr("Request details")).build(w, cx))
+                        .child(meta_text),
                     )
                 })
                 .mb(px(14. * z));
@@ -1457,11 +1473,20 @@ impl Desktop {
                 s.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.))
             });
         if is_user && !meta_text.is_empty() {
+            let details_id = details_id.clone();
             actions = actions.child(
-                label(meta_text.clone())
-                    .mr(px(4.))
-                    .text_size(px(12. * z))
-                    .text_color(rgb(c.muted)),
+                tile(("msg-meta", id_ix), cx, move |t, w, cx| {
+                    t.show_message_details(src, details_id.clone(), w, cx)
+                })
+                .h(px(22.))
+                .px(px(5.))
+                .mr(px(2.))
+                .rounded_md()
+                .text_size(px(12. * z))
+                .text_color(rgb(c.muted))
+                .hover(move |v| v.bg(rgb(c.raised)).text_color(rgb(c.fg)))
+                .tooltip(|w, cx| Tooltip::new(tr("Request details")).build(w, cx))
+                .child(meta_text.clone()),
             );
         }
         let copy = txt.clone();
@@ -1506,13 +1531,22 @@ impl Desktop {
                 );
             }
             actions = actions.when(!meta_text.is_empty(), |s| {
+                let details_id = details_id.clone();
                 s.child(
-                    label(meta_text)
-                        .ml(px(6.))
-                        .text_size(px(12. * z))
-                        .text_color(rgb(c.muted))
-                        .opacity(0.)
-                        .group_hover(group, |v| v.opacity(1.)),
+                    tile(("msg-meta", id_ix), cx, move |t, w, cx| {
+                        t.show_message_details(src, details_id.clone(), w, cx)
+                    })
+                    .h(px(22.))
+                    .ml(px(4.))
+                    .px(px(5.))
+                    .rounded_md()
+                    .text_size(px(12. * z))
+                    .text_color(rgb(c.muted))
+                    .hover(move |v| v.bg(rgb(c.raised)).text_color(rgb(c.fg)))
+                    .opacity(0.)
+                    .group_hover(group, |v| v.opacity(1.))
+                    .tooltip(|w, cx| Tooltip::new(tr("Request details")).build(w, cx))
+                    .child(meta_text),
                 )
             });
         } else if src == ChatSource::Main

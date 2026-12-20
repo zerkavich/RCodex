@@ -123,7 +123,7 @@ fn drawing(name: &str) -> Option<&'static str> {
             r#"<path d="M2.5 7V5.5a3 3 0 0 1 3-3h3.4c1.2 0 1.7.8 2.2 1.6l.5.75a2 2 0 0 0 1.75.9h5.15c1.75 0 3 1.3 3 3v9.5a3 3 0 0 1-3 3h-13a3 3 0 0 1-3-3V7Zm0 2.7h19" stroke-width="1.25"/>"#
         }
         "panel-left" => {
-            r#"<rect x="2.5" y="4" width="19" height="16" rx="3.75"/><path d="M9.3 4.5v15"/>"#
+            r#"<rect x="3" y="4.5" width="18" height="15" rx="4" stroke-width="1.65"/><path d="M8.6 4.8v14.4" stroke-width="1.65"/>"#
         }
         "panel-right" => {
             r#"<rect x="2.5" y="4.75" width="19" height="14.5" rx="3.65"/><path d="M14.7 5.15v13.7"/>"#
@@ -154,8 +154,11 @@ fn drawing(name: &str) -> Option<&'static str> {
         "shield-alert" => {
             r#"<path d="m10.3 2.9-5 2.25c-1 .5-1.6 1-1.6 2.5v4.2c0 5.4 4.3 8.3 7.3 9.5a3.2 3.2 0 0 0 2 0c3-1.2 7.3-4.1 7.3-9.5v-4.2c0-1.5-.6-2-1.6-2.5l-5-2.25a4 4 0 0 0-3.4 0Z" fill="currentColor" fill-opacity=".12"/><path d="M12 8v5m0 2.6v.2"/>"#
         }
-        "chevron-left" => r#"<path d="m14.5 5-7 7 7 7"/>"#,
-        "chevron-right" => r#"<path d="m9.5 5 7 7-7 7"/>"#,
+        "chevron-left" => r#"<path d="m14.5 6-6 6 6 6" stroke-width="1.65"/>"#,
+        "chevron-right" => r#"<path d="m9.5 6 6 6-6 6" stroke-width="1.65"/>"#,
+        "bot" => {
+            r#"<path d="M12 3v2.5M5.5 20.5c.8-3 3.2-4.5 6.5-4.5s5.7 1.5 6.5 4.5" stroke-width="1.65"/><rect x="6" y="5.5" width="12" height="8.5" rx="3" stroke-width="1.65"/><circle cx="9.8" cy="9.8" r="1.05" fill="currentColor" stroke="none"/><circle cx="14.2" cy="9.8" r="1.05" fill="currentColor" stroke="none"/>"#
+        }
         "loader-circle" => {
             r#"<circle cx="12" cy="12" r="8.75" opacity=".26" stroke-width="2.6"/><path d="M12 3.25A8.75 8.75 0 0 1 20.75 12" stroke-width="2.6"/><path d="M20.75 12A8.75 8.75 0 0 1 12 20.75" stroke-width="2.6" opacity=".6"/>"#
         }

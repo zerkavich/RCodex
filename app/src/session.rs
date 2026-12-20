@@ -1749,6 +1749,22 @@ impl Session {
                         .entry(id.to_owned())
                         .and_modify(|duration| *duration = duration.or(elapsed))
                         .or_insert(elapsed);
+                    let meta_entry = c
+                        .rollout_meta
+                        .get_or_insert_with(HashMap::new)
+                        .entry(id.to_owned())
+                        .or_default();
+                    if meta_entry.completed_ms.is_none() {
+                        meta_entry.completed_ms = Some(now_ms);
+                    }
+                    if meta_entry.elapsed.is_none() {
+                        meta_entry.elapsed = elapsed;
+                    }
+                    crate::model::parse_usage_into(&p["turn"]["tokenUsage"]["last"], meta_entry);
+                    crate::model::parse_usage_into(&p["turn"]["usage"], meta_entry);
+                    if meta_entry.tokens.is_none() {
+                        meta_entry.tokens = turn_tokens;
+                    }
                     c.timeline_revision += 1;
                 }
                 c.last_finished = Some(id.to_owned());
@@ -1869,15 +1885,27 @@ impl Session {
                 let u = &p["tokenUsage"];
                 let used = u["last"]["totalTokens"].as_u64().unwrap_or_default();
                 c.usage = (used, u["modelContextWindow"].as_u64().unwrap_or_default());
-                if used > 0
-                    && let Some(turn_id) = c.turn.as_deref().or(c.last_finished.as_deref())
-                    && let Some(answer) = c
-                        .messages
-                        .iter_mut()
-                        .rev()
-                        .find(|m| m.turn_id() == Some(turn_id) && m.is_answer())
+                if let Some(turn_id) = c
+                    .turn
+                    .as_deref()
+                    .or(c.last_finished.as_deref())
+                    .map(str::to_owned)
                 {
-                    answer.tokens = Some(used);
+                    let meta_entry = c
+                        .rollout_meta
+                        .get_or_insert_with(HashMap::new)
+                        .entry(turn_id.clone())
+                        .or_default();
+                    crate::model::parse_usage_into(&u["last"], meta_entry);
+                    if used > 0
+                        && let Some(answer) = c
+                            .messages
+                            .iter_mut()
+                            .rev()
+                            .find(|m| m.turn_id() == Some(turn_id.as_str()) && m.is_answer())
+                    {
+                        answer.tokens = Some(used);
+                    }
                 }
             }
             "serverRequest/resolved" => c.requests.retain(|q| q.id != p["requestId"]),

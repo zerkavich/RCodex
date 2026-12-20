@@ -11,8 +11,9 @@ fn summary_heading(title: &'static str, c: Colors) -> Div {
 
 #[derive(Clone)]
 struct MovedTab {
-    id: u64,
+    tab: WorkspaceTab,
     title: String,
+    icon_name: &'static str,
     width: f32,
     colors: Colors,
 }
@@ -28,8 +29,21 @@ impl Render for MovedTab {
             .bg(rgb(self.colors.raised))
             .text_color(rgb(self.colors.fg))
             .text_size(px(12.75))
-            .child(icon("globe", 15., self.colors.subtle))
+            .child(icon(self.icon_name, 15., self.colors.subtle))
             .child(label(self.title.clone()).flex_1())
+    }
+}
+
+fn panel_tab_meta(panel: Panel) -> (&'static str, &'static str) {
+    match panel {
+        Panel::Summary => ("Summary", "list-tree"),
+        Panel::Sources => ("Sources", "sources-link"),
+        Panel::Browser => ("New tab", "plus"),
+        Panel::Terminal => ("Terminal", "square-terminal"),
+        Panel::Files => ("Files", "folder"),
+        Panel::Review => ("Review", "git-branch"),
+        Panel::Side => ("Side chat", "message-square"),
+        Panel::Agents => ("Subagents", "bot"),
     }
 }
 impl Desktop {
@@ -258,453 +272,277 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Div {
         let c = self.colors();
+        self.sync_workspace_tabs();
         let panel = self.motion.retained_panel.unwrap_or(Panel::Browser);
-        let name = match panel {
-            Panel::Summary => "Summary",
-            Panel::Sources => "Sources",
-            Panel::Browser => "Browser",
-            Panel::Terminal => "Terminal",
-            Panel::Files => "Files",
-            Panel::Review => "Review",
-            Panel::Side => "Side chat",
-            Panel::Agents => "Subagents",
-        };
         let mut header = row()
             .w_full()
             .h(px(45.))
             .flex_shrink_0()
             .pl(px(8.))
-            .pr(px(14.))
+            .pr(px(10.))
             .gap(px(4.));
         let full = self.web_zoom || self.last_bounds.0 < 700.;
         if full && width >= 510. {
             header = header.child(self.workspace_chat_tab(c, cx))
         }
-        if panel == Panel::Browser {
-            let mut tabs = row()
-                .id("tabs")
-                .track_scroll(&self.web_tabs)
-                .flex_initial()
-                .min_w_0()
-                .gap(px(3.))
-                .overflow_x_scroll()
-                .on_scroll(cx.listener(|t, e: &ScrollEvent, _, cx| {
-                    let d = e.delta.pixel_delta(px(22.));
-                    if d.x == px(0.) && t.web_tabs.max_offset().x > px(0.) {
-                        let x =
-                            (t.web_tabs.offset().x + d.y).clamp(-t.web_tabs.max_offset().x, px(0.));
-                        t.web_tabs.set_offset(point(x, px(0.)));
-                        cx.stop_propagation();
-                        cx.notify()
-                    }
-                }));
-            let tw = ((width - 177. - if full { 76. } else { 0. })
-                / (self.browser.tabs.len().max(1) as f32))
-                .clamp(94., 238.);
-            for (i, tab) in self.browser.tabs.iter().enumerate() {
-                let active = i == self.browser.active;
-                let title = tab.label();
-                let id = tab.id;
-                let name = if browser::host(&tab.url) == "github.com" {
-                    "github"
-                } else {
-                    "globe"
-                };
-                let tab_fill = if self.prefs().light {
-                    c.raised
-                } else {
-                    c.selected
-                };
-                let tab_text = c.strong();
-                let fade = |bg: u32| {
-                    linear_gradient(
-                        90.,
-                        linear_color_stop(rgba(bg << 8), 0.),
-                        linear_color_stop(rgb(bg), 1.),
-                    )
-                };
-                let group = SharedString::from(format!("web-tab-{i}"));
-                let label_view = div()
-                    .relative()
-                    .top(px(-1.32))
-                    .min_w_0()
-                    .flex_1()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_size(px(13.))
-                    .child(title.clone())
-                    .child(
-                        div()
-                            .absolute()
-                            // Bleed through the clip edge so fractional Windows
-                            // scaling can't expose the next glyph after the fade.
-                            .right(px(if active { -0.8 } else { 0. }))
-                            .top_0()
-                            .bottom_0()
-                            .w(px(if active { 16.6 } else { 18.5 }))
-                            .max_w_full()
-                            .bg(fade(if active { tab_fill } else { c.bg }))
-                            .group_hover(group.clone(), move |s| s.bg(fade(c.hover))),
-                    );
+        let mut tabs = row()
+            .id("tabs")
+            .track_scroll(&self.web_tabs)
+            .flex_initial()
+            .min_w_0()
+            .gap(px(2.))
+            .overflow_x_scroll()
+            .on_scroll(cx.listener(|t, e: &ScrollEvent, _, cx| {
+                let d = e.delta.pixel_delta(px(22.));
+                if d.x == px(0.) && t.web_tabs.max_offset().x > px(0.) {
+                    let x =
+                        (t.web_tabs.offset().x + d.y).clamp(-t.web_tabs.max_offset().x, px(0.));
+                    t.web_tabs.set_offset(point(x, px(0.)));
+                    cx.stop_propagation();
+                    cx.notify()
+                }
+            }));
+        let tab_list = if self.workspace_tabs.is_empty() {
+            vec![WorkspaceTab::Panel(panel)]
+        } else {
+            self.workspace_tabs.clone()
+        };
+        let active_idx = self.active_workspace_tab.min(tab_list.len().saturating_sub(1));
+        let reserved = 148. + if full { 76. } else { 0. };
+        let tw = ((width - reserved) / (tab_list.len().max(1) as f32)).clamp(96., 184.);
+        let tab_fill = if self.prefs().light {
+            c.raised
+        } else {
+            c.selected
+        };
+        let tab_text = c.strong();
+        let fade = |bg: u32| {
+            linear_gradient(
+                90.,
+                linear_color_stop(rgba(bg << 8), 0.),
+                linear_color_stop(rgb(bg), 1.),
+            )
+        };
+        for (i, wtab) in tab_list.iter().copied().enumerate() {
+            let active = i == active_idx;
+            let prev_active = i > 0 && (i - 1) == active_idx;
+            if i > 0 && !active && !prev_active {
                 tabs = tabs.child(
-                    tile(("tab", i), cx, move |t, w, cx| {
-                        if let Some(i) = t.browser.tabs.iter().position(|v| v.id == id) {
-                            t.browser.select(i);
-                            w.focus(&t.focus, cx);
-                            t.sync_url(w, cx);
-                            t.reveal_tab(w, cx)
-                        }
-                    })
-                    .on_drag(
-                        MovedTab {
-                            id,
-                            title: title.clone(),
-                            width: tw,
-                            colors: c,
-                        },
-                        |tab, _, _, cx| cx.new(|_| tab.clone()),
-                    )
-                    .drag_over::<MovedTab>(move |style, drag, _, _| {
-                        if drag.id == id {
-                            style
+                    div()
+                        .w(px(1.))
+                        .h(px(14.))
+                        .mx(px(1.))
+                        .flex_shrink_0()
+                        .bg(c.surface_border()),
+                );
+            }
+            let (title, icon_name, icon_color, browser_meta) = match wtab {
+                WorkspaceTab::Browser(id) => {
+                    if let Some(bt) = self.browser.tabs.iter().find(|t| t.id == id) {
+                        let blank = bt.url.is_empty();
+                        let title = if blank {
+                            tr("New tab").to_owned()
                         } else {
-                            style
-                                .bg(rgb(c.badge))
-                                .border_1()
-                                .border_color(rgb(c.subtle))
-                        }
-                    })
-                    .on_drop(cx.listener(move |t, drag: &MovedTab, w, cx| {
-                        if t.browser.move_tab(drag.id, id) {
-                            t.reveal_tab(w, cx);
-                            cx.notify()
-                        }
-                        cx.stop_propagation()
-                    }))
+                            bt.label()
+                        };
+                        let iname = if blank {
+                            "plus"
+                        } else if browser::host(&bt.url) == "github.com" {
+                            "github"
+                        } else {
+                            "globe"
+                        };
+                        let icolor = if iname == "github" {
+                            c.fg
+                        } else if active {
+                            tab_text
+                        } else {
+                            c.muted
+                        };
+                        (
+                            title,
+                            iname,
+                            icolor,
+                            Some((id, bt.loading, bt.favicon.clone(), bt.muted, bt.playing)),
+                        )
+                    } else {
+                        (tr("New tab").to_owned(), "plus", c.muted, None)
+                    }
+                }
+                WorkspaceTab::Panel(p) => {
+                    let (raw_title, iname) = panel_tab_meta(p);
+                    let icolor = if p == Panel::Sources {
+                        if active { MCP_ACCENT } else { c.muted }
+                    } else if active {
+                        tab_text
+                    } else {
+                        c.muted
+                    };
+                    (tr(raw_title).to_owned(), iname, icolor, None)
+                }
+            };
+            let group = SharedString::from(format!("ws-tab-{i}"));
+            let label_view = div()
+                .relative()
+                .top(px(-0.8))
+                .min_w_0()
+                .flex_1()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(px(13.))
+                .child(title.clone())
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(if active { -0.8 } else { 0. }))
+                        .top_0()
+                        .bottom_0()
+                        .w(px(if active { 16.6 } else { 18.5 }))
+                        .max_w_full()
+                        .bg(fade(if active { tab_fill } else { c.bg }))
+                        .group_hover(group.clone(), move |s| s.bg(fade(c.hover))),
+                );
+            let mut item = tile(("tab", i), cx, move |t, w, cx| {
+                t.select_workspace_tab(i, w, cx)
+            })
+            .on_drag(
+                MovedTab {
+                    tab: wtab,
+                    title: title.clone(),
+                    icon_name,
+                    width: tw,
+                    colors: c,
+                },
+                |tab, _, _, cx| cx.new(|_| tab.clone()),
+            )
+            .drag_over::<MovedTab>(move |style, drag, _, _| {
+                if drag.tab == wtab {
+                    style
+                } else {
+                    style
+                        .bg(rgb(c.badge))
+                        .border_1()
+                        .border_color(rgb(c.subtle))
+                }
+            })
+            .on_drop(cx.listener(move |t, drag: &MovedTab, w, cx| {
+                if t.move_workspace_tab(drag.tab, wtab) {
+                    t.reveal_tab(w, cx);
+                    cx.notify()
+                }
+                cx.stop_propagation()
+            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |t, _, w, cx| {
+                    t.close_workspace_tab(i, w, cx);
+                    cx.stop_propagation()
+                }),
+            )
+            .w(px(tw))
+            .h(px(28.))
+            .flex_shrink_0()
+            .gap(px(6.))
+            .pl(px(if active { 10. } else { 9. }))
+            .pr(px(6.))
+            .rounded(px(9.))
+            .group(group.clone())
+            .text_color(rgb(if active { tab_text } else { c.muted }))
+            .when(active, |s| s.bg(rgb(tab_fill)))
+            .hover(move |s| s.bg(rgb(c.hover)));
+
+            if let Some((bid, loading, favicon, muted, playing)) = browser_meta {
+                item = item
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |t, e: &MouseDownEvent, _, cx| {
                             t.click_xy = (e.position.x.into(), e.position.y.into());
-                            t.target = id.to_string();
+                            t.target = bid.to_string();
                             t.popup(Menu::Tab);
                             cx.stop_propagation();
                             cx.notify()
                         }),
                     )
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |t, _, w, cx| {
-                            if let Some(i) = t.browser.tabs.iter().position(|tab| tab.id == id) {
-                                t.close_tab(i, w, cx)
-                            }
-                            cx.stop_propagation()
-                        }),
-                    )
-                    .w(px(tw))
-                    .h(px(28.))
-                    .flex_shrink_0()
-                    .gap(px(4.))
-                    .pl(px(if active { 10.8 } else { 10. }))
-                    .pr(px(6.))
-                    .rounded(px(9.))
-                    .group(group.clone())
-                    .text_color(rgb(if active { tab_text } else { c.muted }))
-                    .when(active, |s| s.bg(rgb(tab_fill)))
-                    .hover(move |s| s.bg(rgb(c.hover)))
-                    .when(tab.loading, |v| {
-                        v.child(self.spinner(1_000_000 + i, c.subtle))
-                    })
-                    .when(!tab.loading, |v| {
-                        if let Some(image) = &tab.favicon {
+                    .when(loading, |v| v.child(self.spinner(1_000_000 + i, c.subtle)))
+                    .when(!loading, |v| {
+                        if let Some(image) = favicon {
                             v.child(
-                                img(image.clone())
-                                    .size(px(16.))
+                                img(image)
+                                    .size(px(15.))
                                     .flex_shrink_0()
                                     .object_fit(ObjectFit::Contain),
                             )
                         } else {
-                            v.child(icon(
-                                name,
-                                16.,
-                                if name == "github" { c.fg } else { c.subtle },
-                            ))
+                            v.child(icon(icon_name, 14.5, icon_color))
                         }
                     })
                     .child(label_view)
-                    .when(tab.muted || tab.playing, |s| {
+                    .when(muted || playing, |s| {
                         s.child(
-                            tile(("tab-volume", i), cx, move |t, _, _| t.toggle_tab_mute(id))
+                            tile(("tab-volume", i), cx, move |t, _, _| t.toggle_tab_mute(bid))
                                 .size(px(17.))
                                 .justify_center()
                                 .rounded_md()
                                 .child(icon(
-                                    if tab.muted { "volume-x" } else { "volume-2" },
-                                    14.,
+                                    if muted { "volume-x" } else { "volume-2" },
+                                    13.5,
                                     c.subtle,
                                 )),
                         )
-                    })
-                    .child(
-                        tile(("close-tab", i), cx, move |t, w, cx| t.close_tab(i, w, cx))
-                            .size(px(18.))
-                            .justify_center()
-                            .rounded_md()
-                            .when(!active, |s| {
-                                s.absolute()
-                                    .right(px(4.))
-                                    .opacity(0.)
-                                    .bg(rgb(c.hover))
-                                    .group_hover(group, |s| s.opacity(1.))
-                            })
-                            .hover(move |s| s.bg(rgb(c.badge)))
-                            .child(icon("x", 12., c.muted)),
-                    )
-                    .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx)),
-                )
-            }
-            header = header
-                .child(tabs)
-                .child(
-                    button("add-tab", "plus", "New tab  Ctrl+T", c, cx, |t, w, cx| {
-                        t.add_tab(w, cx)
-                    })
-                    .ml(px(0.65))
-                    .relative()
-                    .top(px(-0.8)),
-                )
-                .child(space());
-        } else if panel == Panel::Side {
-            header = header.child(self.side_header(c, cx))
-        } else if panel == Panel::Agents
-            && self.session.workers.parent == self.session.active
-            && let Some(worker) = self.session.workers.current()
-        {
-            let status = worker.status;
-            let details = super::agents::subtitle(worker);
-            let details = if details.is_empty() {
-                worker.role.clone()
+                    });
             } else {
-                details
-            };
-            let title = self.worker_display_title(worker);
-            header = header
-                .child(button(
-                    "agent-back",
-                    "arrow-left",
-                    tr("Back to subagents"),
-                    c,
-                    cx,
-                    Self::workers_back,
-                ))
-                .child(
-                    super::agents::agent_icon(&title, 16., self.prefs().light, self.last_scale)
-                        .id("worker-header-icon")
-                        .ml(px(2.))
-                        .tooltip(move |w, cx| Tooltip::new(tr(status.label())).build(w, cx)),
-                )
-                .child(
-                    label(title)
-                        .ml(px(4.))
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(if self.prefs().light { c.fg } else { 0xecebec }))
-                        .min_w_0()
-                        .flex_1(),
-                )
-                .when(width >= 380. && !details.is_empty(), |s| {
-                    s.child(
-                        label(details)
-                            .text_color(rgb(c.muted))
-                            .max_w(px(width * 0.36))
-                            .text_size(px(12.))
-                            .mr(px(4.)),
-                    )
-                })
-                .child(button(
-                    "refresh-agents",
-                    "refresh-cw",
-                    "Refresh subagents",
-                    c,
-                    cx,
-                    |t, _, _| t.session.agent_history(false),
-                ));
-        } else {
-            header = header
-                .when(matches!(panel, Panel::Agents | Panel::Sources), |s| {
-                    s.child(button(
-                        "back-to-summary",
-                        "arrow-left",
-                        tr("Back to summary"),
-                        c,
-                        cx,
-                        |t, w, cx| {
-                            t.open_panel(Panel::Summary, w, cx);
-                        },
-                    ))
-                })
-                .when(!matches!(panel, Panel::Summary | Panel::Sources), |s| {
-                    s.child(
-                        tile("panel-name", cx, |t, _, _| t.popup(Menu::Panels))
-                            .gap(px(7.))
-                            .rounded_md()
-                            .h(px(28.))
-                            .px(px(8.))
-                            .hover(move |s| s.bg(rgb(c.raised)))
-                            .child(
-                                label(tr(name))
-                                    .text_size(px(13.))
-                                    .font_weight(FontWeight::MEDIUM),
-                            )
-                            .child(icon("chevron-down", 12., c.muted)),
-                    )
-                })
-                .when(matches!(panel, Panel::Summary | Panel::Sources), |s| {
-                    s.child(
-                        label(tr(name))
-                            .ml(px(8.))
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM),
-                    )
-                })
-                .child(space());
-            if panel == Panel::Review {
-                header = header
-                    .when(width > 331., |s| {
-                        s.child(button(
-                            "find-git",
-                            "search",
-                            "Find in diff  Ctrl+F",
-                            c,
-                            cx,
-                            |t, w, cx| t.open_finder(true, w, cx),
-                        ))
-                    })
-                    .child(button(
-                        "commit-git",
-                        "git-commit-horizontal",
-                        "Commit or push",
-                        c,
-                        cx,
-                        Self::git_dialog,
-                    ))
-                    .child(button(
-                        "code-review",
-                        "scan-search",
-                        "Request a code review",
-                        c,
-                        cx,
-                        |t, _, _| t.popup(Menu::ReviewTarget),
-                    ))
-                    .child(button(
-                        "refresh-git",
-                        "refresh-cw",
-                        "Refresh changes",
-                        c,
-                        cx,
-                        |t, w, cx| t.refresh_review(w, cx),
-                    ))
-            } else if panel == Panel::Agents {
-                header = header.child(button(
-                    "refresh-agents",
-                    "refresh-cw",
-                    "Refresh subagents",
-                    c,
-                    cx,
-                    |t, _, _| {
-                        if t.session.workers.selected.is_empty() {
-                            t.session.load_agents()
-                        } else {
-                            t.session.agent_history(false)
-                        }
-                    },
-                ))
-            } else if panel == Panel::Files {
-                header = header
-                    .when(width >= 380., |s| {
-                        s.child(button(
-                            "open-folder",
-                            "folder-open",
-                            "Show in Explorer",
-                            c,
-                            cx,
-                            |t, _, cx| cx.open_with_system(&t.files.active_dir()),
-                        ))
-                    })
-                    .child(button(
-                        "refresh-folder",
-                        "refresh-cw",
-                        "Refresh",
-                        c,
-                        cx,
-                        Self::refresh_files,
-                    ))
-                    .child(button(
-                        "file-tools",
-                        "ellipsis",
-                        "File actions",
-                        c,
-                        cx,
-                        |t, _, _| t.popup(Menu::FileTools),
-                    ))
-            } else if panel == Panel::Terminal {
-                header = header
-                    .child(button(
-                        "term-plus",
-                        "plus",
-                        "New terminal  Ctrl+Shift+`",
-                        c,
-                        cx,
-                        Self::start_terminal,
-                    ))
-                    .when(width >= 365., |s| {
-                        s.child(button(
-                            "search-term",
-                            "search",
-                            "Find in terminal  Ctrl+F",
-                            c,
-                            cx,
-                            Self::open_terminal_search,
-                        ))
-                    })
-                    .child(button(
-                        "copy-term",
-                        "copy",
-                        "Copy selection or screen  Ctrl+Shift+C",
-                        c,
-                        cx,
-                        Self::copy_terminal,
-                    ))
-                    .child(button(
-                        "kill-term",
-                        "trash",
-                        "End terminal session",
-                        c,
-                        cx,
-                        Self::end_current_terminal,
-                    ))
+                item = item
+                    .child(icon(icon_name, 15., icon_color))
+                    .child(label_view);
             }
+
+            item = item
+                .child(
+                    tile(("close-tab", i), cx, move |t, w, cx| {
+                        t.close_workspace_tab(i, w, cx)
+                    })
+                    .size(px(18.))
+                    .justify_center()
+                    .rounded_md()
+                    .when(!active, |s| {
+                        s.absolute()
+                            .right(px(4.))
+                            .opacity(0.)
+                            .bg(rgb(c.hover))
+                            .group_hover(group, |s| s.opacity(1.))
+                    })
+                    .hover(move |s| s.bg(rgb(c.badge)))
+                    .child(icon("x", 12., c.muted)),
+                )
+                .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx));
+            tabs = tabs.child(item);
         }
         header = header
-            .when(
-                self.last_bounds.0 >= 700. && !matches!(panel, Panel::Summary | Panel::Sources),
-                |s| {
-                    s.child(
-                        button(
-                            "expand",
-                            if full { "minimize-2" } else { "maximize-2" },
-                            self.hint(if full {
-                                "Exit full view  Ctrl+Shift+F"
-                            } else {
-                                "Enter full view  Ctrl+Shift+F"
-                            }),
-                            c,
-                            cx,
-                            Self::full_view,
-                        )
-                        .mr(px(2.4)),
-                    )
-                },
+            .child(tabs)
+            .child(
+                button("add-tab", "plus", tr("New tab"), c, cx, |t, w, cx| {
+                    t.add_tab(w, cx)
+                })
+                .ml(px(1.)),
             )
+            .child(space())
+            .when(self.last_bounds.0 >= 700., |s| {
+                s.child(
+                    button(
+                        "expand",
+                        if full { "minimize-2" } else { "maximize-2" },
+                        self.hint(if full {
+                            "Exit full view  Ctrl+Shift+F"
+                        } else {
+                            "Enter full view  Ctrl+Shift+F"
+                        }),
+                        c,
+                        cx,
+                        Self::full_view,
+                    )
+                    .mr(px(1.)),
+                )
+            })
             .child(self.panel_menu_button("right-panel-menu", c, cx))
             .child(
                 self.right_panel_toggle("close-panel", c, cx)
@@ -722,6 +560,214 @@ impl Desktop {
             .overflow_hidden()
             .child(header)
             .child(line(c));
+        // Secondary context bar for panels with dedicated actions (Review, Files, Terminal, Side, Subagent detail)
+        if panel == Panel::Side {
+            out = out
+                .child(
+                    row()
+                        .w_full()
+                        .h(px(36.))
+                        .flex_shrink_0()
+                        .px(px(10.))
+                        .gap(px(4.))
+                        .child(self.side_header(c, cx)),
+                )
+                .child(line(c));
+        } else if panel == Panel::Agents
+            && self.session.workers.parent == self.session.active
+            && let Some(worker) = self.session.workers.current()
+        {
+            let status = worker.status;
+            let details = super::agents::subtitle(worker);
+            let details = if details.is_empty() {
+                worker.role.clone()
+            } else {
+                details
+            };
+            let title = self.worker_display_title(worker);
+            out = out
+                .child(
+                    row()
+                        .w_full()
+                        .h(px(36.))
+                        .flex_shrink_0()
+                        .px(px(10.))
+                        .gap(px(6.))
+                        .child(button(
+                            "agent-back",
+                            "arrow-left",
+                            tr("Back to subagents"),
+                            c,
+                            cx,
+                            Self::workers_back,
+                        ))
+                        .child(
+                            super::agents::agent_icon(
+                                &title,
+                                16.,
+                                self.prefs().light,
+                                self.last_scale,
+                            )
+                            .id("worker-header-icon")
+                            .tooltip(move |w, cx| Tooltip::new(tr(status.label())).build(w, cx)),
+                        )
+                        .child(
+                            label(title)
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(if self.prefs().light { c.fg } else { 0xecebec }))
+                                .min_w_0()
+                                .flex_1(),
+                        )
+                        .when(width >= 360. && !details.is_empty(), |s| {
+                            s.child(
+                                label(details)
+                                    .text_color(rgb(c.muted))
+                                    .max_w(px(width * 0.36))
+                                    .text_size(px(12.)),
+                            )
+                        })
+                        .child(button(
+                            "refresh-agents",
+                            "refresh-cw",
+                            "Refresh subagents",
+                            c,
+                            cx,
+                            |t, _, _| t.session.agent_history(false),
+                        )),
+                )
+                .child(line(c));
+        } else if panel == Panel::Review {
+            out = out
+                .child(
+                    row()
+                        .w_full()
+                        .h(px(34.))
+                        .flex_shrink_0()
+                        .px(px(10.))
+                        .gap(px(4.))
+                        .child(space())
+                        .when(width > 331., |s| {
+                            s.child(button(
+                                "find-git",
+                                "search",
+                                "Find in diff  Ctrl+F",
+                                c,
+                                cx,
+                                |t, w, cx| t.open_finder(true, w, cx),
+                            ))
+                        })
+                        .child(button(
+                            "commit-git",
+                            "git-commit-horizontal",
+                            "Commit or push",
+                            c,
+                            cx,
+                            Self::git_dialog,
+                        ))
+                        .child(button(
+                            "code-review",
+                            "scan-search",
+                            "Request a code review",
+                            c,
+                            cx,
+                            |t, _, _| t.popup(Menu::ReviewTarget),
+                        ))
+                        .child(button(
+                            "refresh-git",
+                            "refresh-cw",
+                            "Refresh changes",
+                            c,
+                            cx,
+                            |t, w, cx| t.refresh_review(w, cx),
+                        )),
+                )
+                .child(line(c));
+        } else if panel == Panel::Files {
+            out = out
+                .child(
+                    row()
+                        .w_full()
+                        .h(px(34.))
+                        .flex_shrink_0()
+                        .px(px(10.))
+                        .gap(px(4.))
+                        .child(space())
+                        .when(width >= 380., |s| {
+                            s.child(button(
+                                "open-folder",
+                                "folder-open",
+                                "Show in Explorer",
+                                c,
+                                cx,
+                                |t, _, cx| cx.open_with_system(&t.files.active_dir()),
+                            ))
+                        })
+                        .child(button(
+                            "refresh-folder",
+                            "refresh-cw",
+                            "Refresh",
+                            c,
+                            cx,
+                            Self::refresh_files,
+                        ))
+                        .child(button(
+                            "file-tools",
+                            "ellipsis",
+                            "File actions",
+                            c,
+                            cx,
+                            |t, _, _| t.popup(Menu::FileTools),
+                        )),
+                )
+                .child(line(c));
+        } else if panel == Panel::Terminal {
+            out = out
+                .child(
+                    row()
+                        .w_full()
+                        .h(px(34.))
+                        .flex_shrink_0()
+                        .px(px(10.))
+                        .gap(px(4.))
+                        .child(space())
+                        .child(button(
+                            "term-plus",
+                            "plus",
+                            "New terminal  Ctrl+Shift+`",
+                            c,
+                            cx,
+                            Self::start_terminal,
+                        ))
+                        .when(width >= 365., |s| {
+                            s.child(button(
+                                "search-term",
+                                "search",
+                                "Find in terminal  Ctrl+F",
+                                c,
+                                cx,
+                                Self::open_terminal_search,
+                            ))
+                        })
+                        .child(button(
+                            "copy-term",
+                            "copy",
+                            "Copy selection or screen  Ctrl+Shift+C",
+                            c,
+                            cx,
+                            Self::copy_terminal,
+                        ))
+                        .child(button(
+                            "kill-term",
+                            "trash",
+                            "End terminal session",
+                            c,
+                            cx,
+                            Self::end_current_terminal,
+                        )),
+                )
+                .child(line(c));
+        }
         match panel {
             Panel::Summary => out = out.child(self.summary_panel(c, cx)),
             Panel::Sources => out = out.child(self.sources_panel(c, cx)),

@@ -14,6 +14,9 @@ pub(super) struct Launcher {
     customizing: bool,
 }
 const TOOLS: &[(&str, &str, &str)] = &[
+    ("subagents", "bot", "Subagents"),
+    ("sources", "sources-link", "Sources"),
+    ("summary", "list-tree", "Summary"),
     ("files", "folder", "Files"),
     ("terminal", "square-terminal", "Terminal"),
     ("review", "git-branch", "Review"),
@@ -24,7 +27,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ("skills", "blocks", "Skills"),
     ("apps", "puzzle", "Plugins"),
 ];
-const DEFAULTS: &[&str] = &["files", "terminal", "review", "chat"];
+const DEFAULTS: &[&str] = &["subagents", "sources", "files", "terminal", "review", "summary"];
 impl Desktop {
     pub(super) fn blank_web(&self) -> bool {
         self.panel == Some(Panel::Browser)
@@ -249,9 +252,12 @@ impl Desktop {
                     self.new_chat(String::new(), w, cx);
                     self.close_panel(w, cx)
                 }
-                "files" => self.open_panel(Panel::Files, w, cx),
-                "review" => self.open_panel(Panel::Review, w, cx),
-                "terminal" => self.open_panel(Panel::Terminal, w, cx),
+                "subagents" => self.replace_blank_tab_with_panel(Panel::Agents, w, cx),
+                "sources" => self.replace_blank_tab_with_panel(Panel::Sources, w, cx),
+                "summary" => self.replace_blank_tab_with_panel(Panel::Summary, w, cx),
+                "files" => self.replace_blank_tab_with_panel(Panel::Files, w, cx),
+                "review" => self.replace_blank_tab_with_panel(Panel::Review, w, cx),
+                "terminal" => self.replace_blank_tab_with_panel(Panel::Terminal, w, cx),
                 "apps" => self.show_modal(Modal::Plugins, w, cx),
                 "skills" => self.show_modal(Modal::Skills, w, cx),
                 "history" => self.show_modal(Modal::History, w, cx),

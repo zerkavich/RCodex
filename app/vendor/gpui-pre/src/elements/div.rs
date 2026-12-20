@@ -2551,6 +2551,8 @@ impl Interactivity {
 
         if let Some(scroll_offset) = self.scroll_offset.as_ref() {
             let mut scroll_to_bottom = false;
+            let mut preserve_bottom = false;
+            let mut prev_max_y = px(0.);
             if let Some(scroll_handle) = self.tracked_scroll_handle.as_ref() {
                 {
                     let mut scroll_handle_state = scroll_handle.0.borrow_mut();
@@ -2560,6 +2562,8 @@ impl Interactivity {
                     // empty the first time the element is drawn.
                     scroll_handle_state.bounds = bounds;
                     scroll_to_bottom = mem::take(&mut scroll_handle_state.scroll_to_bottom);
+                    preserve_bottom = mem::take(&mut scroll_handle_state.preserve_bottom_distance);
+                    prev_max_y = scroll_handle_state.max_offset.y;
                 }
                 scroll_handle.scroll_to_active_item();
             }
@@ -2593,8 +2597,17 @@ impl Interactivity {
             let mut scroll_offset = scroll_offset.borrow_mut();
 
             scroll_offset.x = scroll_offset.x.clamp(-scroll_max.x, px(0.));
+            let mut preserved_growth = px(0.);
             if scroll_to_bottom {
                 scroll_offset.y = -scroll_max.y;
+            } else if preserve_bottom {
+                let growth = scroll_max.y - prev_max_y;
+                if growth > px(0.5) {
+                    scroll_offset.y = (scroll_offset.y - growth).clamp(-scroll_max.y, px(0.));
+                    preserved_growth = growth;
+                } else {
+                    scroll_offset.y = scroll_offset.y.clamp(-scroll_max.y, px(0.));
+                }
             } else {
                 scroll_offset.y = scroll_offset.y.clamp(-scroll_max.y, px(0.));
             }
@@ -2602,6 +2615,9 @@ impl Interactivity {
             if let Some(mut scroll_handle_state) = tracked_scroll_handle {
                 scroll_handle_state.max_offset = scroll_max;
                 scroll_handle_state.bounds = bounds;
+                if preserved_growth > px(0.) {
+                    scroll_handle_state.last_preserved_growth += preserved_growth;
+                }
             }
 
             *scroll_offset
@@ -4353,6 +4369,8 @@ struct ScrollHandleState {
     max_offset: Point<Pixels>,
     child_bounds: Vec<Bounds<Pixels>>,
     scroll_to_bottom: bool,
+    preserve_bottom_distance: bool,
+    last_preserved_growth: Pixels,
     overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,
 }
@@ -4396,6 +4414,18 @@ impl ScrollHandle {
     /// Get the maximum scroll offset.
     pub fn max_offset(&self) -> Point<Pixels> {
         self.0.borrow().max_offset
+    }
+
+    /// Compensate for content prepended at the top in the same prepaint pass,
+    /// keeping the viewport anchored to the current scroll distance from the bottom.
+    pub fn preserve_bottom_distance(&self) {
+        self.0.borrow_mut().preserve_bottom_distance = true;
+    }
+
+    /// Take the vertical growth absorbed by `preserve_bottom_distance` since the last call.
+    pub fn take_preserved_growth(&self) -> Pixels {
+        let mut state = self.0.borrow_mut();
+        mem::take(&mut state.last_preserved_growth)
     }
 
     /// Get the top child that's scrolled into view.

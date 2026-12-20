@@ -843,11 +843,39 @@ pub struct TurnMeta {
     pub started_ms: Option<i64>,
     pub completed_ms: Option<i64>,
     pub tokens: Option<u64>,
+    pub input_tokens: Option<u64>,
+    pub cached_input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub reasoning_output_tokens: Option<u64>,
+}
+
+pub fn parse_usage_into(v: &Value, meta: &mut TurnMeta) {
+    let pick = |snake: &str, camel: &str| {
+        v[snake]
+            .as_u64()
+            .or_else(|| v[camel].as_u64())
+            .filter(|n| *n > 0)
+    };
+    if let Some(total) = pick("total_tokens", "totalTokens") {
+        meta.tokens = Some(total);
+    }
+    if let Some(input) = pick("input_tokens", "inputTokens") {
+        meta.input_tokens = Some(input);
+    }
+    if let Some(cached) = pick("cached_input_tokens", "cachedInputTokens") {
+        meta.cached_input_tokens = Some(cached);
+    }
+    if let Some(output) = pick("output_tokens", "outputTokens") {
+        meta.output_tokens = Some(output);
+    }
+    if let Some(reasoning) = pick("reasoning_output_tokens", "reasoningOutputTokens") {
+        meta.reasoning_output_tokens = Some(reasoning);
+    }
 }
 
 fn rollout_meta(input: &str) -> HashMap<String, TurnMeta> {
     let mut bounds: HashMap<String, (i64, i64)> = HashMap::new();
-    let mut tokens: HashMap<String, u64> = HashMap::new();
+    let mut usage_map: HashMap<String, TurnMeta> = HashMap::new();
     let mut current_turn: Option<String> = None;
     for line in input.lines() {
         if !line.contains("\"event_msg\"") {
@@ -879,30 +907,37 @@ fn rollout_meta(input: &str) -> HashMap<String, TurnMeta> {
             } else {
                 current_turn.as_deref()
             };
-            if let Some(turn_key) = target
-                && let Some(total) = payload["info"]["last_token_usage"]["total_tokens"]
-                    .as_u64()
-                    .or_else(|| payload["info"]["total_token_usage"]["total_tokens"].as_u64())
-                    .filter(|n| *n > 0)
-            {
-                tokens.insert(turn_key.to_owned(), total);
+            if let Some(turn_key) = target {
+                let last = &payload["info"]["last_token_usage"];
+                let fallback = &payload["info"]["total_token_usage"];
+                let src = if last["total_tokens"].as_u64().is_some_and(|n| n > 0)
+                    || last["input_tokens"].as_u64().is_some_and(|n| n > 0)
+                {
+                    last
+                } else {
+                    fallback
+                };
+                let mut parsed = TurnMeta::default();
+                parse_usage_into(src, &mut parsed);
+                if parsed.tokens.is_some()
+                    || parsed.input_tokens.is_some()
+                    || parsed.output_tokens.is_some()
+                {
+                    usage_map.insert(turn_key.to_owned(), parsed);
+                }
             }
         }
     }
     let mut out = HashMap::new();
     for (id, (first, last)) in bounds {
-        out.insert(
-            id.clone(),
-            TurnMeta {
-                elapsed: timestamp_span([first, last]),
-                started_ms: Some(first),
-                completed_ms: Some(last),
-                tokens: tokens.remove(&id),
-            },
-        );
+        let mut meta = usage_map.remove(&id).unwrap_or_default();
+        meta.elapsed = timestamp_span([first, last]);
+        meta.started_ms = Some(first);
+        meta.completed_ms = Some(last);
+        out.insert(id, meta);
     }
-    for (id, tok) in tokens {
-        out.entry(id).or_default().tokens = Some(tok);
+    for (id, meta) in usage_map {
+        out.insert(id, meta);
     }
     out
 }
@@ -1001,6 +1036,26 @@ mod turn_work_tests {
                 .iter()
                 .all(|row| matches!(row, TimelineRow::Message(_, false)))
         );
+    }
+
+    #[test]
+    fn rollout_meta_extracts_token_breakdown_and_timestamps() {
+        let meta = rollout_meta(concat!(
+            r#"{"timestamp":"2026-12-20T12:00:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-20T12:00:12Z","type":"event_msg","payload":{"type":"token_count","turn_id":"t1","info":{"last_token_usage":{"total_tokens":4200,"input_tokens":3100,"cached_input_tokens":2000,"output_tokens":900,"reasoning_output_tokens":200}}}}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-20T12:00:15Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}"#
+        ));
+        let t1 = meta.get("t1").expect("t1 meta");
+        assert_eq!(t1.elapsed, Some(Duration::from_secs(15)));
+        assert_eq!(t1.tokens, Some(4200));
+        assert_eq!(t1.input_tokens, Some(3100));
+        assert_eq!(t1.cached_input_tokens, Some(2000));
+        assert_eq!(t1.output_tokens, Some(900));
+        assert_eq!(t1.reasoning_output_tokens, Some(200));
+        assert!(t1.started_ms.is_some());
+        assert!(t1.completed_ms.is_some());
     }
 
     #[test]
@@ -1419,6 +1474,24 @@ impl Chat {
                 .or_else(|| turn["tokenUsage"]["totalTokens"].as_u64())
                 .filter(|n| *n > 0)
                 .or_else(|| meta.and_then(|m| m.tokens));
+            if !turn_id.is_empty() {
+                let entry = self
+                    .rollout_meta
+                    .get_or_insert_with(HashMap::new)
+                    .entry(turn_id.to_owned())
+                    .or_default();
+                if entry.started_ms.is_none() {
+                    entry.started_ms = turn_started;
+                }
+                if entry.completed_ms.is_none() {
+                    entry.completed_ms = turn_completed;
+                }
+                parse_usage_into(&turn["tokenUsage"]["last"], entry);
+                parse_usage_into(&turn["usage"], entry);
+                if entry.tokens.is_none() {
+                    entry.tokens = turn_tokens;
+                }
+            }
             if !turn_id.is_empty() && status == "completed" {
                 let duration = self.completed_turns.entry(turn_id.to_owned()).or_default();
                 if duration.is_none() {

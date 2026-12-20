@@ -243,14 +243,15 @@ pub(super) fn button(
     let tip = tip.into();
     let size = match id {
         "panels" | "share" => 16.1,
-        "add" | "dictate" | "close-panel" => 16.,
+        "add" | "dictate" | "close-panel" | "sidebar" => 16.,
         "add-tab" => 16.4,
         "web-back" | "web-fwd" => 14.,
         _ => 15.,
     };
     let color = match id {
         "add" | "dictate" | "close-panel" | "add-tab" => c.strong(),
-        "sidebar" | "sort" | "search" => c.muted,
+        "sort" | "search" => c.muted,
+        "sidebar" | "back" | "forward" => c.subtle,
         "panels" | "share" | "web-reload" | "web-attach" | "web-chat" | "web-more" => c.fg,
         _ => c.subtle,
     };
@@ -690,7 +691,7 @@ impl Desktop {
                 }
                 ("n", true) => self.temporary_chat(w, cx),
                 ("n", false) | ("o", true) => self.new_chat(String::new(), w, cx),
-                ("tab", _) if self.panel == Some(Panel::Browser) => self.browser_shortcut(
+                ("tab", _) if self.panel.is_some() => self.browser_shortcut(
                     if shift {
                         browser::BrowserKey::Previous
                     } else {
@@ -711,10 +712,9 @@ impl Desktop {
                         s.select_all(w, c)
                     })
                 }
-                ("w" | "f4", _) if self.panel == Some(Panel::Browser) => {
-                    self.close_tab(self.browser.active, w, cx)
+                ("w" | "f4", _) if self.panel.is_some() => {
+                    self.close_workspace_tab(self.active_workspace_tab, w, cx)
                 }
-                ("w" | "f4", _) if self.panel.is_some() => self.close_panel(w, cx),
                 ("w", _) if self.chat().temporary.is_some() => {
                     self.request_temp_close(&self.chat().draft_id.clone(), w, cx)
                 }
@@ -737,7 +737,7 @@ impl Desktop {
                 }
                 ("c", true) => clipboard(self.cwd(), cx),
                 (";" | ":", true) => self.copy_block(cx),
-                ("[" | "]" | "pageup" | "pagedown", true) if self.panel == Some(Panel::Browser) => {
+                ("[" | "]" | "pageup" | "pagedown", true) if self.panel.is_some() => {
                     self.browser_shortcut(
                         if key == "[" || key == "pageup" {
                             browser::BrowserKey::Previous
@@ -748,7 +748,7 @@ impl Desktop {
                         cx,
                     )
                 }
-                ("pageup" | "pagedown", false) if self.panel == Some(Panel::Browser) => self
+                ("pageup" | "pagedown", false) if self.panel.is_some() => self
                     .browser_shortcut(
                         if key == "pageup" {
                             browser::BrowserKey::Previous

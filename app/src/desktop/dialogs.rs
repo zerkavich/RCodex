@@ -651,6 +651,7 @@ impl Desktop {
             }
             Modal::Close => tr("Close Codex Rust?"),
             Modal::ConfirmArchive => tr("Archive chat?"),
+            Modal::MessageDetails => tr("Request details"),
         };
         let has_list = matches!(
             m,
@@ -676,6 +677,7 @@ impl Desktop {
                     | Modal::Commit
                     | Modal::Implement
                     | Modal::Settings
+                    | Modal::MessageDetails
             );
         let ww = (width - 32.).min(if m == Modal::Image {
             908.
@@ -1025,6 +1027,9 @@ impl Desktop {
                 Modal::EditQueued => card = card.child(self.queue_dialog(c, cx)),
                 Modal::Downloads => card = card.child(self.download_view(ww, height, c, cx)),
                 Modal::Image => card = card.child(self.gallery_view(ww, height, c, cx)),
+                Modal::MessageDetails => {
+                    card = card.child(self.message_details_view(height, c, cx))
+                }
                 Modal::About => {
                     static LOGO: std::sync::OnceLock<std::sync::Arc<gpui::Image>> =
                         std::sync::OnceLock::new();
@@ -1159,5 +1164,401 @@ impl Desktop {
                 cx.listener(|t, _, w, cx| t.dismiss(w, cx)),
             )
             .child(card)
+    }
+
+    fn message_details_view(&self, height: f32, c: Colors, cx: &mut Cx) -> Div {
+        fn format_count(n: u64) -> String {
+            let digits = n.to_string();
+            let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+            for (i, ch) in digits.chars().rev().enumerate() {
+                if i > 0 && i % 3 == 0 {
+                    out.push('\u{202f}');
+                }
+                out.push(ch);
+            }
+            out.chars().rev().collect()
+        }
+        fn format_duration_human(d: Duration) -> String {
+            let secs = d.as_secs();
+            let ru = crate::i18n::current() == crate::i18n::UiLanguage::Ru;
+            if secs >= 3600 {
+                let h = secs / 3600;
+                let m = (secs % 3600) / 60;
+                let s = secs % 60;
+                if ru {
+                    format!("{h} ч {m} мин {s} с")
+                } else {
+                    format!("{h}h {m}m {s}s")
+                }
+            } else if secs >= 60 {
+                let m = secs / 60;
+                let s = secs % 60;
+                if ru {
+                    format!("{m} мин {s} с")
+                } else {
+                    format!("{m}m {s}s")
+                }
+            } else if secs > 0 {
+                if ru {
+                    format!("{secs} с")
+                } else {
+                    format!("{secs}s")
+                }
+            } else {
+                format!("{} ms", d.as_millis())
+            }
+        }
+        fn format_timestamp_full(ms: i64) -> Option<String> {
+            chrono::DateTime::from_timestamp_millis(ms).map(|dt| {
+                dt.with_timezone(&chrono::Local)
+                    .format("%d.%m.%Y %H:%M:%S")
+                    .to_string()
+            })
+        }
+        fn detail_row(k: &str, v: String, mono: bool, c: Colors, f: &crate::model::Fonts) -> Div {
+            let val = div()
+                .text_size(px(13.))
+                .text_color(rgb(c.fg))
+                .when(mono, |s| s.font_family(f.mono()).text_size(px(12.)))
+                .child(v);
+            row()
+                .w_full()
+                .justify_between()
+                .gap(px(12.))
+                .py(px(4.))
+                .child(
+                    label(k.to_owned())
+                        .text_size(px(13.))
+                        .text_color(rgb(c.muted))
+                        .flex_shrink_0(),
+                )
+                .child(val)
+        }
+
+        let chat = self.source_chat(self.details_source);
+        let Some(msg) = chat.messages.iter().find(|m| m.id == self.target) else {
+            return col()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .text_color(rgb(c.muted))
+                        .child(tr("Message not found")),
+                )
+                .child(row().justify_end().child(pill(
+                    "close-details",
+                    tr("Close"),
+                    false,
+                    c,
+                    cx,
+                    |t, w, cx| t.dismiss(w, cx),
+                )));
+        };
+
+        let f = &self.prefs().fonts;
+        let turn_id = msg.turn_id();
+        let meta = turn_id
+            .and_then(|id| chat.rollout_meta.as_ref().and_then(|m| m.get(id)))
+            .copied();
+        let role_label = match msg.role {
+            crate::model::Role::User => tr("Пользователь"),
+            _ => tr("Ассистент"),
+        };
+        let model_text = if chat.info.model.is_empty() {
+            String::new()
+        } else if chat.info.effort.is_empty() {
+            chat.info.model.clone()
+        } else {
+            format!("{} · {}", chat.info.model, chat.info.effort)
+        };
+        let ts_ms = msg.timestamp.or_else(|| {
+            meta.and_then(|m| {
+                if msg.role == crate::model::Role::User {
+                    m.started_ms.or(m.completed_ms)
+                } else {
+                    m.completed_ms.or(m.started_ms)
+                }
+            })
+        });
+        let ts_text = ts_ms.and_then(format_timestamp_full);
+        let elapsed = turn_id
+            .and_then(|id| chat.completed_turns.get(id).copied().flatten())
+            .or_else(|| meta.and_then(|m| m.elapsed))
+            .or_else(|| msg.elapsed_ms.map(Duration::from_millis));
+
+        let total_tokens = msg.tokens.or_else(|| meta.and_then(|m| m.tokens));
+        let input_tokens = meta.and_then(|m| m.input_tokens);
+        let cached_tokens = meta.and_then(|m| m.cached_input_tokens);
+        let output_tokens = meta.and_then(|m| m.output_tokens);
+        let reasoning_tokens = meta.and_then(|m| m.reasoning_output_tokens);
+
+        let mut cmd_count = 0usize;
+        let mut edit_files = 0usize;
+        let mut worker_count = 0usize;
+        let mut tool_count = 0usize;
+        if let Some(tid) = turn_id {
+            for m in chat.messages.iter().filter(|m| m.turn_id() == Some(tid)) {
+                if m.command.is_some() {
+                    cmd_count += 1;
+                } else if let Some(edits) = &m.edits {
+                    edit_files += edits.files.len();
+                } else if !m.workers.is_empty() {
+                    worker_count += m.workers.len();
+                } else if m.role == crate::model::Role::Tool {
+                    tool_count += 1;
+                }
+            }
+        }
+
+        let mut summary_lines = vec![format!("Role: {role_label}")];
+        if !model_text.is_empty() {
+            summary_lines.push(format!("Model: {model_text}"));
+        }
+        if let Some(ts) = &ts_text {
+            summary_lines.push(format!("Timestamp: {ts}"));
+        }
+        if let Some(d) = elapsed {
+            summary_lines.push(format!("Duration: {}", format_duration_human(d)));
+        }
+        if let Some(n) = total_tokens {
+            summary_lines.push(format!("Total tokens: {n}"));
+        }
+        if let Some(n) = input_tokens {
+            summary_lines.push(format!("Input tokens: {n}"));
+        }
+        if let Some(n) = cached_tokens {
+            summary_lines.push(format!("Cached input: {n}"));
+        }
+        if let Some(n) = output_tokens {
+            summary_lines.push(format!("Output tokens: {n}"));
+        }
+        if let Some(n) = reasoning_tokens {
+            summary_lines.push(format!("Reasoning tokens: {n}"));
+        }
+        if cmd_count > 0 || edit_files > 0 || worker_count > 0 || tool_count > 0 {
+            summary_lines.push(format!(
+                "Activity: commands={cmd_count}, edited_files={edit_files}, subagents={worker_count}, tools={tool_count}"
+            ));
+        }
+        if !chat.info.id.is_empty() {
+            summary_lines.push(format!("Thread ID: {}", chat.info.id));
+        }
+        if let Some(tid) = turn_id {
+            summary_lines.push(format!("Turn ID: {tid}"));
+        }
+        if !msg.id.is_empty() {
+            summary_lines.push(format!("Message ID: {}", msg.id));
+        }
+        let summary_text = summary_lines.join("\n");
+
+        let mut overview = col()
+            .w_full()
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(12.))
+            .bg(rgb(c.raised))
+            .border_1()
+            .border_color(rgb(c.badge))
+            .child(detail_row(tr("Role"), role_label.to_owned(), false, c, f));
+        if !model_text.is_empty() {
+            overview = overview.child(detail_row(tr("Модель"), model_text, false, c, f));
+        }
+        if let Some(ts) = ts_text {
+            overview = overview.child(detail_row(tr("Время отправки"), ts, false, c, f));
+        }
+        if let Some(d) = elapsed {
+            overview = overview.child(detail_row(
+                tr("Длительность"),
+                format_duration_human(d),
+                false,
+                c,
+                f,
+            ));
+        }
+
+        let mut tokens_box = col()
+            .w_full()
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(12.))
+            .bg(rgb(c.raised))
+            .border_1()
+            .border_color(rgb(c.badge));
+        let has_tokens = total_tokens.is_some()
+            || input_tokens.is_some()
+            || cached_tokens.is_some()
+            || output_tokens.is_some()
+            || reasoning_tokens.is_some();
+        if has_tokens {
+            if let Some(n) = total_tokens {
+                tokens_box = tokens_box.child(detail_row(
+                    tr("Всего токенов"),
+                    format_count(n),
+                    true,
+                    c,
+                    f,
+                ));
+            }
+            if let Some(n) = input_tokens {
+                tokens_box = tokens_box.child(detail_row(
+                    tr("Входные токены"),
+                    format_count(n),
+                    true,
+                    c,
+                    f,
+                ));
+            }
+            if let Some(n) = cached_tokens {
+                let pct = input_tokens
+                    .filter(|&inp| inp > 0)
+                    .map(|inp| format!(" ({}%)", (n * 100) / inp))
+                    .unwrap_or_default();
+                tokens_box = tokens_box.child(detail_row(
+                    tr("Кэшировано"),
+                    format!("{}{pct}", format_count(n)),
+                    true,
+                    c,
+                    f,
+                ));
+            }
+            if let Some(n) = output_tokens {
+                tokens_box = tokens_box.child(detail_row(
+                    tr("Выходные токены"),
+                    format_count(n),
+                    true,
+                    c,
+                    f,
+                ));
+            }
+            if let Some(n) = reasoning_tokens {
+                tokens_box = tokens_box.child(detail_row(
+                    tr("Токены рассуждений"),
+                    format_count(n),
+                    true,
+                    c,
+                    f,
+                ));
+            }
+        } else {
+            tokens_box = tokens_box.child(
+                div()
+                    .py(px(4.))
+                    .text_size(px(13.))
+                    .text_color(rgb(c.muted))
+                    .child(tr("Нет данных о токенах")),
+            );
+        }
+
+        let mut body = col()
+            .id("message-details-body")
+            .w_full()
+            .max_h(px((height - 200.).max(180.)))
+            .overflow_y_scroll()
+            .gap(px(10.))
+            .child(overview)
+            .child(tokens_box);
+
+        if cmd_count > 0 || edit_files > 0 || worker_count > 0 || tool_count > 0 {
+            let mut act = col()
+                .w_full()
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(12.))
+                .bg(rgb(c.raised))
+                .border_1()
+                .border_color(rgb(c.badge))
+                .child(
+                    div()
+                        .pb(px(3.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(c.muted))
+                        .child(tr("Активность шага")),
+                );
+            if cmd_count > 0 {
+                act = act.child(detail_row(tr("Команды"), cmd_count.to_string(), true, c, f));
+            }
+            if edit_files > 0 {
+                act = act.child(detail_row(
+                    tr("Правки файлов"),
+                    edit_files.to_string(),
+                    true,
+                    c,
+                    f,
+                ));
+            }
+            if worker_count > 0 {
+                act = act.child(detail_row(
+                    tr("Субагенты"),
+                    worker_count.to_string(),
+                    true,
+                    c,
+                    f,
+                ));
+            }
+            if tool_count > 0 {
+                act = act.child(detail_row(
+                    tr("Вызовы инструментов"),
+                    tool_count.to_string(),
+                    true,
+                    c,
+                    f,
+                ));
+            }
+            body = body.child(act);
+        }
+
+        let mut ids = col()
+            .w_full()
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(12.))
+            .bg(rgb(c.raised))
+            .border_1()
+            .border_color(rgb(c.badge))
+            .child(
+                div()
+                    .pb(px(3.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(c.muted))
+                    .child(tr("Идентификаторы")),
+            );
+        if !chat.info.id.is_empty() {
+            ids = ids.child(detail_row("Thread", chat.info.id.clone(), true, c, f));
+        }
+        if let Some(tid) = turn_id {
+            ids = ids.child(detail_row("Turn", tid.to_owned(), true, c, f));
+        }
+        if !msg.id.is_empty() {
+            ids = ids.child(detail_row("Message", msg.id.clone(), true, c, f));
+        }
+        body = body.child(ids);
+
+        col().w_full().gap(px(12.)).child(body).child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(px(8.))
+                .child(pill(
+                    "copy-details",
+                    tr("Копировать сводку"),
+                    false,
+                    c,
+                    cx,
+                    move |t, _, cx| {
+                        clipboard(summary_text.clone(), cx);
+                        t.notify_success(tr("Copied"), cx);
+                    },
+                ))
+                .child(pill(
+                    "close-details",
+                    tr("Close"),
+                    true,
+                    c,
+                    cx,
+                    |t, w, cx| t.dismiss(w, cx),
+                )),
+        )
     }
 }

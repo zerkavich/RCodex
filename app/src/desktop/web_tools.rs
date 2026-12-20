@@ -42,7 +42,7 @@ impl Desktop {
     }
     pub(super) fn reveal_tab(&self, w: &mut Win, cx: &mut Cx) {
         let scroll = self.web_tabs.clone();
-        let i = self.browser.active;
+        let i = self.active_workspace_tab;
         w.on_next_frame(move |_, _| scroll.scroll_to_item(i));
         cx.notify()
     }
