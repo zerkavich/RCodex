@@ -1,4 +1,14 @@
 use super::*;
+
+fn summary_heading(title: &'static str) -> Div {
+    row().w_full().h(px(30.)).flex_shrink_0().child(
+        label(tr(title))
+            .flex_1()
+            .text_size(px(13.))
+            .font_weight(FontWeight::SEMIBOLD),
+    )
+}
+
 #[derive(Clone)]
 struct MovedTab {
     id: u64,
@@ -23,6 +33,218 @@ impl Render for MovedTab {
     }
 }
 impl Desktop {
+    fn open_mcp_settings(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.show_modal(Modal::Settings, w, cx);
+        self.select_page(settings::Page::Mcp, cx);
+    }
+
+    fn create_output_prompt(&mut self, w: &mut Win, cx: &mut Cx) {
+        if self.panel.is_some() && (self.web_zoom || self.last_bounds.0 < 700.) {
+            self.close_panel(w, cx);
+        }
+        self.insert_text(
+            tr("Create a file and link it in your reply. ").to_owned(),
+            w,
+            cx,
+        );
+    }
+
+    fn summary_panel(&self, c: Colors, cx: &mut Cx) -> Stateful<Div> {
+        let mut outputs = col()
+            .gap(px(3.))
+            .child(summary_heading("Outputs").child(button(
+                "add-output",
+                "plus",
+                tr("Create output"),
+                c,
+                cx,
+                Self::create_output_prompt,
+            )));
+        let mut seen = HashSet::new();
+        let links: Vec<_> = self
+            .chat()
+            .messages
+            .iter()
+            .rev()
+            .filter(|m| !m.running)
+            .flat_map(|m| m.linked_files.iter())
+            .filter(|link| seen.insert(*link))
+            .cloned()
+            .collect();
+        let cards = workspace::resources::cards(Path::new(&self.cwd()), &links);
+        if cards.is_empty() {
+            outputs = outputs.child(
+                tile("create-output", cx, Self::create_output_prompt)
+                    .h(px(31.))
+                    .px(px(6.))
+                    .gap(px(7.))
+                    .rounded_md()
+                    .hover(move |s| s.bg(rgb(c.hover)))
+                    .text_color(rgb(c.muted))
+                    .text_size(px(13.))
+                    .child(icon("file-plus", 14., c.muted))
+                    .child(tr("Create output")),
+            );
+        }
+        for (i, file) in cards.into_iter().enumerate() {
+            outputs = outputs.child(
+                tile(("summary-output", i), cx, move |t, w, cx| {
+                    t.output_action(&file.href, resources::Action::Open, w, cx);
+                })
+                .w_full()
+                .h(px(31.))
+                .px(px(6.))
+                .gap(px(7.))
+                .rounded_md()
+                .hover(move |s| s.bg(rgb(c.hover)))
+                .child(icon("file-text", 15., c.muted))
+                .child(label(file.name).flex_1().text_size(px(13.))),
+            );
+        }
+        col()
+            .id("summary")
+            .w_full()
+            .flex_1()
+            .overflow_y_scroll()
+            .px(px(16.))
+            .py(px(12.))
+            .gap(px(14.))
+            .child(outputs)
+            .child(
+                col()
+                    .child(summary_heading("Subagents"))
+                    .child(self.agents_summary(c, cx)),
+            )
+            .child(self.mcp_sources(true, c, cx))
+    }
+
+    fn mcp_sources(&self, compact: bool, c: Colors, cx: &mut Cx) -> Div {
+        let mut list = col().gap(px(3.)).child(
+            summary_heading(if compact { "Sources" } else { "MCP servers" }).child(button(
+                "add-source",
+                "plus",
+                tr("MCP servers"),
+                c,
+                cx,
+                Self::open_mcp_settings,
+            )),
+        );
+        let inventory = &self.session.extensions;
+        let servers = inventory
+            .servers
+            .iter()
+            .filter(|server| {
+                !compact
+                    || server.runtime == "Connected"
+                    || (server.runtime == "Configured"
+                        && (!server.tools.is_empty()
+                            || server.resources > 0
+                            || server.templates > 0))
+            })
+            .take(if compact { 4 } else { usize::MAX });
+        let mut empty = true;
+        for (i, server) in servers.enumerate() {
+            empty = false;
+            let selection =
+                integrations::Selection::Server(server.name.clone(), server.environment.clone());
+            list = list.child(
+                tile(("summary-server", i), cx, move |t, w, cx| {
+                    t.open_mcp_settings(w, cx);
+                    t.inspect(selection.clone(), w, cx);
+                })
+                .w_full()
+                .h(px(31.))
+                .px(px(6.))
+                .gap(px(7.))
+                .rounded_md()
+                .hover(move |s| s.bg(rgb(c.hover)))
+                .child(icon("server", 15., c.muted))
+                .child(label(server.name.clone()).flex_1().text_size(px(13.)))
+                .when(!compact, |s| {
+                    s.child(
+                        label(tr(&server.runtime).to_owned())
+                            .text_size(px(12.))
+                            .text_color(rgb(c.muted)),
+                    )
+                }),
+            );
+        }
+        if let Some(error) = &inventory.server_error {
+            list = list.child(
+                div()
+                    .px(px(6.))
+                    .py(px(4.))
+                    .text_size(px(13.))
+                    .text_color(rgb(c.bad))
+                    .child(tr(error).to_owned()),
+            );
+        } else if empty {
+            list = list.child(
+                label(tr(if inventory.reading {
+                    "Loading…"
+                } else {
+                    "No MCP servers connected"
+                }))
+                .px(px(6.))
+                .py(px(4.))
+                .text_size(px(13.))
+                .text_color(rgb(c.muted)),
+            );
+        }
+        if compact {
+            list = list.child(
+                tile("all-sources", cx, |t, w, cx| {
+                    t.open_panel(Panel::Sources, w, cx);
+                })
+                .self_start()
+                .h(px(29.))
+                .px(px(6.))
+                .gap(px(5.))
+                .rounded_md()
+                .text_size(px(13.))
+                .text_color(rgb(c.muted))
+                .hover(move |s| s.bg(rgb(c.hover)))
+                .child(tr("Show all"))
+                .child(icon("chevron-right", 13., c.muted)),
+            );
+        }
+        list.flex_shrink_0()
+    }
+
+    fn sources_panel(&self, c: Colors, cx: &mut Cx) -> Stateful<Div> {
+        let entries = self.chat().sources();
+        let mut out = col()
+            .id("sources-panel")
+            .w_full()
+            .flex_1()
+            .overflow_y_scroll()
+            .px(px(16.))
+            .py(px(12.))
+            .gap(px(3.))
+            .child(self.mcp_sources(false, c, cx));
+        if !entries.is_empty() {
+            out = out.child(summary_heading("Chat sources").mt(px(11.)));
+        }
+        for (i, entry) in entries.into_iter().enumerate() {
+            let key = entry.key();
+            out = out.child(
+                tile(("summary-source", i), cx, move |t, w, cx| {
+                    t.open_source(&key, w, cx);
+                })
+                .w_full()
+                .flex_shrink_0()
+                .h(px(31.))
+                .px(px(6.))
+                .gap(px(7.))
+                .rounded_md()
+                .hover(move |s| s.bg(rgb(c.hover)))
+                .child(icon(entry.kind.icon(), 15., c.muted))
+                .child(label(entry.title).flex_1().text_size(px(13.))),
+            );
+        }
+        out
+    }
+
     pub(super) fn cwd(&self) -> String {
         if self.chat().info.cwd.is_empty() {
             self.prefs().chat_root().into()
@@ -40,6 +262,8 @@ impl Desktop {
         let c = self.colors();
         let panel = self.motion.retained_panel.unwrap_or(Panel::Browser);
         let name = match panel {
+            Panel::Summary => "Summary",
+            Panel::Sources => "Sources",
             Panel::Browser => "Browser",
             Panel::Terminal => "Terminal",
             Panel::Files => "Files",
@@ -255,20 +479,42 @@ impl Desktop {
             header = header.child(self.side_header(c, cx))
         } else {
             header = header
-                .child(
-                    tile("panel-name", cx, |t, _, _| t.popup(Menu::Panels))
-                        .gap(px(7.))
-                        .rounded_md()
-                        .h(px(28.))
-                        .px(px(8.))
-                        .hover(move |s| s.bg(rgb(c.raised)))
-                        .child(
-                            label(tr(name))
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::SEMIBOLD),
-                        )
-                        .child(icon("chevron-down", 12., c.muted)),
-                )
+                .when(matches!(panel, Panel::Agents | Panel::Sources), |s| {
+                    s.child(button(
+                        "back-to-summary",
+                        "arrow-left",
+                        tr("Back to summary"),
+                        c,
+                        cx,
+                        |t, w, cx| {
+                            t.open_panel(Panel::Summary, w, cx);
+                        },
+                    ))
+                })
+                .when(!matches!(panel, Panel::Summary | Panel::Sources), |s| {
+                    s.child(
+                        tile("panel-name", cx, |t, _, _| t.popup(Menu::Panels))
+                            .gap(px(7.))
+                            .rounded_md()
+                            .h(px(28.))
+                            .px(px(8.))
+                            .hover(move |s| s.bg(rgb(c.raised)))
+                            .child(
+                                label(tr(name))
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD),
+                            )
+                            .child(icon("chevron-down", 12., c.muted)),
+                    )
+                })
+                .when(matches!(panel, Panel::Summary | Panel::Sources), |s| {
+                    s.child(
+                        label(tr(name))
+                            .ml(px(8.))
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                })
                 .child(space());
             if panel == Panel::Review {
                 header = header
@@ -388,34 +634,31 @@ impl Desktop {
             }
         }
         header = header
-            .when(self.last_bounds.0 >= 700., |s| {
-                s.child(
-                    button(
-                        "expand",
-                        if full { "minimize-2" } else { "maximize-2" },
-                        self.hint(if full {
-                            "Exit full view  Ctrl+Shift+F"
-                        } else {
-                            "Enter full view  Ctrl+Shift+F"
-                        }),
-                        c,
-                        cx,
-                        Self::full_view,
+            .when(
+                self.last_bounds.0 >= 700. && !matches!(panel, Panel::Summary | Panel::Sources),
+                |s| {
+                    s.child(
+                        button(
+                            "expand",
+                            if full { "minimize-2" } else { "maximize-2" },
+                            self.hint(if full {
+                                "Exit full view  Ctrl+Shift+F"
+                            } else {
+                                "Enter full view  Ctrl+Shift+F"
+                            }),
+                            c,
+                            cx,
+                            Self::full_view,
+                        )
+                        .mr(px(2.4)),
                     )
-                    .mr(px(2.4)),
-                )
-            })
+                },
+            )
+            .child(self.panel_menu_button("right-panel-menu", c, cx))
             .child(
-                button(
-                    "close-panel",
-                    "panel-right",
-                    self.hint("Hide tabs  Ctrl+Alt+B"),
-                    c,
-                    cx,
-                    |t, w, cx| t.close_panel(w, cx),
-                )
-                .bg(rgb(c.raised))
-                .rounded_full(),
+                self.right_panel_toggle("close-panel", c, cx)
+                    .bg(rgb(c.raised))
+                    .rounded_full(),
             );
         let mut out = col()
             .w(px(width))
@@ -429,6 +672,8 @@ impl Desktop {
             .child(header)
             .child(line(c));
         match panel {
+            Panel::Summary => out = out.child(self.summary_panel(c, cx)),
+            Panel::Sources => out = out.child(self.sources_panel(c, cx)),
             Panel::Browser => out = out.child(self.browser_toolbar(width, w, cx)),
             Panel::Review => out = out.child(self.review_view(width, cx)),
             Panel::Agents => out = out.child(self.agents_panel(width, c, cx)),

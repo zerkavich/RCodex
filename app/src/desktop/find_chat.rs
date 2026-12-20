@@ -170,13 +170,27 @@ impl Desktop {
         self.width_anchor = None;
         self.earlier_anchor = None;
         self.session.chat_mut().auto_scroll = false;
+        if self.finder.place != Some(Where::Chat)
+            && let Some(turn) = self.chat().messages[ix].turn_id()
+            && self.chat().completed_turns.contains_key(turn)
+        {
+            let key = format!("turn-work/{turn}");
+            self.session.chat_mut().expanded.insert(key);
+        }
         let start = n.saturating_sub(self.visible_messages);
-        let ranges = timeline_runs(&self.chat().messages, start, self.prefs().show_work);
-        let Some(count) = ranges.iter().position(|r| r.contains(&ix)) else {
+        let rows = self.chat().timeline(
+            start,
+            self.prefs().show_work,
+            (self.finder.place == Some(Where::Chat)).then_some(ix),
+        );
+        let Some((count, range)) = rows.iter().enumerate().find_map(|(i, row)| match row {
+            crate::model::TimelineRow::Message(range, _) if range.contains(&ix) => Some((i, range)),
+            _ => None,
+        }) else {
             return;
         };
         if self.chat().messages[ix].command.is_some() {
-            let group = super::activity::work_groups(&self.chat().messages, ranges[count].clone())
+            let group = super::activity::work_groups(&self.chat().messages, range.clone())
                 .into_iter()
                 .find(|items| items.iter().any(|&(i, _)| i == ix))
                 .map(|items| format!("commands/{}", items[0].1.id));

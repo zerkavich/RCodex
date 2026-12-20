@@ -90,6 +90,8 @@ use style::*;
 
 #[derive(PartialEq, Eq, Copy, Clone, Debug)]
 enum Panel {
+    Summary,
+    Sources,
     Browser,
     Files,
     Review,
@@ -99,6 +101,7 @@ enum Panel {
 }
 #[derive(PartialEq, Eq, Copy, Clone, Debug)]
 enum Menu {
+    Message,
     Location,
     Output,
     Attachment,
@@ -1669,6 +1672,11 @@ impl Desktop {
                 }
             }
             Panel::Review => self.refresh_review(w, cx),
+            Panel::Summary => {
+                self.session.load_agents();
+                self.session.server_status();
+            }
+            Panel::Sources => self.session.server_status(),
             Panel::Agents => self.session.load_agents(),
             Panel::Side => self.show_side_chat(false, w, cx),
             Panel::Files => self.show_files(w, cx),

@@ -1677,6 +1677,9 @@ impl Session {
                 }
                 c.suggestion.dismiss();
                 c.timeline_revision += 1;
+                if c.work_started.as_ref().is_none_or(|(turn, _)| turn != id) {
+                    c.work_started = Some((id.to_owned(), Instant::now()));
+                }
                 c.turn = Some(id.into());
                 c.started.get_or_insert_with(Instant::now);
             }
@@ -1692,6 +1695,18 @@ impl Session {
                     && !c.review_turn
                     && !c.cancel_requested
                     && s(&p["turn"], "status") == "completed";
+                let elapsed = c
+                    .work_started
+                    .take()
+                    .filter(|(turn, _)| turn == id)
+                    .map(|(_, started)| started.elapsed());
+                if !id.is_empty() && s(&p["turn"], "status") == "completed" {
+                    c.completed_turns
+                        .entry(id.to_owned())
+                        .and_modify(|duration| *duration = duration.or(elapsed))
+                        .or_insert(elapsed);
+                    c.timeline_revision += 1;
+                }
                 c.last_finished = Some(id.to_owned());
                 if !id.is_empty() && !c.cancel_requested && self.client.controls(key) {
                     match s(&p["turn"], "status") {

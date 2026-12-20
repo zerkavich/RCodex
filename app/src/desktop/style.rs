@@ -72,7 +72,7 @@ impl Colors {
                 hover: 0x232327,
                 selected: 0x28282c,
                 raised: 0x222226,
-                compose: 0x202024,
+                compose: 0x252528,
                 pop: 0x212125,
                 pop_border: 0x34343b,
                 pop_hover: 0x2e2e34,
@@ -94,7 +94,7 @@ pub(super) fn chat_code_style(view: TextView) -> TextView {
     })
     .inline_code_style(
         StyleRefinement::default()
-            .bg(rgb(0x27272c))
+            .bg(rgb(0x2c2c30))
             .rounded(px(5.))
             .px(px(5.)),
     )
@@ -104,7 +104,7 @@ pub(super) fn composer_border(light: bool, focused: bool) -> u32 {
     match (light, focused) {
         (true, _) => 0xd8d8d8,
         (false, true) => 0x52525a,
-        (false, false) => 0x323238,
+        (false, false) => 0x36363c,
     }
 }
 

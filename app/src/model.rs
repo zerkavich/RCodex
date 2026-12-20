@@ -20,8 +20,10 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
+    io::{Read, Seek, SeekFrom},
+    ops::Range,
     path::Path,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 pub fn s<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -352,6 +354,7 @@ impl Model {
 #[derive(Clone, Debug, Default)]
 pub struct Thread {
     pub id: String,
+    pub path: String,
     pub title: String,
     pub cwd: String,
     pub updated: i64,
@@ -382,6 +385,7 @@ impl Thread {
         };
         Self {
             id: s(v, "id").into(),
+            path: s(v, "path").into(),
             title,
             cwd: s(v, "cwd").trim_start_matches(r"\\?\").into(),
             updated: v["updatedAt"].as_i64().unwrap_or_default(),
@@ -456,6 +460,7 @@ pub struct Message {
     pub replies: Vec<replies::Reply>,
     pub id: String,
     pub role: Role,
+    commentary: bool,
     pub text: String,
     pub detail: String,
     pub running: bool,
@@ -479,6 +484,16 @@ pub fn item_key(turn: &str, item: &str) -> String {
     }
 }
 impl Message {
+    pub fn turn_id(&self) -> Option<&str> {
+        self.id.split_once('/').map(|(turn, _)| turn)
+    }
+    pub fn is_answer(&self) -> bool {
+        self.role == Role::Agent
+            && !self.commentary
+            && !self.running
+            && self.questions.is_empty()
+            && !self.text.trim().is_empty()
+    }
     pub fn new(id: &str, role: Role, text: impl Into<String>) -> Self {
         Self {
             viewed_image: false,
@@ -490,6 +505,7 @@ impl Message {
             replies: vec![],
             id: id.into(),
             role,
+            commentary: false,
             text: text.into(),
             detail: String::new(),
             running: false,
@@ -573,6 +589,7 @@ impl Message {
             }
             "agentMessage" => {
                 m.role = Role::Agent;
+                m.commentary = s(v, "phase") == "commentary";
                 m.text = s(v, "text").into();
                 m.questions = replies::Prompt::read(v);
                 if matches!(s(v, "phase"), "" | "final_answer") && !m.running {
@@ -683,11 +700,9 @@ pub fn timeline_runs(
         if m.viewed_image || is_work_step(m) {
             while index < messages.len()
                 && if m.viewed_image {
-                    messages[index].viewed_image
+                    messages[index].viewed_image && messages[index].turn_id() == m.turn_id()
                 } else {
-                    is_work_step(&messages[index])
-                        && messages[index].id.split_once('/').map(|(turn, _)| turn)
-                            == m.id.split_once('/').map(|(turn, _)| turn)
+                    is_work_step(&messages[index]) && messages[index].turn_id() == m.turn_id()
                 }
             {
                 index += 1
@@ -696,6 +711,197 @@ pub fn timeline_runs(
         runs.push(from..index)
     }
     runs
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TimelineRow<'a> {
+    Message(Range<usize>, bool),
+    Work {
+        turn: &'a str,
+        expanded: bool,
+        elapsed: Option<Duration>,
+    },
+}
+
+fn timestamp_ms(value: &Value) -> Option<i64> {
+    value
+        .as_str()
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+        .map(|time| time.timestamp_millis())
+        .or_else(|| {
+            let epoch = value.as_i64()?;
+            if epoch >= 100_000_000_000 {
+                Some(epoch)
+            } else {
+                epoch.checked_mul(1000)
+            }
+        })
+}
+
+fn timestamp_span(times: impl IntoIterator<Item = i64>) -> Option<Duration> {
+    let (first, last) = times
+        .into_iter()
+        .fold((i64::MAX, i64::MIN), |(first, last), time| {
+            (first.min(time), last.max(time))
+        });
+    let millis = u64::try_from(last.checked_sub(first)?).ok()?;
+    (millis > 0).then(|| Duration::from_millis(millis))
+}
+
+fn work_duration(turn: &Value) -> Option<Duration> {
+    turn["durationMs"]
+        .as_u64()
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .or_else(|| {
+            timestamp_span(
+                std::iter::once(turn)
+                    .chain(list(turn, "items"))
+                    .flat_map(|event| {
+                        ["startedAt", "completedAt", "timestamp"]
+                            .into_iter()
+                            .filter_map(|key| timestamp_ms(&event[key]))
+                            .chain(
+                                ["startedAtMs", "completedAtMs"]
+                                    .into_iter()
+                                    .filter_map(|key| event[key].as_i64()),
+                            )
+                    }),
+            )
+        })
+}
+
+fn rollout_spans(input: &str) -> HashMap<String, Duration> {
+    let mut bounds = HashMap::new();
+    for line in input.lines().filter(|line| line.contains("\"turn_id\"")) {
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let payload = &event["payload"];
+        let turn = s(payload, "turn_id");
+        if s(&event, "type") != "event_msg" || turn.is_empty() {
+            continue;
+        }
+        for time in timestamp_ms(&event["timestamp"])
+            .into_iter()
+            .chain(payload["started_at_ms"].as_i64())
+            .chain(payload["completed_at_ms"].as_i64())
+        {
+            let (first, last) = bounds.entry(turn.to_owned()).or_insert((time, time));
+            *first = (*first).min(time);
+            *last = (*last).max(time);
+        }
+    }
+    bounds
+        .into_iter()
+        .filter_map(|(id, (first, last))| {
+            timestamp_span([first, last]).map(|elapsed| (id, elapsed))
+        })
+        .collect()
+}
+
+fn local_work_durations(thread: &Thread) -> Option<HashMap<String, Duration>> {
+    let path = Path::new(&thread.path).canonicalize().ok()?;
+    let name = path.file_stem()?.to_str()?;
+    let home = crate::transport::codex_home();
+    if thread.id.is_empty()
+        || path.extension()?.to_str()? != "jsonl"
+        || !name.starts_with("rollout-")
+        || !name.ends_with(&thread.id)
+        || !["sessions", "archived_sessions"].iter().any(|dir| {
+            home.join(dir)
+                .canonicalize()
+                .is_ok_and(|root| path.starts_with(root))
+        })
+    {
+        return None;
+    }
+    let mut file = fs::File::open(path).ok()?;
+    // shortcut: read the recent 2 MiB once per chat, use a background index if older pages need full rollout coverage.
+    const TAIL: u64 = 2 * 1024 * 1024;
+    let offset = file.metadata().ok()?.len().saturating_sub(TAIL);
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(TAIL).read_to_end(&mut bytes).ok()?;
+    Some(rollout_spans(&String::from_utf8_lossy(&bytes)))
+}
+
+#[cfg(test)]
+mod turn_work_tests {
+    use super::*;
+
+    #[test]
+    fn completed_turn_hides_only_intermediate_steps_and_can_reveal_a_hit() {
+        let mut chat = Chat::default();
+        chat.merge_older(&json!({"data": [{
+            "id": "turn",
+            "status": "completed",
+            "items": [
+                {"id": "a", "type": "userMessage", "content": [{"type": "text", "text": "Question"}]},
+                {"id": "b", "type": "agentMessage", "phase": "commentary", "text": "Working"},
+                {"id": "c", "type": "agentMessage", "phase": "final_answer", "text": "Answer"},
+                {"id": "d", "type": "reasoning", "summary": ["Last step"]}
+            ],
+            "startedAt": "2026-12-20T12:00:00Z",
+            "completedAt": "2026-12-20T12:00:54Z"
+        }]}));
+        let elapsed = Some(Duration::from_secs(54));
+        assert_eq!(
+            chat.timeline(2, true, None),
+            [
+                TimelineRow::Message(0..1, false),
+                TimelineRow::Work {
+                    turn: "turn",
+                    expanded: false,
+                    elapsed
+                },
+                TimelineRow::Message(2..3, true),
+            ]
+        );
+        assert_eq!(
+            chat.timeline(0, true, Some(1)),
+            [
+                TimelineRow::Message(0..1, false),
+                TimelineRow::Work {
+                    turn: "turn",
+                    expanded: true,
+                    elapsed
+                },
+                TimelineRow::Message(1..2, false),
+                TimelineRow::Message(3..4, false),
+                TimelineRow::Message(2..3, true),
+            ]
+        );
+        chat.messages.remove(1);
+        assert_eq!(
+            chat.timeline(0, false, None),
+            [
+                TimelineRow::Message(0..1, false),
+                TimelineRow::Message(1..2, true),
+            ]
+        );
+        chat.turn = Some("turn".into());
+        assert!(
+            chat.timeline(0, true, None)
+                .iter()
+                .all(|row| matches!(row, TimelineRow::Message(_, false)))
+        );
+    }
+
+    #[test]
+    fn rollout_work_times_are_scoped_to_turns() {
+        let spans = rollout_spans(concat!(
+            r#"{"timestamp":"2026-12-20T12:00:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"a"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-20T12:04:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"b"}}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-20T12:00:23Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"a"}}"#,
+        ));
+        assert_eq!(
+            spans,
+            HashMap::from([("a".to_owned(), Duration::from_secs(23))])
+        );
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -854,6 +1060,9 @@ pub struct Chat {
     pub older: Option<String>,
     pub turn: Option<String>,
     pub started: Option<Instant>,
+    pub work_started: Option<(String, Instant)>,
+    pub completed_turns: HashMap<String, Option<Duration>>,
+    pub rollout_durations: Option<HashMap<String, Duration>>,
     pub access: Access,
     pub requests: VecDeque<Question>,
     pub expanded: HashSet<String>,
@@ -933,6 +1142,67 @@ impl Chat {
             self.messages.push(Message::new(id, role, delta))
         }
     }
+    pub fn timeline(
+        &self,
+        mut start: usize,
+        show_work: bool,
+        reveal: Option<usize>,
+    ) -> Vec<TimelineRow<'_>> {
+        let messages = &self.messages;
+        if let Some(turn) = messages.get(start).and_then(Message::turn_id)
+            && self.completed_turns.contains_key(turn)
+        {
+            while start > 0 && messages[start - 1].turn_id() == Some(turn) {
+                start -= 1;
+            }
+        }
+        let runs = timeline_runs(messages, start, show_work);
+        let mut rows = Vec::new();
+        for group in
+            runs.chunk_by(|a, b| messages[a.start].turn_id() == messages[b.start].turn_id())
+        {
+            let turn = messages[group[0].start].turn_id();
+            let completed = turn
+                .filter(|id| Some(*id) != self.turn.as_deref())
+                .and_then(|id| self.completed_turns.get(id).map(|elapsed| (id, *elapsed)));
+            if let Some((turn, elapsed)) = completed
+                && let Some(final_answer) = group.iter().rfind(|r| messages[r.start].is_answer())
+            {
+                let is_step = |range: &Range<usize>| {
+                    range != final_answer
+                        && matches!(
+                            messages[range.start].role,
+                            Role::Agent | Role::Plan | Role::Tool | Role::Reasoning
+                        )
+                };
+                let steps: Vec<_> = group.iter().filter(|r| is_step(r)).cloned().collect();
+                for range in group.iter().filter(|r| !is_step(r)) {
+                    let answer = range == final_answer;
+                    if answer && !steps.is_empty() {
+                        let expanded = self.expanded.contains(&format!("turn-work/{turn}"))
+                            || reveal.is_some_and(|i| steps.iter().any(|step| step.contains(&i)));
+                        rows.push(TimelineRow::Work {
+                            turn,
+                            expanded,
+                            elapsed,
+                        });
+                        if expanded {
+                            rows.extend(
+                                steps
+                                    .iter()
+                                    .cloned()
+                                    .map(|step| TimelineRow::Message(step, false)),
+                            );
+                        }
+                    }
+                    rows.push(TimelineRow::Message(range.clone(), answer));
+                }
+            } else {
+                rows.extend(group.iter().cloned().map(|r| TimelineRow::Message(r, false)));
+            }
+        }
+        rows
+    }
     pub fn merge_older(&mut self, resp: &Value) {
         self.timeline_revision += 1;
         let mut more = Vec::new();
@@ -945,6 +1215,20 @@ impl Chat {
             .map(|(i, m)| (m.id.clone(), i))
             .collect();
         for turn in list(resp, "data").iter().rev() {
+            let turn_id = s(turn, "id");
+            if !turn_id.is_empty() && turn["status"] == "completed" {
+                let duration = self.completed_turns.entry(turn_id.to_owned()).or_default();
+                if duration.is_none() {
+                    *duration = work_duration(turn).or_else(|| {
+                        self.rollout_durations
+                            .get_or_insert_with(|| {
+                                local_work_durations(&self.info).unwrap_or_default()
+                            })
+                            .get(turn_id)
+                            .copied()
+                    });
+                }
+            }
             for item in list(turn, "items") {
                 if let Some(mut msg) = Message::parse(item) {
                     msg.id = item_key(s(turn, "id"), &msg.id);

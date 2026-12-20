@@ -49,6 +49,57 @@ pub(super) fn worker_icons(desktop: &Desktop, items: &[&Message], c: Colors) -> 
 }
 
 impl Desktop {
+    pub(super) fn agents_summary(&self, c: Colors, cx: &mut Cx) -> Tile {
+        let board = &self.session.workers;
+        let agents = if board.parent == self.session.active {
+            board.agents.as_slice()
+        } else {
+            &[]
+        };
+        let active = agents
+            .iter()
+            .filter(|worker| worker.status.active())
+            .count();
+        let completed = agents
+            .iter()
+            .filter(|worker| worker.status == Status::Done)
+            .count();
+        let done = crate::i18n::message("Done: {}", completed);
+        let status = if active > 0 {
+            format!(
+                "{} · {done}",
+                crate::i18n::message("In progress: {}", active)
+            )
+        } else {
+            done
+        };
+        tile("summary-subagents", cx, |t, w, cx| {
+            t.open_panel(Panel::Agents, w, cx);
+            t.session.workers.back();
+        })
+        .w_full()
+        .gap(px(7.))
+        .h(px(32.))
+        .px(px(5.))
+        .rounded_md()
+        .hover(move |s| s.bg(rgb(c.hover)))
+        .child(
+            row().flex_shrink_0().gap(px(1.)).children(
+                agents
+                    .iter()
+                    .take(5)
+                    .map(|worker| agent_icon(&crate::i18n::worker_title(worker), c)),
+            ),
+        )
+        .child(
+            label(status)
+                .flex_1()
+                .text_size(px(13.))
+                .text_color(rgb(c.muted)),
+        )
+        .child(icon("chevron-right", 13., c.muted))
+    }
+
     pub(super) fn activity_title(&self, item: &Message) -> String {
         crate::i18n::activity_title_with(item, |worker| self.worker_display_title(worker))
     }

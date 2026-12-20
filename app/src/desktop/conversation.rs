@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::Role;
+use crate::model::{Role, TimelineRow};
 use gpui_component::{
     Sizable,
     text::{
@@ -189,14 +189,8 @@ impl Desktop {
                 cx,
                 |t, _, _| t.popup(Menu::Share),
             ))
-            .child(button(
-                "panels",
-                "list-tree",
-                tr("Open a panel"),
-                c,
-                cx,
-                |t, _, _| t.popup(Menu::Panels),
-            ));
+            .child(self.panel_menu_button("panels", c, cx))
+            .child(self.right_panel_toggle("right-panel-toggle", c, cx));
         pane = pane.child(top);
         if !new {
             pane = pane.child(line(c))
@@ -392,36 +386,66 @@ impl Desktop {
                 .flex_shrink_0(),
             );
         }
-        for range in timeline_runs(&chat.messages, start, self.prefs().show_work) {
-            let ix = range.start;
-            let found =
-                self.finder.place == Some(find_chat::Where::Chat)
-                    && self.session.found.active().is_some_and(|hit| {
-                        chat.messages[range.clone()].iter().any(|m| m.id == hit.id)
-                    });
-            let row = if !chat.messages[ix].questions.is_empty()
-                || !chat.messages[ix].replies.is_empty()
-            {
-                self.question_message(&chat.messages[ix], ix, body_w - 22., cx)
-            } else if chat.messages[ix].viewed_image {
-                self.viewed_images(range, body_w - 22., cx)
-            } else if crate::model::is_work_step(&chat.messages[ix]) {
-                self.commands(range, body_w - 22., w, cx)
-            } else {
-                self.message(&chat.messages[ix], ix, body_w - 22., w, cx)
-            };
-            timeline = timeline.child(row.when(found, |s| {
-                s.relative().child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(px(-10.))
-                        .w(px(3.))
-                        .bg(rgb(0xdd993b))
-                        .rounded_full(),
-                )
-            }));
+        let reveal = self.timeline_search_hit();
+        for entry in chat.timeline(start, self.prefs().show_work, reveal) {
+            match entry {
+                TimelineRow::Message(range, final_answer) => {
+                    timeline = timeline.child(self.timeline_message(
+                        range,
+                        final_answer,
+                        reveal,
+                        body_w - 22.,
+                        w,
+                        cx,
+                    ));
+                }
+                TimelineRow::Work {
+                    turn,
+                    expanded,
+                    elapsed,
+                } => {
+                    let key = format!("turn-work/{turn}");
+                    let seconds = elapsed.unwrap_or_default().as_secs();
+                    let title = if seconds >= 60 {
+                        crate::i18n::message(
+                            "Worked for {}",
+                            crate::i18n::message("{}m", seconds / 60)
+                                + " "
+                                + &crate::i18n::message("{}s", seconds % 60),
+                        )
+                    } else if seconds != 0 {
+                        crate::i18n::message("Worked for {}", crate::i18n::message("{}s", seconds))
+                    } else {
+                        tr("Work log").to_owned()
+                    };
+                    timeline = timeline.child(
+                        col().w(px(body_w - 22.)).flex_shrink_0().mb(px(6.)).child(
+                            tile(SharedString::from(key.clone()), cx, move |t, _, _| {
+                                let expanded = &mut t.session.chat_mut().expanded;
+                                if !expanded.remove(&key) {
+                                    expanded.insert(key.clone());
+                                }
+                            })
+                            .self_start()
+                            .gap(px(5.))
+                            .h(px(27.))
+                            .text_size(px(13. * z))
+                            .text_color(rgb(c.muted))
+                            .hover(move |s| s.text_color(rgb(c.fg)))
+                            .child(title)
+                            .child(icon(
+                                if expanded {
+                                    "chevron-down"
+                                } else {
+                                    "chevron-right"
+                                },
+                                13.,
+                                c.muted,
+                            )),
+                        ),
+                    );
+                }
+            }
         }
         if chat.turn.is_some()
             && chat.requests.is_empty()
@@ -589,7 +613,62 @@ impl Desktop {
         }
         finish(bottom.child(self.composer(body_w, w, cx)))
     }
+    fn timeline_search_hit(&self) -> Option<usize> {
+        if self.finder.place != Some(find_chat::Where::Chat) {
+            return None;
+        }
+        let hit = self.session.found.active()?;
+        self.chat().messages.iter().position(|m| m.id == hit.id)
+    }
+
+    fn timeline_message(
+        &self,
+        range: std::ops::Range<usize>,
+        final_answer: bool,
+        reveal: Option<usize>,
+        width: f32,
+        w: &Win,
+        cx: &mut Cx,
+    ) -> Div {
+        let message = &self.chat().messages[range.start];
+        let ix = range.start;
+        let found = reveal.is_some_and(|i| range.contains(&i));
+        let row = if !message.questions.is_empty() || !message.replies.is_empty() {
+            self.question_message(message, ix, width, cx)
+        } else if message.viewed_image {
+            self.viewed_images(range, width, cx)
+        } else if crate::model::is_work_step(message) {
+            self.commands(range, width, w, cx)
+        } else {
+            self.message_with_footer(message, ix, width, w, cx, final_answer)
+        };
+        row.when(found, |s| {
+            s.relative().child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-10.))
+                    .w(px(3.))
+                    .bg(rgb(0xdd993b))
+                    .rounded_full(),
+            )
+        })
+    }
+
     pub(super) fn message(&self, m: &Message, i: usize, width: f32, w: &Win, cx: &mut Cx) -> Div {
+        self.message_with_footer(m, i, width, w, cx, false)
+    }
+
+    fn message_with_footer(
+        &self,
+        m: &Message,
+        i: usize,
+        width: f32,
+        w: &Win,
+        cx: &mut Cx,
+        final_answer: bool,
+    ) -> Div {
         let c = self.colors();
         let z = self.prefs().zoom;
         if let Some(view) = self.revision_view(m, width, cx) {
@@ -639,6 +718,7 @@ impl Desktop {
                             .found
                             .active()
                             .is_some_and(|hit| hit.id == m.id));
+                let long = excerpt.is_some();
                 let mut shown =
                     col()
                         .gap(px(7.))
@@ -658,11 +738,14 @@ impl Desktop {
                                 expanded.insert(key.clone());
                             }
                         })
-                        .text_size(px(14.1 * z))
+                        .self_start()
+                        .text_size(px(13. * z))
                         .gap(px(4.))
                         .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(c.muted))
+                        .hover(move |s| s.text_color(rgb(c.fg)))
                         .child(if expanded {
-                            tr("Show less")
+                            tr("Collapse message")
                         } else {
                             tr("Show more")
                         })
@@ -673,14 +756,14 @@ impl Desktop {
                                 "chevron-down"
                             },
                             13.,
-                            0xf5faf6,
+                            c.muted,
                         )),
                     )
                 }
                 inner = inner.items_end().child(
                     div()
-                        .bg(rgb(self.prefs().accent))
-                        .text_color(rgb(0xf5faf6))
+                        .bg(rgb(if long { c.raised } else { self.prefs().accent }))
+                        .text_color(rgb(if long { c.fg } else { 0xf5faf6 }))
                         .px(px(16.))
                         .pt(px(10.))
                         .pb(px(10.8))
@@ -925,8 +1008,9 @@ impl Desktop {
             .gap(px(1.))
             .h(px(25.))
             .mt(px(if is_user { 2.2 } else { 3. }))
-            .opacity(0.)
-            .group_hover(group, |s| s.opacity(1.));
+            .when(!final_answer, |s| {
+                s.opacity(0.).group_hover(group, |s| s.opacity(1.))
+            });
         let copy = txt.clone();
         actions = actions.child(
             tile(("copy-msg", i), cx, move |_, _, cx| {
@@ -939,7 +1023,20 @@ impl Desktop {
             .child(icon("copy", 13., c.muted))
             .tooltip(|w, cx| Tooltip::new(tr("Copy message")).build(w, cx)),
         );
-        if !m.running
+        if final_answer {
+            actions = actions.child(
+                tile(("answer-menu", i), cx, move |t, _, _| {
+                    t.target = id.clone();
+                    t.popup(Menu::Message);
+                })
+                .size(px(24.))
+                .justify_center()
+                .rounded_md()
+                .hover(move |s| s.bg(rgb(c.raised)))
+                .child(icon("ellipsis", 14., c.muted))
+                .tooltip(|w, cx| Tooltip::new(tr("More actions")).build(w, cx)),
+            );
+        } else if !m.running
             && !self.chat().info.archived
             && self.session.stored()
             && m.id

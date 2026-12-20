@@ -34,7 +34,8 @@ impl Revision {
         self.active.is_some()
     }
 }
-pub(super) const MAX_LINES: usize = 20;
+pub(super) const MAX_LINES: usize = 6;
+const MAX_CHARS: usize = 420;
 /// Bound the text we shape for measuring a large paste. Never split a grapheme.
 fn sample(source: &str) -> &str {
     let mut lines = 0;
@@ -42,7 +43,7 @@ fn sample(source: &str) -> &str {
         if matches!(ch, "\n" | "\r\n") {
             lines += 1
         }
-        if count >= 512 * MAX_LINES || lines > MAX_LINES {
+        if count >= MAX_CHARS || lines >= MAX_LINES {
             return &source[..pos];
         }
     }
@@ -55,7 +56,7 @@ pub(super) fn excerpt<'a>(
     family: SharedString,
     w: &Win,
 ) -> Option<&'a str> {
-    if source.len() <= MAX_LINES {
+    if source.is_empty() {
         return None;
     }
     let preview = sample(source);
@@ -134,8 +135,9 @@ pub(super) fn excerpt<'a>(
         shown += count;
         begin += line.len() + 1
     }
-    None
+    (!source[preview.len()..].trim().is_empty()).then(|| preview.trim_end())
 }
+
 impl Desktop {
     pub(super) fn bind_revision(&self, w: &mut Win, cx: &mut Cx) {
         cx.subscribe_in(
@@ -382,14 +384,14 @@ impl Desktop {
 }
 #[cfg(test)]
 mod tests {
-    use super::{MAX_LINES, sample};
+    use super::{MAX_CHARS, MAX_LINES, sample};
     #[test]
     fn preview_bounds_long_messages_and_preserves_graphemes() {
         assert_eq!(sample("short message"), "short message");
         let lines = "hello\n".repeat(42);
-        assert_eq!(sample(&lines).lines().count(), MAX_LINES + 1);
+        assert_eq!(sample(&lines).lines().count(), MAX_LINES);
         let group = "👨‍👩‍👦";
-        let value = group.repeat(512 * MAX_LINES + 10);
-        assert_eq!(sample(&value), group.repeat(512 * MAX_LINES))
+        let value = group.repeat(MAX_CHARS + 10);
+        assert_eq!(sample(&value), group.repeat(MAX_CHARS))
     }
 }

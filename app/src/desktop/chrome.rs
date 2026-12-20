@@ -40,6 +40,27 @@ fn bedrock_label(root: &Path) -> Option<String> {
 }
 
 impl Desktop {
+    pub(super) fn panel_menu_button(&self, id: &'static str, c: Colors, cx: &mut Cx) -> Tile {
+        button(id, "list-tree", tr("Open a panel"), c, cx, |t, _, _| {
+            t.popup(Menu::Panels)
+        })
+    }
+
+    pub(super) fn right_panel_toggle(&self, id: &'static str, c: Colors, cx: &mut Cx) -> Tile {
+        button(
+            id,
+            "panel-right",
+            tr(if self.panel.is_some() {
+                "Close panel"
+            } else {
+                "Show right panel"
+            }),
+            c,
+            cx,
+            Self::toggle_workspace,
+        )
+    }
+
     pub(super) fn titlebar(&self, maximized: bool, cx: &mut Cx) -> Div {
         let c = self.colors();
         let drag = |n: f32| {

@@ -12,6 +12,7 @@ pub(super) fn menu_width(menu: Menu) -> f32 {
         Menu::Location | Menu::Speed | Menu::Working | Menu::ConfirmFull => 340.,
         Menu::Add => 540.,
         Menu::MarkRead | Menu::Activity | Menu::Sort => 294.,
+        Menu::Panels | Menu::View => 290.,
         Menu::Limits | Menu::Account | Menu::Models | Menu::Access | Menu::ComposerAccess => 282.,
         _ => 242.,
     }
@@ -115,7 +116,11 @@ impl Desktop {
                     .when(self.menu_keys.selected == Some(index), |s| {
                         s.bg(rgb(c.pop_hover))
                     })
-                    .gap(px(if menu == Menu::Add { 7. } else { 9. }))
+                    .gap(px(match menu {
+                        Menu::Panels | Menu::View => 6.,
+                        Menu::Add => 7.,
+                        _ => 9.,
+                    }))
                     .w_full()
                     .h(px(row_height))
                     .px(px(if menu == Menu::Add { 7. } else { 9. }))
@@ -179,6 +184,26 @@ impl Desktop {
         }
         let prefs = self.prefs();
         match menu {
+            Menu::Message => {
+                if let Some(message) = self.chat().messages.iter().find(|m| m.id == self.target) {
+                    let text = message.text.clone();
+                    item!("copy", tr("Copy message"), "", move |_, _, cx| clipboard(
+                        text.clone(),
+                        cx
+                    ));
+                    if self.session.stored()
+                        && !self.chat().info.archived
+                        && message
+                            .turn_id()
+                            .is_some_and(|id| Some(id) != self.chat().turn.as_deref())
+                    {
+                        let id = message.id.clone();
+                        item!("git-fork", tr("Branch in new chat"), "", move |t, _, _| {
+                            t.session.branch(Some(&id));
+                        });
+                    }
+                }
+            }
             Menu::Output => {
                 use resources::Action;
                 if let Some(file) = self.find_output(&self.target) {
@@ -518,6 +543,13 @@ impl Desktop {
                     |t, _, _| t.toggle_sidebar()
                 );
                 bar!();
+                if menu == Menu::Panels {
+                    item!("list-tree", tr("Summary"), "", |t, w, cx| t.open_panel(
+                        Panel::Summary,
+                        w,
+                        cx
+                    ));
+                }
                 if self.session.can_side_chat() {
                     item!(
                         "messages-square",
@@ -545,8 +577,13 @@ impl Desktop {
                     "",
                     Self::branch_picker
                 );
-                item!("library", tr("Источники"), "", |t, w, cx| t
-                    .show_modal(Modal::Sources, w, cx));
+                item!("library", tr("Источники"), "", move |t, w, cx| {
+                    if menu == Menu::Panels {
+                        t.open_panel(Panel::Sources, w, cx);
+                    } else {
+                        t.show_modal(Modal::Sources, w, cx);
+                    }
+                });
                 item!("users-round", tr("Субагенты"), "", |t, w, cx| t
                     .open_panel(Panel::Agents, w, cx));
                 item!(

@@ -6,10 +6,8 @@ impl Desktop {
         let panel = match self.hidden_panel.take() {
             Some(Panel::Terminal) if self.terminal.is_some() => Panel::Terminal,
             Some(Panel::Side) if self.side_thread().is_some() => Panel::Side,
-            Some(Panel::Agents) => Panel::Agents,
-            Some(Panel::Review) => Panel::Review,
-            Some(Panel::Files) => Panel::Files,
-            _ => Panel::Browser,
+            Some(Panel::Terminal | Panel::Side) | None => Panel::Summary,
+            Some(panel) => panel,
         };
         self.open_panel(panel, w, cx);
     }
