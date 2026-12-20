@@ -649,6 +649,7 @@ pub struct Desktop {
     menu: Option<Menu>,
     menu_xy: (f32, f32),
     target: String,
+    hovered_thread: Option<String>,
     details_source: conversation::ChatSource,
     modal: Option<Modal>,
     panel: Option<Panel>,
@@ -807,6 +808,7 @@ impl Desktop {
             menu: None,
             menu_xy: (0., 0.),
             target: String::new(),
+            hovered_thread: None,
             details_source: conversation::ChatSource::Main,
             modal: None,
             panel: None,
@@ -970,6 +972,7 @@ impl Desktop {
                             }
                             this.shelf = Default::default();
                             this.target.clear();
+                            this.hovered_thread = None;
                             this.expanded.clear();
                             this.attention = Default::default();
                             this.side_scroll = ScrollHandle::new();
@@ -2158,12 +2161,22 @@ impl Desktop {
             return;
         }
         let removed = self.workspace_tabs.remove(index);
-        if let WorkspaceTab::Browser(id) = removed
-            && let Some(bi) = self.browser.tabs.iter().position(|t| t.id == id)
-        {
-            self.browser.close(bi);
-            if self.address.focus_handle(cx).is_focused(w) {
-                w.focus(&self.focus, cx);
+        match removed {
+            WorkspaceTab::Browser(id) => {
+                if let Some(bi) = self.browser.tabs.iter().position(|t| t.id == id) {
+                    self.browser.close(bi);
+                }
+                if self.address.focus_handle(cx).is_focused(w) {
+                    w.focus(&self.focus, cx);
+                }
+            }
+            WorkspaceTab::Panel(p) => {
+                if self.panel == Some(p) {
+                    self.panel = None;
+                }
+                if self.hidden_panel == Some(p) {
+                    self.hidden_panel = None;
+                }
             }
         }
         if self.workspace_tabs.is_empty() {

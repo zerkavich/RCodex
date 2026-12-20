@@ -1817,13 +1817,25 @@ impl Desktop {
                     .tooltip(|w, cx| Tooltip::new(tr("Добавить файлы и инструменты")).build(w, cx)),
             )
             .child(
-                tile("access", cx, |t, _, _| t.popup(Menu::ComposerAccess))
+                row()
+                    .id("access")
+                    .cursor_pointer()
                     .relative()
+                    .on_click(cx.listener(|t, e: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        t.click_xy = (e.position().x.into(), e.position().y.into());
+                        t.popup(Menu::ComposerAccess);
+                        cx.notify();
+                    }))
                     .rounded_full()
                     .px(px(7.2))
                     .h(px(28.))
                     .gap(px(6.))
                     .flex_shrink_0()
+                    .aria_expanded(self.menu == Some(Menu::ComposerAccess))
+                    .when(self.menu == Some(Menu::ComposerAccess), |s| {
+                        s.bg(rgb(add_fill))
+                    })
                     .hover(move |s| s.bg(rgb(add_fill)))
                     .child(
                         canvas(

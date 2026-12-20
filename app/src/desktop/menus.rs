@@ -1859,9 +1859,12 @@ impl Desktop {
             .shadow_lg()
             .text_size(px(13.4))
             .text_color(rgb(c.fg))
-            .occlude()
+            .when(self.menu.is_some(), |popup| popup.occlude())
             .children(children)
             .on_mouse_down_out(cx.listener(move |t, event: &MouseDownEvent, _, cx| {
+                if t.menu.is_none() {
+                    return;
+                }
                 let trigger = match menu {
                     Menu::Add => t.composer_add_bounds.get(),
                     Menu::ComposerAccess => t.composer_access_bounds.get(),

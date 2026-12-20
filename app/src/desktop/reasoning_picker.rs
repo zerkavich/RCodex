@@ -6,8 +6,14 @@ pub(super) struct Picker {
     pub(super) button: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) track: Rc<Cell<Option<Bounds<Pixels>>>>,
     models_scroll: ScrollHandle,
-    drag: Option<usize>,
+    drag: Option<f32>,
     selected: usize,
+}
+
+impl Picker {
+    pub(super) fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
 }
 
 fn name(model: &str) -> &str {
@@ -17,10 +23,17 @@ fn name(model: &str) -> &str {
 const TRACK_HEIGHT: f32 = 22.;
 const THUMB_RADIUS: f32 = TRACK_HEIGHT / 2.;
 
-fn step_at(track: Bounds<Pixels>, x: Pixels, count: usize) -> usize {
+fn ratio_at(track: Bounds<Pixels>, x: Pixels) -> f32 {
     let travel = (f32::from(track.size.width) - TRACK_HEIGHT).max(1.);
-    let ratio = (f32::from(x - track.left()) - THUMB_RADIUS) / travel;
+    ((f32::from(x - track.left()) - THUMB_RADIUS) / travel).clamp(0., 1.)
+}
+
+fn step_for_ratio(ratio: f32, count: usize) -> usize {
     (ratio.clamp(0., 1.) * count.saturating_sub(1) as f32).round() as usize
+}
+
+fn step_at(track: Bounds<Pixels>, x: Pixels, count: usize) -> usize {
+    step_for_ratio(ratio_at(track, x), count)
 }
 
 impl Desktop {
@@ -43,11 +56,21 @@ impl Desktop {
             self.motion.hover_progress(&hkey)
         };
         let pill_bg = animation::fade_rgba(rgb(hover_bg), h);
-        tile("reasoning-picker", cx, |this, _, _| {
-            this.reasoning_picker.drag = None;
-            this.popup(Menu::Reasoning);
-        })
-        .relative()
+        row()
+            .id("reasoning-picker")
+            .cursor_pointer()
+            .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.click_xy = (e.position().x.into(), e.position().y.into());
+                this.reasoning_picker.drag = None;
+                if matches!(this.menu, Some(Menu::Reasoning | Menu::ReasoningModels)) {
+                    this.menu = None;
+                } else {
+                    this.popup(Menu::Reasoning);
+                }
+                cx.notify();
+            }))
+            .relative()
         .min_w_0()
         .px(px(8.))
         .py(px(3.))
@@ -87,7 +110,16 @@ impl Desktop {
         self.menu = Some(Menu::Reasoning);
     }
 
-    fn finish_effort_drag(&mut self, x: Pixels, cx: &mut Cx) {
+    pub(super) fn drag_effort(&mut self, x: Pixels, cx: &mut Cx) {
+        if self.reasoning_picker.drag.is_some()
+            && let Some(bounds) = self.reasoning_picker.track.get()
+        {
+            self.reasoning_picker.drag = Some(ratio_at(bounds, x));
+            cx.notify();
+        }
+    }
+
+    pub(super) fn finish_effort_drag(&mut self, x: Pixels, cx: &mut Cx) {
         if self.reasoning_picker.drag.take().is_some()
             && let Some(bounds) = self.reasoning_picker.track.get()
             && let Some(model) = self.session.model()
@@ -177,21 +209,19 @@ impl Desktop {
     }
 
     pub(super) fn current_effort_ratio(&self) -> (f32, bool) {
-        let dragging = self.reasoning_picker.drag.is_some();
+        if let Some(drag_ratio) = self.reasoning_picker.drag {
+            return (drag_ratio.clamp(0., 1.), true);
+        }
         let ratio = self
             .session
             .model()
             .filter(|m| !m.efforts.is_empty())
             .map_or(0., |model| {
                 let count = model.efforts.len();
-                let index = self
-                    .reasoning_picker
-                    .drag
-                    .unwrap_or_else(|| self.effort_step(model))
-                    .min(count - 1);
+                let index = self.effort_step(model).min(count - 1);
                 index as f32 / count.saturating_sub(1).max(1) as f32
             });
-        (ratio, dragging)
+        (ratio, false)
     }
 
     pub(super) fn reasoning_view(&self, menu: Menu, w: &Win, cx: &mut Cx) -> Option<Deferred> {
@@ -213,7 +243,7 @@ impl Desktop {
             .when(model_list, |card| {
                 card.track_scroll(&self.reasoning_picker.models_scroll)
             })
-            .occlude()
+            .when(self.menu.is_some(), |card| card.occlude())
             .rounded(px(14.))
             .bg(rgb(c.pop))
             .border_1()
@@ -224,7 +254,17 @@ impl Desktop {
             .pt(px(if model_list { 6. } else { 10. }))
             .pb(px(if model_list { 6. } else { 12. }))
             .gap(px(if model_list { 4. } else { 0. }))
-            .on_mouse_down_out(cx.listener(|t, _, _, cx| {
+            .on_mouse_down_out(cx.listener(|t, event: &MouseDownEvent, _, cx| {
+                if t.menu.is_none() {
+                    return;
+                }
+                if t.reasoning_picker
+                    .button
+                    .get()
+                    .is_some_and(|bounds| bounds.contains(&event.position))
+                {
+                    return;
+                }
                 t.reasoning_picker.drag = None;
                 t.menu = None;
                 cx.notify();
@@ -274,7 +314,11 @@ impl Desktop {
                     display_model(locked.map_or(self.chat().info.model.as_str(), |(id, _)| id))
                 });
             let selected = model
-                .and_then(|m| self.reasoning_picker.drag.and_then(|i| m.efforts.get(i)))
+                .and_then(|m| {
+                    self.reasoning_picker
+                        .drag
+                        .and_then(|r| m.efforts.get(step_for_ratio(r, m.efforts.len())))
+                })
                 .map_or(effort, String::as_str);
             let can_choose = locked.is_none() && !self.session.models.is_empty();
             let effort_label = label(effort_label(selected))
@@ -336,40 +380,34 @@ impl Desktop {
             if let Some(model) = model.filter(|m| locked.is_none() && !m.efforts.is_empty()) {
                 let track = self.reasoning_picker.track.clone();
                 let count = model.efforts.len();
-                let index = self
-                    .reasoning_picker
-                    .drag
-                    .unwrap_or_else(|| self.effort_step(model))
-                    .min(count - 1);
                 let ratio = self.motion.effort_ratio;
                 card = card.child(
                     div()
                         .id("reasoning-slider")
                         .relative()
                         .mt(px(10.))
-            .h(px(TRACK_HEIGHT))
+                        .h(px(TRACK_HEIGHT))
                         .rounded_full()
                         .bg(rgb(0x3f3e3f))
                         .cursor_pointer()
                         .aria_label(tr("Reasoning effort"))
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |t, e: &MouseDownEvent, _, cx| {
+                            cx.listener(|t, e: &MouseDownEvent, _, cx| {
                                 if let Some(bounds) = t.reasoning_picker.track.get() {
-                                    t.reasoning_picker.drag =
-                                        Some(step_at(bounds, e.position.x, count));
+                                    t.reasoning_picker.drag = Some(ratio_at(bounds, e.position.x));
                                     cx.stop_propagation();
                                     cx.notify();
                                 }
                             }),
                         )
-                        .on_mouse_move(cx.listener(move |t, e: &MouseMoveEvent, _, cx| {
-                            if t.reasoning_picker.drag.is_some()
-                                && let Some(bounds) = t.reasoning_picker.track.get()
-                            {
-                                t.reasoning_picker.drag =
-                                    Some(step_at(bounds, e.position.x, count));
-                                cx.notify();
+                        .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| {
+                            if t.reasoning_picker.is_dragging() {
+                                if e.pressed_button == Some(MouseButton::Left) {
+                                    t.drag_effort(e.position.x, cx);
+                                } else {
+                                    t.finish_effort_drag(e.position.x, cx);
+                                }
                             }
                         }))
                         .on_mouse_up(
@@ -399,16 +437,19 @@ impl Desktop {
                                         0x0a84ff,
                                     ));
                                     for i in 0..count {
-                                        let pos = bounds.left()
-                                            + px(THUMB_RADIUS)
-                                            + travel
-                                                * (i as f32
-                                                    / count.saturating_sub(1).max(1) as f32);
+                                        let dot_ratio =
+                                            i as f32 / count.saturating_sub(1).max(1) as f32;
+                                        let pos =
+                                            bounds.left() + px(THUMB_RADIUS) + travel * dot_ratio;
                                         w.paint_quad(fill_quad(
                                             point(pos - px(1.5), bounds.center().y - px(1.5)),
                                             size(px(3.), px(3.)),
                                             1.5,
-                                            if i <= index { 0xa7d4ff } else { 0x7a797a },
+                                            if dot_ratio <= ratio + 0.01 {
+                                                0xa7d4ff
+                                            } else {
+                                                0x7a797a
+                                            },
                                         ));
                                     }
                                     w.paint_quad(gpui::quad(
@@ -451,7 +492,7 @@ fn fill_quad(origin: Point<Pixels>, size: Size<Pixels>, radius: f32, color: u32)
 
 #[cfg(test)]
 mod tests {
-    use super::step_at;
+    use super::{ratio_at, step_at};
     use gpui::{Bounds, point, px, size};
 
     #[test]
@@ -462,5 +503,16 @@ mod tests {
         assert_eq!(step_at(bounds, px(128.), 5), 2);
         assert_eq!(step_at(bounds, px(250.), 5), 4);
         assert_eq!(step_at(bounds, px(180.), 1), 0);
+    }
+
+    #[test]
+    fn continuous_drag_ratio_tracks_pointer_smoothly() {
+        let bounds = Bounds::new(point(px(10.), px(0.)), size(px(222.), px(22.)));
+        assert!((ratio_at(bounds, px(21.)) - 0.0).abs() < 1e-4);
+        assert!((ratio_at(bounds, px(121.)) - 0.5).abs() < 1e-4);
+        assert!((ratio_at(bounds, px(171.)) - 0.75).abs() < 1e-4);
+        assert!((ratio_at(bounds, px(221.)) - 1.0).abs() < 1e-4);
+        assert!((ratio_at(bounds, px(-50.)) - 0.0).abs() < 1e-4);
+        assert!((ratio_at(bounds, px(400.)) - 1.0).abs() < 1e-4);
     }
 }

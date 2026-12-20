@@ -224,6 +224,7 @@ pub(super) struct Motion {
     pub(super) context_percent: f32,
     pub(super) effort_ratio: f32,
     previous_menu: Option<Menu>,
+    pub(super) retained_menu: Option<Menu>,
     previous_dialog: Option<Modal>,
     pub(super) retained_panel: Option<Panel>,
     pub(super) panel_collapse_from: Option<f32>,
@@ -455,19 +456,37 @@ impl Desktop {
         let panel_width = (panel_inner * (1. - zoom) + width * zoom).max(right);
         let middle = (width - left - right).max(0.);
         if fx.previous_menu != self.menu {
-            fx.menu.snap(0.);
+            let same_reasoning = matches!(
+                (fx.previous_menu, self.menu),
+                (Some(Menu::Reasoning), Some(Menu::ReasoningModels))
+                    | (Some(Menu::ReasoningModels), Some(Menu::Reasoning))
+            );
+            if let Some(next) = self.menu {
+                if !same_reasoning && fx.retained_menu != Some(next) {
+                    fx.menu.snap(0.);
+                }
+                fx.retained_menu = Some(next);
+            }
             fx.previous_menu = self.menu
         }
         if fx.previous_dialog != self.modal {
             fx.dialog.snap(0.);
             fx.previous_dialog = self.modal
         }
+        let menu_curve = if self.menu.is_some() {
+            motion::POPOVER
+        } else {
+            motion::Curve::EaseOut(130)
+        };
         fx.menu_opacity = fx.menu.set(
             now,
             self.menu.is_some() as u8 as f32,
-            motion::POPOVER,
+            menu_curve,
             reduced,
         );
+        if self.menu.is_none() && fx.menu_opacity <= 0.005 {
+            fx.retained_menu = None;
+        }
         fx.dialog_opacity = fx.dialog.set(
             now,
             self.modal.is_some() as u8 as f32,

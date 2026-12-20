@@ -294,18 +294,25 @@ impl Desktop {
         let title = t.title.clone();
         let hint = SharedString::from(format!("{}\n{}", title, t.cwd));
         let similar = self.repeated_titles.contains(&one_line(&title, 28));
+        let is_hovered = self.hovered_thread.as_deref() == Some(t.id.as_str());
+        let hover_id = t.id.clone();
+        let can_manage = !t.id.starts_with('@')
+            && !chat.is_some_and(|c| c.temporary.is_some());
+        let pinned = self.prefs().pinned.contains(&t.id);
+        let pin_id = t.id.clone();
+        let archive_id = target;
 
         let mut entry = tile(("thread", index), cx, move |t, w, cx| {
             t.switch(id.clone(), w, cx)
         })
-        .group(grp.clone())
+        .group(grp)
         .w_full()
         .flex_shrink_0()
         .h(px(30. * z))
         .mb(px(1. * z))
         .rounded(px(10.))
         .pl(px(if indent { 32. } else { 8. }))
-        .pr(px(11.))
+        .pr(px(if is_hovered && can_manage { 5. } else { 11. }))
         .gap(px(5.))
         .when(selected, |s| {
             s.bg(c.chrome_selected()).text_color(rgb(c.fg))
@@ -313,6 +320,17 @@ impl Desktop {
         .when(!selected, |s| {
             s.hover(move |s| s.bg(c.chrome_hover()).text_color(rgb(c.fg)))
         })
+        .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+            if *inside {
+                if t.hovered_thread.as_deref() != Some(hover_id.as_str()) {
+                    t.hovered_thread = Some(hover_id.clone());
+                    cx.notify();
+                }
+            } else if t.hovered_thread.as_deref() == Some(hover_id.as_str()) {
+                t.hovered_thread = None;
+                cx.notify();
+            }
+        }))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |t, e: &MouseDownEvent, _, cx| {
@@ -329,7 +347,49 @@ impl Desktop {
         if selected {
             entry = self.reveal.attach(entry, &self.side_scroll)
         }
-        if waiting {
+        if is_hovered && can_manage {
+            let pin_tip = if pinned {
+                tr("Открепить")
+            } else {
+                tr("Pin chat")
+            };
+            let actions = row()
+                .flex_shrink_0()
+                .gap(px(2.))
+                .child(
+                    tile(("thread-pin", index), cx, move |t, _, _| {
+                        if t.session.prefs.pinned.contains(&pin_id) {
+                            t.session.prefs.pinned.retain(|v| v != &pin_id);
+                        } else {
+                            t.session.prefs.pinned.push(pin_id.clone());
+                        }
+                        t.session.save();
+                    })
+                    .size(px(22.))
+                    .rounded_md()
+                    .justify_center()
+                    .hover(move |s| s.bg(rgb(c.badge)))
+                    .child(icon(
+                        if pinned { "pin-off" } else { "pin" },
+                        13.5,
+                        if pinned { c.fg } else { c.subtle },
+                    ))
+                    .tooltip(move |w, cx| Tooltip::new(pin_tip).build(w, cx)),
+                )
+                .child(
+                    tile(("thread-archive", index), cx, move |t, w, cx| {
+                        t.target = archive_id.clone();
+                        t.show_modal(Modal::ConfirmArchive, w, cx);
+                    })
+                    .size(px(22.))
+                    .rounded_md()
+                    .justify_center()
+                    .hover(move |s| s.bg(rgb(c.badge)))
+                    .child(icon("archive", 13.5, c.subtle))
+                    .tooltip(|w, cx| Tooltip::new(tr("Архивировать")).build(w, cx)),
+                );
+            entry = entry.child(actions);
+        } else if waiting {
             entry = entry.child(icon("circle-alert", 14., 0xf0b063))
         } else if busy {
             entry = entry.child(self.spinner(index, c.subtle))
@@ -338,26 +398,12 @@ impl Desktop {
         } else if self.prefs().show_times || similar {
             entry = entry.child(
                 label(short_time(t.updated))
+                    .flex_shrink_0()
                     .text_size(px(12. * z))
                     .text_color(rgb(c.muted)),
             )
         }
-        entry.child(
-            tile(("thread-more", index), cx, move |t, _, _| {
-                t.target = target.clone();
-                t.popup(Menu::Thread)
-            })
-            .absolute()
-            .right(px(5.))
-            .size(px(23.))
-            .rounded_md()
-            .justify_center()
-            .bg(rgb(if selected { c.selected } else { c.hover }))
-            .opacity(0.)
-            .group_hover(grp, |s| s.opacity(1.))
-            .hover(move |s| s.bg(rgb(c.badge)))
-            .child(icon("ellipsis", 15., c.subtle)),
-        )
+        entry
     }
     pub(super) fn sidebar(&self, width: f32, cx: &mut Cx) -> Div {
         let c = self.colors();

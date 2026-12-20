@@ -1156,6 +1156,14 @@ impl Render for Desktop {
             }))
             .when(self.drag.is_some(), |s| s.cursor(CursorStyle::ResizeLeftRight))
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {
+                if this.reasoning_picker.is_dragging() {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        this.drag_effort(e.position.x, cx);
+                    } else {
+                        this.finish_effort_drag(e.position.x, cx);
+                    }
+                    return;
+                }
                 let Some(drag) = this.drag else { return };
                 if e.pressed_button != Some(MouseButton::Left) {
                     this.drag = None;
@@ -1211,7 +1219,11 @@ impl Render for Desktop {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, w, cx| {
+                cx.listener(|this, e: &MouseUpEvent, w, cx| {
+                    if this.reasoning_picker.is_dragging() {
+                        this.finish_effort_drag(e.position.x, cx);
+                        return;
+                    }
                     if let Some(drag) = this.drag.take() {
                         if drag == Drag::Right
                             && let Some(rd) = this.right_drag.take()
@@ -1309,7 +1321,12 @@ impl Render for Desktop {
         {
             root = root.child(note.left(px(left)))
         }
-        if let Some(m) = self.menu {
+        let visible_menu = self.menu.or_else(|| {
+            (self.motion.menu_opacity > 0.005)
+                .then_some(self.motion.retained_menu)
+                .flatten()
+        });
+        if let Some(m) = visible_menu {
             if matches!(m, Menu::Add | Menu::ComposerAccess) {
                 root = root.children(self.anchored_composer_menu(m, width, height, cx));
             } else if matches!(m, Menu::Reasoning | Menu::ReasoningModels) {
