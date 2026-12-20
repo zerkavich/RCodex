@@ -221,7 +221,9 @@ impl Desktop {
         Theme::sync_base(cx);
         #[cfg(windows)]
         {
-            let amount = if self.prefs().light { 24 } else { 42 };
+            // `adjust_grayscale_coverage` adds `amount/100 * a * (1 - a)` dilation;
+            // 0 preserves unmodified DirectWrite grayscale strokes matching Electron/Chromium.
+            let amount = 0u8;
             #[cfg(debug_assertions)]
             let amount = std::env::args()
                 .skip_while(|s| s != "--qa-contrast")
@@ -229,6 +231,13 @@ impl Desktop {
                 .and_then(|v| v.parse::<u8>().ok())
                 .unwrap_or(amount);
             gpui::set_windows_grayscale_contrast(amount);
+            let mica = super::mica_supported();
+            super::sync_dwm_dark_mode(w, !self.prefs().light);
+            w.set_background_appearance(if mica {
+                WindowBackgroundAppearance::MicaBackdrop
+            } else {
+                WindowBackgroundAppearance::Opaque
+            });
         }
         cx.set_text_rendering_mode(if self.prefs().grayscale {
             TextRenderingMode::Grayscale

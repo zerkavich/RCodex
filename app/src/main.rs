@@ -140,6 +140,11 @@ fn main() {
                 window_bounds: Some(initial),
                 display_id,
                 window_min_size: Some(size(px(520.), px(420.))),
+                window_background: if desktop::mica_supported() {
+                    gpui::WindowBackgroundAppearance::MicaBackdrop
+                } else {
+                    gpui::WindowBackgroundAppearance::Opaque
+                },
                 app_id: Some(app_id.to_owned()),
                 ..TitleBar::window_options()
             };

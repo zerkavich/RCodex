@@ -109,7 +109,7 @@ impl Default for Fonts {
 impl Fonts {
     pub fn ui(&self) -> gpui::SharedString {
         if self.interface.is_empty() {
-            "Segoe UI Variable Text".into()
+            "Segoe UI".into()
         } else {
             self.interface.clone().into()
         }

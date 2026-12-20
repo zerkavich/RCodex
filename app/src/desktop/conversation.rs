@@ -694,8 +694,8 @@ impl Desktop {
             .w(px(width))
             .flex_shrink_0()
             .group(group.clone())
-            .text_size(px(14.1 * z))
-            .line_height(px(22.75 * z));
+            .text_size(px(14. * z))
+            .line_height(px(21.5 * z));
         let is_user = m.role == Role::User;
         let mut inner = inner.when(
             matches!(m.role, Role::User | Role::Plan | Role::Agent),
@@ -722,7 +722,7 @@ impl Desktop {
                 let excerpt = revise::excerpt(
                     &txt,
                     width * 0.70 - 32.,
-                    14.1 * z,
+                    14. * z,
                     self.prefs().fonts.body(),
                     w,
                 );

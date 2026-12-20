@@ -20,35 +20,35 @@ fn subtitle(worker: &Worker) -> String {
     }
     detail.join(" · ")
 }
-fn agent_icon(name: &str, c: Colors) -> Div {
-    let palette = [c.purple, 0x60a5fa, 0xd79a42, 0x2ab5a2, 0xd984b5, 0x929cff];
-    let shapes = [
-        "agent-rosette",
-        "agent-clover",
-        "agent-spark",
-        "agent-trefoil",
-    ];
+fn agent_icon(name: &str, size: f32, light: bool) -> Div {
     let hash = name.bytes().fold(0usize, |hash, byte| {
         hash.wrapping_mul(31).wrapping_add(usize::from(byte))
     });
-    let color = palette[hash % palette.len()];
-    let shape = shapes[(hash / palette.len()) % shapes.len()];
+    let variant = hash % crate::assets::AGENT_EMBLEM_COUNT;
+    let mode = if light { "light" } else { "dark" };
     row()
-        .size(px(14.))
+        .size(px(size))
         .justify_center()
         .flex_shrink_0()
-        .child(icon(shape, 14., color))
+        .child(
+            img(SharedString::from(format!(
+                "icons/agent-emblem-{variant}-{mode}.svg"
+            )))
+            .size(px(size))
+            .flex_shrink_0(),
+        )
 }
 
-pub(super) fn worker_icons(desktop: &Desktop, items: &[&Message], c: Colors) -> Div {
+pub(super) fn worker_icons(desktop: &Desktop, items: &[&Message], _c: Colors) -> Div {
+    let light = desktop.prefs().light;
     let mut seen = std::collections::HashSet::new();
-    row().flex_shrink_0().gap(px(2.)).children(
+    row().flex_shrink_0().gap(px(3.)).children(
         items
             .iter()
             .flat_map(|item| &item.workers)
             .filter(|worker| seen.insert(worker.id.as_str()))
             .take(3)
-            .map(|worker| agent_icon(&desktop.worker_display_title(worker), c)),
+            .map(|worker| agent_icon(&desktop.worker_display_title(worker), 15., light)),
     )
 }
 
@@ -88,12 +88,13 @@ impl Desktop {
         .rounded_md()
         .hover(move |s| s.bg(rgb(c.hover)))
         .when(!agents.is_empty(), |s| {
+            let light = self.prefs().light;
             s.child(
-                row().flex_shrink_0().gap(px(2.)).children(
+                row().flex_shrink_0().gap(px(3.)).children(
                     agents
                         .iter()
                         .take(5)
-                        .map(|worker| agent_icon(&crate::i18n::worker_title(worker), c)),
+                        .map(|worker| agent_icon(&self.worker_display_title(worker), 15., light)),
                 ),
             )
         })
@@ -309,12 +310,16 @@ impl Desktop {
                     .w_full()
                     .flex_shrink_0()
                     .px(px(8.))
-                    .py(px(5.))
-                    .gap(px(7.))
-                    .items_start()
+                    .py(px(6.))
+                    .gap(px(10.))
+                    .items_center()
                     .rounded(px(8.))
                     .hover(move |v| v.bg(rgb(c.hover)))
-                    .child(agent_icon(&self.worker_display_title(worker), c).mt(px(2.)))
+                    .child(agent_icon(
+                        &self.worker_display_title(worker),
+                        22.,
+                        self.prefs().light,
+                    ))
                     .child(
                         col()
                             .flex_1()
@@ -598,9 +603,13 @@ impl Desktop {
                         Self::workers_back,
                     ))
                     .child(
-                        agent_icon(&self.worker_display_title(worker), c)
-                            .id("worker-header-icon")
-                            .tooltip(move |w, cx| Tooltip::new(tr(status.label())).build(w, cx)),
+                        agent_icon(
+                            &self.worker_display_title(worker),
+                            16.,
+                            self.prefs().light,
+                        )
+                        .id("worker-header-icon")
+                        .tooltip(move |w, cx| Tooltip::new(tr(status.label())).build(w, cx)),
                     )
                     .child(
                         label(self.worker_display_title(worker))

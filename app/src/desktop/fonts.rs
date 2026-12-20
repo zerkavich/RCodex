@@ -290,7 +290,7 @@ impl Desktop {
                 match face {
                     Face::Code => "Default · Consolas",
                     Face::Content => "Default · UI font",
-                    Face::Interface => "Default · Segoe UI Variable Text",
+                    Face::Interface => "Default · Segoe UI",
                 }
                 .to_string()
             } else {

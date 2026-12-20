@@ -104,6 +104,11 @@ impl Desktop {
             display_id: display.as_ref().map(|d| d.id()),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(520.), px(420.))),
+            window_background: if super::mica_supported() {
+                WindowBackgroundAppearance::MicaBackdrop
+            } else {
+                WindowBackgroundAppearance::Opaque
+            },
             app_id: Some(app_id.to_owned()),
             ..TitleBar::window_options()
         };

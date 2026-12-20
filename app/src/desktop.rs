@@ -201,6 +201,76 @@ type Cx<'a> = Context<'a, Desktop>;
 type Win = Window;
 type Tile = Stateful<Div>;
 
+/// True on Windows 11 22H2+ (build 22621+), where `DWMWA_SYSTEMBACKDROP_TYPE`
+/// supports the `Mica` backdrop used by official Codex Desktop.
+pub fn mica_supported() -> bool {
+    #[cfg(windows)]
+    {
+        static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *SUPPORTED.get_or_init(|| {
+            #[repr(C)]
+            struct OsVersionInfoW {
+                size: u32,
+                major: u32,
+                minor: u32,
+                build: u32,
+                platform_id: u32,
+                csd_version: [u16; 128],
+            }
+            #[link(name = "ntdll")]
+            unsafe extern "system" {
+                fn RtlGetVersion(info: *mut OsVersionInfoW) -> i32;
+            }
+            let mut info = OsVersionInfoW {
+                size: std::mem::size_of::<OsVersionInfoW>() as u32,
+                major: 0,
+                minor: 0,
+                build: 0,
+                platform_id: 0,
+                csd_version: [0; 128],
+            };
+            // SAFETY: `info.size` is set to the struct byte size as required by RtlGetVersion.
+            let status = unsafe { RtlGetVersion(&mut info) };
+            status == 0 && info.major >= 10 && info.build >= 22621
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Sync Windows DWM immersive dark mode so Mica matches the active app theme
+/// even when the OS theme differs.
+#[cfg(windows)]
+pub(super) fn sync_dwm_dark_mode(window: &Win, dark: bool) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: isize,
+            attribute: u32,
+            value: *const std::ffi::c_void,
+            value_size: u32,
+        ) -> i32;
+    }
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    if let Ok(handle) = HasWindowHandle::window_handle(window)
+        && let RawWindowHandle::Win32(win32) = handle.as_raw()
+    {
+        let enabled: i32 = i32::from(dark);
+        // SAFETY: `win32.hwnd` is a valid HWND owned by `window`, and `enabled` is a 4-byte BOOL.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                win32.hwnd.get(),
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                (&raw const enabled).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    }
+}
+
 pub struct Desktop {
     #[cfg(debug_assertions)]
     test_child: Option<(AnyWindowHandle, WeakEntity<Self>)>,

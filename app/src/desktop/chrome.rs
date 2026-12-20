@@ -69,11 +69,19 @@ impl Desktop {
                 .w(px(n))
                 .window_control_area(WindowControlArea::Drag)
         };
+        let mica = super::mica_supported();
         let mut title = row()
             .h(px(36.))
             .w_full()
             .flex_shrink_0()
-            .text_size(px(14.65))
+            .bg(rgba(if self.prefs().light {
+                if mica { 0xffffff2e } else { 0xffffff38 }
+            } else if mica {
+                0x1d1b222c
+            } else {
+                0x24222844
+            }))
+            .text_size(px(13.))
             .text_color(rgb(c.muted))
             .child(drag(6.))
             .child(
@@ -333,13 +341,23 @@ impl Desktop {
     pub(super) fn sidebar(&self, width: f32, cx: &mut Cx) -> Div {
         let c = self.colors();
         let z = self.prefs().zoom;
+        let mica = super::mica_supported();
         let mut side = col()
-            .when(!self.prefs().light, |s| s.bg(rgb(c.top)))
+            .when(mica, |s| {
+                // Translucent docked sidebar veil matching `--app-shell-sidebar-docked-background`
+                // over Windows 11 Mica.
+                s.bg(rgba(if self.prefs().light {
+                    0xffffff40
+                } else {
+                    0x18171c38
+                }))
+            })
+            .when(!mica && !self.prefs().light, |s| s.bg(rgb(c.top)))
             .w(px(width))
             .h_full()
             .flex_shrink_0()
             .text_color(rgb(c.subtle))
-            .text_size(px(14.12 * z))
+            .text_size(px(13. * z))
             .child(
                 row()
                     .h(px(45.5))
@@ -824,6 +842,7 @@ impl Desktop {
                         self.side_scroll.max_offset().y + self.side_scroll.offset().y > px(7.),
                         |s| {
                             let color = c.bottom;
+                            let end = rgba((color << 8) | if mica { 0xb8 } else { 0xff });
                             s.child(
                                 div()
                                     .absolute()
@@ -834,7 +853,7 @@ impl Desktop {
                                     .bg(linear_gradient(
                                         180.,
                                         linear_color_stop(rgba(color << 8), 0.),
-                                        linear_color_stop(rgb(color), 1.),
+                                        linear_color_stop(end, 1.),
                                     )),
                             )
                         },

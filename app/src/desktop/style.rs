@@ -1013,6 +1013,7 @@ impl Render for Desktop {
                     .child(panel),
             )
         }
+        let mica = super::mica_supported();
         let mut root = col()
             .id("main-window")
             .size_full()
@@ -1021,12 +1022,21 @@ impl Render for Desktop {
             .track_focus(&self.focus)
             .text_left()
             .font_family(self.prefs().fonts.ui())
-            .font_weight(FontWeight(430.))
-            .text_size(px(14.5 * z))
+            .font_weight(FontWeight::NORMAL)
+            .text_size(px(14. * z))
             .line_height(px(21. * z))
             .text_color(rgb(c.fg))
-            .bg(rgb(c.top))
-            .when(self.prefs().light, |s| {
+            .when(mica, |s| {
+                // Match Codex Desktop Electron: Windows 11 Mica backdrop under a
+                // translucent surface veil (~65-80% alpha) for topbar + sidebar.
+                s.bg(rgba(if self.prefs().light {
+                    0xf4f5f6c8
+                } else {
+                    0x141317a8
+                }))
+            })
+            .when(!mica && !self.prefs().light, |s| s.bg(rgb(c.top)))
+            .when(!mica && self.prefs().light, |s| {
                 s.bg(linear_gradient(
                     180.,
                     linear_color_stop(rgb(c.top), 0.06),
