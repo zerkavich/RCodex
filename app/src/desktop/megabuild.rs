@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    hud::{HudReader, PricingConfig, PricingMode, Totals},
+    hud::{HudReader, ModelRates, PricingConfig, Totals, format_rate},
     transport::{self, Profile},
 };
 use std::{cell::Cell, rc::Rc};
@@ -20,15 +20,22 @@ pub(super) struct Hud {
     solver: Option<&'static str>,
     task: Entity<InputState>,
     verify: Entity<InputState>,
+    pub(super) price_model: String,
     pub(super) price_in: Entity<InputState>,
-    pub(super) price_cache: Entity<InputState>,
     pub(super) price_out: Entity<InputState>,
+    pub(super) price_cache_read: Entity<InputState>,
+    pub(super) price_cache_write: Entity<InputState>,
     proxy_busy: bool,
 }
 
 impl Hud {
-    pub(super) fn new(w: &mut Win, cx: &mut Cx, pricing: &PricingConfig) -> Self {
-        let fmt = |v: f64| format!("{v:.2}");
+    pub(super) fn new(w: &mut Win, cx: &mut Cx, pricing: &PricingConfig, active_model: &str) -> Self {
+        let initial_model = if !active_model.trim().is_empty() {
+            active_model.trim().to_ascii_lowercase()
+        } else {
+            "gpt-6.2-sol".to_owned()
+        };
+        let r = pricing.rates_for(&initial_model).unwrap_or_default();
         Self {
             reader: HudReader::spawn(transport::codex_home(), || {
                 let proxy = transport::proxy_json("/stats", Duration::from_millis(200))
@@ -47,19 +54,25 @@ impl Hud {
             solver: None,
             task: cx.new(|cx| InputState::new(w, cx).placeholder(tr("Задача"))),
             verify: cx.new(|cx| InputState::new(w, cx).placeholder(tr("Команда проверки"))),
+            price_model: initial_model,
             price_in: cx.new(|cx| {
-                let mut s = InputState::new(w, cx).placeholder("2.50");
-                s.set_value(fmt(pricing.input_per_1m), w, cx);
-                s
-            }),
-            price_cache: cx.new(|cx| {
-                let mut s = InputState::new(w, cx).placeholder("0.25");
-                s.set_value(fmt(pricing.cached_per_1m), w, cx);
+                let mut s = InputState::new(w, cx).placeholder("0.064");
+                s.set_value(format_rate(r.input), w, cx);
                 s
             }),
             price_out: cx.new(|cx| {
-                let mut s = InputState::new(w, cx).placeholder("10.00");
-                s.set_value(fmt(pricing.output_per_1m), w, cx);
+                let mut s = InputState::new(w, cx).placeholder("0.32");
+                s.set_value(format_rate(r.output), w, cx);
+                s
+            }),
+            price_cache_read: cx.new(|cx| {
+                let mut s = InputState::new(w, cx).placeholder("0.0064");
+                s.set_value(format_rate(r.cache_read), w, cx);
+                s
+            }),
+            price_cache_write: cx.new(|cx| {
+                let mut s = InputState::new(w, cx).placeholder("0.064");
+                s.set_value(format_rate(r.cache_write), w, cx);
                 s
             }),
             proxy_busy: false,
@@ -191,8 +204,7 @@ impl Desktop {
             return None;
         }
         let anchor = self.hud.anchor.get()?;
-        let width = (f32::from(w.viewport_size().width) - 16.).clamp(230., 284.);
-        let max_height = (f32::from(anchor.top()) - 42.).max(120.);
+        let width = (f32::from(w.viewport_size().width) - 16.).clamp(236., 296.);
         let snap = self.hud.reader.snapshot();
         let (used, limit, color) = self.hud_context();
         let ticks = if self.session.profile() == Profile::Broke {
@@ -201,27 +213,20 @@ impl Desktop {
             [210. / 271., 247. / 271.]
         };
         let (day, session) = (&snap.today, &snap.session);
-        let pricing = self.prefs().hud_pricing;
-        let (day_cost, day_unpriced) = day.effective_cost(&pricing);
-        let (session_cost, _) = session.effective_cost(&pricing);
-        let active_rate = pricing.rates_for(&self.chat().info.model);
-        let tariff_label = match (pricing.mode, active_rate) {
-            (PricingMode::Official, Some((i, _, o))) => {
-                format!("{} · ${i:.2} / ${o:.2}", tr("Официальный"))
-            }
-            (PricingMode::Official, None) => tr("Официальный · —").to_owned(),
-            (PricingMode::Custom, Some((i, _, o))) => {
-                format!("{} · ${i:.2} / ${o:.2}", tr("Свой"))
-            }
-            (PricingMode::Custom, None) => tr("Свой").to_owned(),
-        };
+        let pricing = &self.prefs().hud_pricing;
+        let (day_cost, day_unpriced) = day.effective_cost(pricing);
+        let (session_cost, _) = session.effective_cost(pricing);
+        let tariff_label = pricing
+            .rates_for(&self.chat().info.model)
+            .map(ModelRates::format_slash)
+            .unwrap_or_else(|| "—".to_owned());
         let online = self.session.proxy_connected();
         let runway = if day_cost > 0. && day_unpriced == 0 {
             format!("{:.0} {}", 20. / day_cost, tr("дн. на $20"))
         } else {
             format!("— {}", tr("дн. на $20"))
         };
-        let segments = model_segments(day, day_cost, &pricing);
+        let segments = model_segments(day, day_cost, pricing);
         let focused = segments
             .iter()
             .find(|segment| self.hud.model_hover.as_deref() == Some(segment.name));
@@ -290,11 +295,9 @@ impl Desktop {
             .id("megabuild-hud-card")
             .relative()
             .w(px(width))
-            .max_h(px(max_height))
-            .overflow_y_scroll()
             .occlude()
             .p(px(10.))
-            .gap(px(7.))
+            .gap(px(6.))
             .rounded(px(12.))
             .border_1()
             .border_color(c.pop_border_rgba())
@@ -466,6 +469,29 @@ impl Desktop {
         }
     }
 
+    pub(super) fn select_hud_pricing_model(&mut self, model: &str, w: &mut Win, cx: &mut Cx) {
+        let slug = model.trim().to_ascii_lowercase();
+        let r = self
+            .session
+            .prefs
+            .hud_pricing
+            .rates_for(&slug)
+            .unwrap_or_default();
+        self.hud.price_model = slug;
+        self.hud
+            .price_in
+            .update(cx, |s, c| s.set_value(format_rate(r.input), w, c));
+        self.hud
+            .price_out
+            .update(cx, |s, c| s.set_value(format_rate(r.output), w, c));
+        self.hud
+            .price_cache_read
+            .update(cx, |s, c| s.set_value(format_rate(r.cache_read), w, c));
+        self.hud
+            .price_cache_write
+            .update(cx, |s, c| s.set_value(format_rate(r.cache_write), w, c));
+        cx.notify();
+    }
     pub(super) fn apply_hud_pricing(&mut self, cx: &mut Cx) {
         let parse = |s: &str, fallback: f64| -> f64 {
             let norm = s.trim().replace(',', ".");
@@ -474,31 +500,34 @@ impl Desktop {
                 .filter(|v| v.is_finite() && *v >= 0.0)
                 .unwrap_or(fallback)
         };
-        let cur = self.session.prefs.hud_pricing;
-        let next = PricingConfig {
-            mode: cur.mode,
-            input_per_1m: parse(&self.hud.price_in.read(cx).value(), cur.input_per_1m),
-            cached_per_1m: parse(&self.hud.price_cache.read(cx).value(), cur.cached_per_1m),
-            output_per_1m: parse(&self.hud.price_out.read(cx).value(), cur.output_per_1m),
-        };
-        self.session.prefs.hud_pricing = next;
+        let model = self.hud.price_model.clone();
+        let cur = self
+            .session
+            .prefs
+            .hud_pricing
+            .rates_for(&model)
+            .unwrap_or_default();
+        let next = ModelRates::new(
+            parse(&self.hud.price_in.read(cx).value(), cur.input),
+            parse(&self.hud.price_out.read(cx).value(), cur.output),
+            parse(&self.hud.price_cache_read.read(cx).value(), cur.cache_read),
+            parse(&self.hud.price_cache_write.read(cx).value(), cur.cache_write),
+        );
+        self.session.prefs.hud_pricing.set_override(&model, next);
         self.session.save();
         cx.notify();
     }
-    pub(super) fn reset_hud_pricing(&mut self, w: &mut Win, cx: &mut Cx) {
-        let def = PricingConfig::default();
-        self.session.prefs.hud_pricing = def;
-        self.hud
-            .price_in
-            .update(cx, |s, c| s.set_value(format!("{:.2}", def.input_per_1m), w, c));
-        self.hud
-            .price_cache
-            .update(cx, |s, c| s.set_value(format!("{:.2}", def.cached_per_1m), w, c));
-        self.hud
-            .price_out
-            .update(cx, |s, c| s.set_value(format!("{:.2}", def.output_per_1m), w, c));
+    pub(super) fn reset_hud_pricing_model(&mut self, w: &mut Win, cx: &mut Cx) {
+        let model = self.hud.price_model.clone();
+        self.session.prefs.hud_pricing.reset_model(&model);
+        self.select_hud_pricing_model(&model, w, cx);
         self.session.save();
-        cx.notify();
+    }
+    pub(super) fn reset_all_hud_pricing(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.session.prefs.hud_pricing = PricingConfig::default();
+        let model = self.hud.price_model.clone();
+        self.select_hud_pricing_model(&model, w, cx);
+        self.session.save();
     }
     pub(super) fn hud_proxy_state(&self) -> (bool, bool) {
         let snap = self.hud.reader.snapshot();
@@ -832,13 +861,10 @@ mod tests {
 
     #[test]
     fn segment_weights_follow_cost_or_request_count() {
-        use crate::hud::{ModelTotals, PricingConfig, PricingMode};
-        let pricing = PricingConfig {
-            mode: PricingMode::Custom,
-            input_per_1m: 1.0,
-            cached_per_1m: 0.0,
-            output_per_1m: 0.0,
-        };
+        use crate::hud::{ModelRates, ModelTotals, PricingConfig};
+        let mut pricing = PricingConfig::default();
+        pricing.set_override("paid", ModelRates::new(1.0, 0.0, 0.0, 0.0));
+        pricing.set_override("free", ModelRates::new(0.0, 0.0, 0.0, 0.0));
         let mut totals = Totals {
             cost: 0.8,
             models: [

@@ -34,8 +34,8 @@ impl Revision {
         self.active.is_some()
     }
 }
-pub(super) const MAX_LINES: usize = 6;
-const MAX_CHARS: usize = 420;
+pub(super) const MAX_LINES: usize = 16;
+const MAX_CHARS: usize = 1200;
 /// Bound the text we shape for measuring a large paste. Never split a grapheme.
 fn sample(source: &str) -> &str {
     let mut lines = 0;

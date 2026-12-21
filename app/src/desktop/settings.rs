@@ -480,118 +480,6 @@ impl Desktop {
                     tr("See how close the current chat is to its context limit."),
                     show_context
                 );
-                {
-                    let is_custom = p.hud_pricing.mode == crate::hud::PricingMode::Custom;
-                    content = content.child(category(tr("Прайсинг HUD"), c));
-                    content = content.child(
-                        record(
-                            tr("Режим тарификации"),
-                            if is_custom {
-                                tr("Используются заданные ставки $/1M токенов.")
-                            } else {
-                                tr("Официальный прайсинг OpenAI API ($/1M токенов) с автоопределением модели.")
-                            },
-                            c,
-                        )
-                        .child(
-                            row()
-                                .gap(px(4.))
-                                .flex_shrink_0()
-                                .child(pill(
-                                    "hud-pricing-official",
-                                    tr("Официальный"),
-                                    !is_custom,
-                                    c,
-                                    cx,
-                                    |t, _, cx| {
-                                        t.session.prefs.hud_pricing.mode =
-                                            crate::hud::PricingMode::Official;
-                                        t.session.save();
-                                        cx.notify();
-                                    },
-                                ))
-                                .child(pill(
-                                    "hud-pricing-custom",
-                                    tr("Пользовательский"),
-                                    is_custom,
-                                    c,
-                                    cx,
-                                    |t, _, cx| {
-                                        t.session.prefs.hud_pricing.mode =
-                                            crate::hud::PricingMode::Custom;
-                                        t.session.save();
-                                        cx.notify();
-                                    },
-                                )),
-                        ),
-                    );
-                    if is_custom {
-                        content = content.child(
-                            row()
-                                .w_full()
-                                .gap(px(8.))
-                                .px(px(14.))
-                                .py(px(8.))
-                                .child(
-                                    col()
-                                        .flex_1()
-                                        .gap(px(3.))
-                                        .child(
-                                            label(tr("Вход $ / 1M"))
-                                                .text_size(px(11.5))
-                                                .text_color(rgb(c.muted)),
-                                        )
-                                        .child(Input::new(&self.hud.price_in)),
-                                )
-                                .child(
-                                    col()
-                                        .flex_1()
-                                        .gap(px(3.))
-                                        .child(
-                                            label(tr("Кэш $ / 1M"))
-                                                .text_size(px(11.5))
-                                                .text_color(rgb(c.muted)),
-                                        )
-                                        .child(Input::new(&self.hud.price_cache)),
-                                )
-                                .child(
-                                    col()
-                                        .flex_1()
-                                        .gap(px(3.))
-                                        .child(
-                                            label(tr("Выход $ / 1M"))
-                                                .text_size(px(11.5))
-                                                .text_color(rgb(c.muted)),
-                                        )
-                                        .child(Input::new(&self.hud.price_out)),
-                                ),
-                        );
-                        content = content.child(
-                            row()
-                                .w_full()
-                                .justify_end()
-                                .gap(px(6.))
-                                .px(px(14.))
-                                .pb(px(6.))
-                                .child(pill(
-                                    "hud-pricing-apply",
-                                    tr("Применить"),
-                                    true,
-                                    c,
-                                    cx,
-                                    |t, _, cx| t.apply_hud_pricing(cx),
-                                ))
-                                .child(pill(
-                                    "hud-pricing-reset",
-                                    tr("Сбросить на официальный"),
-                                    false,
-                                    c,
-                                    cx,
-                                    |t, w, cx| t.reset_hud_pricing(w, cx),
-                                )),
-                        );
-                    }
-                }
                 setting!(
                     "follow-up",
                     tr("Queue follow-ups"),
@@ -1038,6 +926,145 @@ impl Desktop {
                     tr("Available after a turn in this chat.").into()
                 };
                 content = content.child(record(tr("Context window"), context, c));
+                {
+                    let selected_slug = self.hud.price_model.clone();
+                    let active_rates = p
+                        .hud_pricing
+                        .rates_for(&selected_slug)
+                        .map(crate::hud::ModelRates::format_slash)
+                        .unwrap_or_else(|| "—".to_owned());
+                    let mut slugs: Vec<String> = crate::hud::DEFAULT_MODEL_RATES
+                        .iter()
+                        .map(|(s, _)| (*s).to_owned())
+                        .collect();
+                    for m in &self.session.models {
+                        let s = m.id.trim().to_ascii_lowercase();
+                        if !s.is_empty() && !slugs.contains(&s) {
+                            slugs.push(s);
+                        }
+                    }
+                    content = content.child(category(tr("Прайсинг моделей HUD"), c));
+                    content = content.child(record(
+                        selected_slug.clone(),
+                        format!("{active_rates}  ($/1M: ввод / вывод / чтение кэша / запись в кэш)"),
+                        c,
+                    ));
+                    content = content.child(
+                        row()
+                            .w_full()
+                            .flex_wrap()
+                            .gap(px(4.))
+                            .px(px(14.))
+                            .pb(px(6.))
+                            .children(slugs.into_iter().enumerate().map(|(idx, slug)| {
+                                let is_sel = slug == selected_slug;
+                                let is_ovr = p.hud_pricing.overrides.contains_key(&slug);
+                                let title = if is_ovr {
+                                    format!("{slug} *")
+                                } else {
+                                    slug.clone()
+                                };
+                                let fg = if is_sel { c.strong() } else { c.muted };
+                                let bg = if is_sel { c.selected } else { c.raised };
+                                tile(("hud-model-pick", idx), cx, move |t, w, cx| {
+                                    t.select_hud_pricing_model(&slug, w, cx)
+                                })
+                                .h(px(26.))
+                                .px(px(9.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(rgb(if is_sel { c.pop_border } else { c.border }))
+                                .bg(rgb(bg))
+                                .text_size(px(11.5))
+                                .text_color(rgb(fg))
+                                .hover(move |s| s.bg(rgb(c.hover)).text_color(rgb(c.fg)))
+                                .child(title)
+                            })),
+                    );
+                    content = content.child(
+                        row()
+                            .w_full()
+                            .gap(px(8.))
+                            .px(px(14.))
+                            .py(px(6.))
+                            .child(
+                                col()
+                                    .flex_1()
+                                    .gap(px(3.))
+                                    .child(
+                                        label(tr("Ввод $"))
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(c.muted)),
+                                    )
+                                    .child(Input::new(&self.hud.price_in)),
+                            )
+                            .child(
+                                col()
+                                    .flex_1()
+                                    .gap(px(3.))
+                                    .child(
+                                        label(tr("Выход $"))
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(c.muted)),
+                                    )
+                                    .child(Input::new(&self.hud.price_out)),
+                            )
+                            .child(
+                                col()
+                                    .flex_1()
+                                    .gap(px(3.))
+                                    .child(
+                                        label(tr("Чтение кэша $"))
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(c.muted)),
+                                    )
+                                    .child(Input::new(&self.hud.price_cache_read)),
+                            )
+                            .child(
+                                col()
+                                    .flex_1()
+                                    .gap(px(3.))
+                                    .child(
+                                        label(tr("Запись в кэш $"))
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(c.muted)),
+                                    )
+                                    .child(Input::new(&self.hud.price_cache_write)),
+                            ),
+                    );
+                    content = content.child(
+                        row()
+                            .w_full()
+                            .justify_end()
+                            .gap(px(6.))
+                            .px(px(14.))
+                            .pb(px(8.))
+                            .child(pill(
+                                "hud-pricing-apply",
+                                tr("Применить"),
+                                true,
+                                c,
+                                cx,
+                                |t, _, cx| t.apply_hud_pricing(cx),
+                            ))
+                            .child(pill(
+                                "hud-pricing-reset-one",
+                                tr("Сбросить модель"),
+                                false,
+                                c,
+                                cx,
+                                |t, w, cx| t.reset_hud_pricing_model(w, cx),
+                            ))
+                            .child(pill(
+                                "hud-pricing-reset-all",
+                                tr("Сбросить все"),
+                                false,
+                                c,
+                                cx,
+                                |t, w, cx| t.reset_all_hud_pricing(w, cx),
+                            )),
+                    );
+                }
             }
             Page::Agent => {
                 content = content.child(category(tr("Model"), c));

@@ -761,7 +761,8 @@ impl Desktop {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Поиск по чатам")));
         let answer = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Введите ответ")));
         let (tx, web_rx) = async_channel::unbounded();
-        let hud_pricing = session.prefs.hud_pricing;
+        let hud_pricing = session.prefs.hud_pricing.clone();
+        let hud_model = session.prefs.model.clone();
         let mut this = Self {
             #[cfg(debug_assertions)]
             test_child: None,
@@ -780,7 +781,7 @@ impl Desktop {
             toast: None,
             toast_seq: 0,
             meter: Default::default(),
-            hud: megabuild::Hud::new(window, cx, &hud_pricing),
+            hud: megabuild::Hud::new(window, cx, &hud_pricing, &hud_model),
             profile_picker: profile_picker::Picker::new(window, cx),
             reasoning_picker: Default::default(),
             composer_bounds: Default::default(),
