@@ -143,10 +143,10 @@ pub(super) fn hex_swatch_chip(
     row()
         .id(id)
         .items_center()
-        .gap(px(5. * zoom))
-        .px(px(6.))
-        .py(px(1.))
-        .rounded(px(6.))
+        .gap(px(3.5 * zoom))
+        .px(px(4.))
+        .py(px(0.))
+        .rounded(px(4.5))
         .bg(rgba(chip_bg))
         .border_1()
         .border_color(rgba(if copied {
@@ -164,9 +164,9 @@ pub(super) fn hex_swatch_chip(
         .tooltip(move |w, cx| Tooltip::new(tip_text).build(w, cx))
         .child(
             div()
-                .size(px(12.5 * zoom))
+                .size(px(10.5 * zoom))
                 .flex_shrink_0()
-                .rounded(px(3.5))
+                .rounded(px(2.5))
                 .bg(rgba(rgba_val))
                 .border_1()
                 .border_color(rgba(swatch_border)),
@@ -174,11 +174,12 @@ pub(super) fn hex_swatch_chip(
         .child(
             div()
                 .font_family(mono)
-                .text_size(px(12.4 * zoom))
+                .text_size(px(11.6 * zoom))
+                .line_height(px(15. * zoom))
                 .text_color(rgb(fg))
                 .child(raw),
         )
-        .when(copied, |s| s.child(icon("check", 11. * zoom, if light { 0x15803d } else { 0x86efac })))
+        .when(copied, |s| s.child(icon("check", 10. * zoom, if light { 0x15803d } else { 0x86efac })))
 }
 
 pub(super) fn inline_hex_text(

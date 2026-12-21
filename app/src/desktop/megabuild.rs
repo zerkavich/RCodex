@@ -426,6 +426,25 @@ impl Desktop {
                 } else {
                     CursorStyle::OpenHand
                 })
+                .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, w, cx| {
+                    if t.hud.is_dragging() {
+                        if e.pressed_button == Some(MouseButton::Left) {
+                            t.hud_drag_move(e.position, w, cx);
+                        } else {
+                            t.hud_drag_end(cx);
+                        }
+                        cx.stop_propagation();
+                    }
+                }))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|t, _, _, cx| {
+                        if t.hud.is_dragging() {
+                            t.hud_drag_end(cx);
+                            cx.stop_propagation();
+                        }
+                    }),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|t, e: &MouseDownEvent, _, cx| {

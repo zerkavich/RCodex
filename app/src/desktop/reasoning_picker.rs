@@ -37,6 +37,19 @@ fn is_purple_effort(effort: &str) -> bool {
     is_ultra_effort(effort) || is_persistent_effort(effort)
 }
 
+fn slider_efforts(model: &Model) -> Vec<&String> {
+    let std: Vec<&String> = model
+        .efforts
+        .iter()
+        .filter(|e| !is_persistent_effort(e))
+        .collect();
+    if std.is_empty() {
+        model.efforts.iter().collect()
+    } else {
+        std
+    }
+}
+
 pub(crate) fn should_show_reset(model: &Model, selected_effort: &str) -> bool {
     !model.default_effort.is_empty() && selected_effort != model.default_effort
 }
@@ -349,13 +362,15 @@ impl Desktop {
         if self.reasoning_picker.drag.take().is_some()
             && let Some(bounds) = self.reasoning_picker.track.get()
             && let Some(model) = self.session.model()
-            && let Some(effort) = model
-                .efforts
-                .get(step_at(bounds, x, model.efforts.len()))
-                .cloned()
-            && self.chat().info.effort != effort
         {
-            self.session.choose_effort(effort);
+            let efforts = slider_efforts(model);
+            if let Some(effort) = efforts
+                .get(step_at(bounds, x, efforts.len()))
+                .map(|s| (*s).clone())
+                && self.chat().info.effort != effort
+            {
+                self.session.choose_effort(effort);
+            }
         }
         cx.notify();
     }
@@ -441,13 +456,13 @@ impl Desktop {
         if let Some(model) = self.session.model()
             && !model.efforts.is_empty()
         {
-            let step = self
-                .reasoning_picker
-                .drag
-                .map(|r| step_for_ratio(r, model.efforts.len()))
-                .unwrap_or_else(|| self.effort_step(model))
-                .min(model.efforts.len() - 1);
-            let key = model.efforts[step].clone();
+            let key = if let Some(r) = self.reasoning_picker.drag {
+                let efforts = slider_efforts(model);
+                efforts[step_for_ratio(r, efforts.len())].clone()
+            } else {
+                let step = self.effort_step(model).min(model.efforts.len() - 1);
+                model.efforts[step].clone()
+            };
             let purple = is_purple_effort(&key);
             return (key, purple);
         }
@@ -503,9 +518,10 @@ impl Desktop {
         let effort = locked.map_or(self.chat().info.effort.as_str(), |(_, effort)| effort);
         let selected = model
             .and_then(|m| {
-                self.reasoning_picker
-                    .drag
-                    .and_then(|r| m.efforts.get(step_for_ratio(r, m.efforts.len())))
+                self.reasoning_picker.drag.and_then(|r| {
+                    let efforts = slider_efforts(m);
+                    efforts.get(step_for_ratio(r, efforts.len())).copied()
+                })
             })
             .map_or(effort, String::as_str);
         let ultra_selected = is_ultra_effort(selected);
@@ -676,7 +692,7 @@ impl Desktop {
                     1.
                 };
                 let anim_phase = self.motion.effort_anim_phase;
-                let persist_t = if has_persistent {
+                let persist_t = if has_persistent && persistent_selected {
                     ultra_blend.clamp(0., 1.)
                 } else {
                     0.
@@ -768,12 +784,12 @@ impl Desktop {
                                     size(fill_w_px, px(TRACK_HEIGHT)),
                                 );
                                 let fill_bg = if ultra_blend > 0.01 {
-                                    let left_col = if has_persistent {
-                                        animation::lerp_rgb(BLUE_FILL, 0x281e78, ultra_blend)
+                                    let left_col = if persist_t > 0.01 {
+                                        animation::lerp_rgb(BLUE_FILL, 0x281e78, persist_t)
                                     } else {
                                         rgb(BLUE_FILL)
                                     };
-                                    let right_target = if has_persistent {
+                                    let right_target = if persist_t > 0.01 {
                                         0x6f3cc0
                                     } else {
                                         PURPLE_ULTRA
