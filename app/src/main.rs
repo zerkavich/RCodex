@@ -66,6 +66,7 @@ fn main() {
             let (app_id, title) = app_identity(preview);
             cx.set_app_identity(app_id, title);
             gpui_component::init(cx);
+            gpui_base::set_reduce_motion_preference(gpui_base::ReduceMotionPreference::Allow, cx);
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
             gpui_base::LayoutDirection::Ltr.set_global(cx);
             let prefs = model::Settings::load();

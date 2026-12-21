@@ -167,6 +167,8 @@ pub struct Settings {
     pub new_tab_tools: Vec<String>,
     pub show_context: bool,
     pub hud_pricing: crate::hud::PricingConfig,
+    pub hud_pinned: bool,
+    pub hud_pos: Option<(f32, f32)>,
     pub focus_refresh: bool,
     pub remember_drafts: bool,
     pub queue_default: bool,
@@ -232,6 +234,8 @@ impl Default for Settings {
             new_tab_tools: Vec::new(),
             show_context: true,
             hud_pricing: Default::default(),
+            hud_pinned: false,
+            hud_pos: None,
             focus_refresh: true,
             remember_drafts: true,
             queue_default: false,
@@ -305,6 +309,9 @@ impl Settings {
         prefs.right = prefs.right.clamp(280., 1400.);
         prefs.zoom = prefs.zoom.clamp(0.75, 1.5);
         prefs.limit_project_threads = prefs.limit_project_threads.clamp(1, 50);
+        prefs.hud_pos = prefs
+            .hud_pos
+            .filter(|(x, y)| x.is_finite() && y.is_finite());
         prefs
     }
     /// Apply just the fields that changed in this window. A resize cannot

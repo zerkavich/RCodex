@@ -34,8 +34,21 @@ pub(super) struct Hud {
     proxy_busy: bool,
 }
 
+fn clamp_hud_pos(x: f32, y: f32, vw: f32, vh: f32, card_w: f32, card_h: f32) -> (f32, f32) {
+    let max_x = (vw - card_w - 8.).max(8.);
+    let max_y = (vh - card_h - 8.).max(8.);
+    (x.clamp(8., max_x).round(), y.clamp(8., max_y).round())
+}
+
 impl Hud {
-    pub(super) fn new(w: &mut Win, cx: &mut Cx, pricing: &PricingConfig, active_model: &str) -> Self {
+    pub(super) fn new(
+        w: &mut Win,
+        cx: &mut Cx,
+        pricing: &PricingConfig,
+        active_model: &str,
+        saved_pinned: bool,
+        saved_pos: Option<(f32, f32)>,
+    ) -> Self {
         let initial_model = if !active_model.trim().is_empty() {
             active_model.trim().to_ascii_lowercase()
         } else {
@@ -43,6 +56,22 @@ impl Hud {
         };
         let r = pricing.rates_for(&initial_model).unwrap_or_default();
         let img_rate = pricing.effective_image_rate();
+        let vw = f32::from(w.viewport_size().width);
+        let vh = f32::from(w.viewport_size().height);
+        let pinned_pos = if saved_pinned {
+            saved_pos
+                .filter(|(x, y)| x.is_finite() && y.is_finite())
+                .map(|(x, y)| {
+                    if vw > 32. && vh > 32. {
+                        let cw = (vw - 16.).clamp(236., 296.);
+                        clamp_hud_pos(x, y, vw, vh, cw, 180.)
+                    } else {
+                        (x.max(8.).round(), y.max(8.).round())
+                    }
+                })
+        } else {
+            None
+        };
         Self {
             reader: HudReader::spawn(transport::codex_home(), || {
                 let proxy = transport::proxy_json("/stats", Duration::from_millis(200))
@@ -52,8 +81,8 @@ impl Hud {
             }),
             anchor: Default::default(),
             card_bounds: Default::default(),
-            pinned: false,
-            pinned_pos: None,
+            pinned: saved_pinned,
+            pinned_pos,
             drag_grab: None,
             drag_size: None,
             drag_next_pos: None,
@@ -134,6 +163,15 @@ impl Desktop {
         }
         cx.notify();
     }
+    fn save_hud_state(&mut self) {
+        if self.session.prefs.hud_pinned != self.hud.pinned
+            || self.session.prefs.hud_pos != self.hud.pinned_pos
+        {
+            self.session.prefs.hud_pinned = self.hud.pinned;
+            self.session.prefs.hud_pos = self.hud.pinned_pos;
+            self.session.save();
+        }
+    }
     pub(super) fn hud_pin(&mut self, cx: &mut Cx) {
         self.hud.close = None;
         self.hud.pinned = !self.hud.pinned;
@@ -144,14 +182,19 @@ impl Desktop {
             self.hud.drag_next_pos = None;
             self.hud.drag_frame_pending = false;
         }
+        self.save_hud_state();
         cx.notify();
     }
     pub(super) fn hud_reset_pos(&mut self, cx: &mut Cx) {
+        let had_pos = self.hud.pinned_pos.is_some();
         self.hud.pinned_pos = None;
         self.hud.drag_grab = None;
         self.hud.drag_size = None;
         self.hud.drag_next_pos = None;
         self.hud.drag_frame_pending = false;
+        if had_pos || self.session.prefs.hud_pos.is_some() {
+            self.save_hud_state();
+        }
         cx.notify();
     }
     pub(super) fn hud_drag_move(&mut self, pos: Point<Pixels>, w: &mut Win, cx: &mut Cx) {
@@ -172,10 +215,7 @@ impl Desktop {
                     .map(|b| (width, f32::from(b.size.height)))
             })
             .unwrap_or((width, 180.));
-        let max_x = (vw - cw - 8.).max(8.);
-        let max_y = (vh - ch - 8.).max(8.);
-        let nx = (f32::from(pos.x) - gx).clamp(8., max_x).round();
-        let ny = (f32::from(pos.y) - gy).clamp(8., max_y).round();
+        let (nx, ny) = clamp_hud_pos(f32::from(pos.x) - gx, f32::from(pos.y) - gy, vw, vh, cw, ch);
         if self.hud.pinned_pos == Some((nx, ny)) {
             return;
         }
@@ -195,6 +235,7 @@ impl Desktop {
             changed = true;
         }
         if changed {
+            self.save_hud_state();
             cx.notify();
         }
     }
@@ -660,8 +701,7 @@ impl Desktop {
                         .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
                 })
                 .unwrap_or((width, 180.));
-            let x = px_x.clamp(8., (vw - width - 8.).max(8.));
-            let y = px_y.clamp(8., (vh - ch - 8.).max(8.));
+            let (x, y) = clamp_hud_pos(px_x, px_y, vw, vh, width, ch);
             return Some(deferred(
                 anchored()
                     .anchor(Anchor::TopLeft)
@@ -1166,5 +1206,19 @@ mod tests {
         assert_eq!((segments[0].name, segments[0].share), ("free", 0.75));
         assert_eq!(segments[1].share, 0.25);
         assert!(model_segments(&Totals::default(), 0., &pricing).is_empty());
+    }
+
+    #[test]
+    fn hud_state_round_trips_and_clamps_to_viewport() {
+        let old: crate::model::Settings = serde_json::from_str("{}").unwrap();
+        assert!(!old.hud_pinned);
+        assert_eq!(old.hud_pos, None);
+        let saved: crate::model::Settings =
+            serde_json::from_str(r#"{"hud_pinned":true,"hud_pos":[9999.4,-20.0]}"#).unwrap();
+        assert!(saved.hud_pinned);
+        assert_eq!(saved.hud_pos, Some((9999.4, -20.0)));
+        assert_eq!(super::clamp_hud_pos(9999.4, -20.0, 1280., 720., 296., 180.), (976., 8.));
+        assert_eq!(super::clamp_hud_pos(-50., 2000., 800., 600., 296., 180.), (8., 412.));
+        assert_eq!(super::clamp_hud_pos(120., 240., 200., 120., 296., 180.), (8., 8.));
     }
 }

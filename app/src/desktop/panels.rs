@@ -883,7 +883,7 @@ impl Desktop {
         let input = Input::new(&self.address)
             .appearance(false)
             .bordered(false)
-            .aria_label("Search files or enter a URL")
+            .aria_label(tr("Search files or enter a URL"))
             .text_size(px(13.));
         let reading = !self.address.focus_handle(cx).is_focused(w);
         let mut action_bar = row()

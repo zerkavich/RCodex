@@ -444,7 +444,7 @@ impl Desktop {
     }
     pub(super) fn layout(&mut self, width: f32, w: &mut Win, cx: &mut Cx) -> Layout {
         let now = Instant::now();
-        let reduced = cx.reduce_motion() || self.prefs().reduce_motion;
+        let reduced = self.prefs().reduce_motion;
         let (used, limit, _) = self.hud_context();
         let (effort_target, effort_dragging) = self.current_effort_ratio();
         let (live_effort_key, live_effort_ultra) = self.live_reasoning_effort();

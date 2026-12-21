@@ -288,7 +288,7 @@ impl Desktop {
                 .gap(px(10.))
                 .text_size(px(13.))
                 .text_color(rgb(c.muted))
-                .child(label("Open").font_weight(FontWeight::MEDIUM))
+                .child(label(tr("Open")).font_weight(FontWeight::MEDIUM))
                 .child(space());
             if custom {
                 title = title.child(
@@ -296,7 +296,7 @@ impl Desktop {
                         t.session.prefs.new_tab_tools.clear();
                         t.session.save()
                     })
-                    .child("Reset to default")
+                    .child(tr("Reset to default"))
                     .text_size(px(12.))
                     .hover(move |s| s.text_color(rgb(c.fg))),
                 )
@@ -309,7 +309,7 @@ impl Desktop {
                 .px(px(7.))
                 .h(px(22.))
                 .hover(move |s| s.bg(rgb(c.raised)).text_color(rgb(c.fg)))
-                .child(if custom { "Done" } else { "Customize" }),
+                .child(tr(if custom { "Done" } else { "Customize" })),
             );
             content = content.child(title);
             let active = self.shortcuts();
@@ -339,7 +339,7 @@ impl Desktop {
                         .text_size(px(13.))
                         .hover(move |s| s.bg(rgb(c.badge)))
                         .child(icon(glyph, 15., c.subtle))
-                        .child(label(label_text).flex_1())
+                        .child(label(tr(label_text)).flex_1())
                         .when(custom, |v| {
                             v.child(icon(
                                 if selected { "check" } else { "plus" },
@@ -354,11 +354,11 @@ impl Desktop {
         }
         let choices = self.choices_for_address(text);
         if !choices.is_empty() {
-            let heading = if text.is_empty() {
+            let heading = tr(if text.is_empty() {
                 "Suggested"
             } else {
                 "Address suggestions"
-            };
+            });
             let mut results = col()
                 .id("address-matches")
                 .track_scroll(&self.launch_scroll)

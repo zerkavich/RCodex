@@ -763,6 +763,8 @@ impl Desktop {
         let (tx, web_rx) = async_channel::unbounded();
         let hud_pricing = session.prefs.hud_pricing.clone();
         let hud_model = session.prefs.model.clone();
+        let hud_pinned = session.prefs.hud_pinned;
+        let hud_pos = session.prefs.hud_pos;
         let mut this = Self {
             #[cfg(debug_assertions)]
             test_child: None,
@@ -781,7 +783,14 @@ impl Desktop {
             toast: None,
             toast_seq: 0,
             meter: Default::default(),
-            hud: megabuild::Hud::new(window, cx, &hud_pricing, &hud_model),
+            hud: megabuild::Hud::new(
+                window,
+                cx,
+                &hud_pricing,
+                &hud_model,
+                hud_pinned,
+                hud_pos,
+            ),
             profile_picker: profile_picker::Picker::new(window, cx),
             reasoning_picker: Default::default(),
             composer_bounds: Default::default(),
@@ -2320,7 +2329,7 @@ impl Desktop {
         self.reveal_tab(w, cx);
         self.sync_url(w, cx);
         self.address.update(cx, |s, c| {
-            s.set_placeholder("Search files or enter a URL", w, c);
+            s.set_placeholder(tr("Search files or enter a URL"), w, c);
             s.set_value("", w, c);
             s.focus(w, c)
         });

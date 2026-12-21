@@ -8,6 +8,7 @@ pub(super) struct Inbox {
     notices: VecDeque<Alert>,
     timer: u64,
     armed: bool,
+    flashing: bool,
     last_signal: Option<Instant>,
     warning: Option<String>,
 }
@@ -57,6 +58,82 @@ fn check_wave(path: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
+#[cfg(windows)]
+mod win_flash {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    const FLASHW_STOP: u32 = 0;
+    const FLASHW_ALL: u32 = 0x0000_0003;
+    const FLASHW_TIMERNOFG: u32 = 0x0000_000C;
+    const MB_ICONASTERISK: u32 = 0x0000_0040;
+
+    #[repr(C)]
+    struct FlashWInfo {
+        cb_size: u32,
+        hwnd: isize,
+        dw_flags: u32,
+        u_count: u32,
+        dw_timeout: u32,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FlashWindowEx(pfwi: *const FlashWInfo) -> i32;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn MessageBeep(u_type: u32) -> i32;
+    }
+
+    fn hwnd_of(w: &impl HasWindowHandle) -> Option<isize> {
+        match w.window_handle().ok()?.as_raw() {
+            RawWindowHandle::Win32(win) => Some(win.hwnd.get()),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_minimized(w: &impl HasWindowHandle) -> bool {
+        hwnd_of(w).is_some_and(|hwnd| unsafe { IsIconic(hwnd) != 0 })
+    }
+
+    pub(super) fn flash(w: &impl HasWindowHandle, active: bool) {
+        let Some(hwnd) = hwnd_of(w) else {
+            return;
+        };
+        let info = FlashWInfo {
+            cb_size: std::mem::size_of::<FlashWInfo>() as u32,
+            hwnd,
+            dw_flags: if active {
+                FLASHW_ALL | FLASHW_TIMERNOFG
+            } else {
+                FLASHW_STOP
+            },
+            u_count: 0,
+            dw_timeout: 0,
+        };
+        unsafe {
+            let _ = FlashWindowEx(&info);
+        }
+    }
+
+    pub(super) fn beep() {
+        unsafe {
+            let _ = MessageBeep(MB_ICONASTERISK);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod win_flash {
+    pub(super) fn is_minimized(_: &impl raw_window_handle::HasWindowHandle) -> bool {
+        false
+    }
+    pub(super) fn flash(_: &impl raw_window_handle::HasWindowHandle, _: bool) {}
+    pub(super) fn beep() {}
+}
+
+fn alerts_suppressed() -> bool {
+    cfg!(test) || (cfg!(debug_assertions) && std::env::args().any(|a| a == "--qa"))
+}
+
 fn play(file: &str) -> Result<(), &'static str> {
     use windows::{
         Win32::Media::Audio::{
@@ -93,7 +170,7 @@ fn play(file: &str) -> Result<(), &'static str> {
 impl Desktop {
     pub(super) fn collect_notifications(&mut self, w: &mut Win, cx: &mut Cx) {
         self.alerts.sync(&self.session);
-        let foreground = w.is_window_active();
+        let foreground = w.is_window_active() && !win_flash::is_minimized(w);
         let mut added = false;
         while let Some(event) = self.session.alerts.pop() {
             if !event.kind.enabled(&self.prefs().alerts, foreground) {
@@ -121,26 +198,35 @@ impl Desktop {
                 .is_none_or(|t| t.elapsed() >= Duration::from_secs(2))
         {
             self.alerts.last_signal = Some(Instant::now());
-            let prefs = &self.prefs().alerts;
-            if prefs.taskbar
-                && !foreground
-                && !cfg!(test)
-                && !(cfg!(debug_assertions) && std::env::args().any(|a| a == "--qa"))
-            {
-                w.request_attention()
+            let (taskbar, sound, sound_file) = {
+                let prefs = &self.prefs().alerts;
+                (prefs.taskbar, prefs.sound, prefs.sound_file.clone())
+            };
+            if taskbar && !foreground && !alerts_suppressed() {
+                win_flash::flash(w, true);
+                self.alerts.flashing = true;
             }
-            if prefs.sound {
-                self.alerts.warning = play(&prefs.sound_file).err().map(str::to_owned)
+            if sound {
+                let err = play(&sound_file).err();
+                if err.is_some() && !alerts_suppressed() {
+                    win_flash::beep();
+                }
+                self.alerts.warning = err.map(str::to_owned);
             }
         }
         self.arm_notifications(w, cx)
     }
     pub(super) fn arm_notifications(&mut self, w: &mut Win, cx: &mut Cx) {
-        if !w.is_window_active() {
+        let foreground = w.is_window_active() && !win_flash::is_minimized(w);
+        if !foreground {
             if self.alerts.armed {
                 self.alerts.pause()
             }
             return;
+        }
+        if self.alerts.flashing && !alerts_suppressed() {
+            win_flash::flash(w, false);
+            self.alerts.flashing = false;
         }
         if self.alerts.armed || self.alerts.notices.is_empty() {
             return;

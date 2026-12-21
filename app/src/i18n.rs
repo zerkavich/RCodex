@@ -1659,6 +1659,10 @@ const TEXT: &[(&str, &str)] = &[
     ("Поиск серверов MCP", "Search MCP servers"),
     ("Поиск инструментов", "Search tools"),
     ("Навыки", "Skills"),
+    ("Настроить", "Customize"),
+    ("Чат", "Chat"),
+    ("Рекомендуемые", "Suggested"),
+    ("Подсказки адреса", "Address suggestions"),
 ];
 
 #[cfg(test)]
