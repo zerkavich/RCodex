@@ -3,8 +3,81 @@ use super::*;
 use gpui_base::SelectableText;
 use std::ops::Range;
 
+fn is_windows_path_token(token: &str) -> bool {
+    let bytes = token.as_bytes();
+    if bytes.starts_with(br"\\") {
+        return true;
+    }
+    for i in 0..bytes.len().saturating_sub(2) {
+        if bytes[i].is_ascii_alphabetic() && bytes[i + 1] == b':' && bytes[i + 2] == b'\\' {
+            return true;
+        }
+    }
+    false
+}
+
+/// Strip markdown escape backslashes (trailing hard-break `\` and escaped punctuation like `\*`)
+/// for display in user bubbles without modifying the underlying source used for copy/edit
+/// or breaking Windows paths like `D:\CodexRust`.
+fn unescape_markdown_display(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    for chunk in source.split_inclusive('\n') {
+        let (content, newline) = if let Some(stripped) = chunk.strip_suffix("\r\n") {
+            (stripped, "\r\n")
+        } else if let Some(stripped) = chunk.strip_suffix('\n') {
+            (stripped, "\n")
+        } else {
+            (chunk, "")
+        };
+        let mut line = String::with_capacity(content.len());
+        let mut i = 0;
+        let bytes = content.as_bytes();
+        while i < bytes.len() {
+            if bytes[i].is_ascii_whitespace() {
+                let start = i;
+                while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                line.push_str(&content[start..i]);
+                continue;
+            }
+            let start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let token = &content[start..i];
+            let at_eol = i == bytes.len();
+            let path_like = is_windows_path_token(token);
+            let mut chars = token.char_indices().peekable();
+            while let Some((pos, ch)) = chars.next() {
+                if ch == '\\' {
+                    if let Some(&(next_pos, next)) = chars.peek() {
+                        let always_unescape =
+                            next == '`' || (!path_like && matches!(next, '*' | '<' | '>' | '|'));
+                        let md_punct = !path_like
+                            && matches!(next, '_' | '[' | ']' | '(' | ')' | '#' | '~' | '-');
+                        if always_unescape || md_punct {
+                            line.push(next);
+                            let _ = next_pos;
+                            chars.next();
+                            continue;
+                        }
+                    } else if at_eol && !path_like && !token[..pos].ends_with('\\') {
+                        // Trailing CommonMark hard line break backslash (e.g. `...отлично.\`).
+                        continue;
+                    }
+                }
+                line.push(ch);
+            }
+        }
+        out.push_str(&line);
+        out.push_str(newline);
+    }
+    out
+}
+
 fn readable_mentions(source: &str) -> (String, Vec<Range<usize>>) {
-    let unescaped = source.replace("\\`", "`");
+    let unescaped = unescape_markdown_display(source);
     let source = unescaped.as_str();
     let mut text = String::with_capacity(source.len());
     let mut ranges = Vec::new();
@@ -101,5 +174,26 @@ mod tests {
             readable_mentions(r"fix in \`D:\CodexRust\` now").0,
             r"fix in `D:\CodexRust` now"
         );
+    }
+
+    #[test]
+    fn unescapes_markdown_noise_without_breaking_windows_paths() {
+        assert_eq!(
+            readable_mentions("...отлично.\\\n\\* \\*Ограничения по скорости:\\* \\*").0,
+            "...отлично.\n* *Ограничения по скорости:* *"
+        );
+        assert_eq!(readable_mentions("конец строки.\\").0, "конец строки.");
+        assert_eq!(readable_mentions(r"D:\CodexRust").0, r"D:\CodexRust");
+        assert_eq!(readable_mentions(r"D:\CodexRust\").0, r"D:\CodexRust\");
+        assert_eq!(
+            readable_mentions(r"D:\CodexRust\_meta\file[1].rs").0,
+            r"D:\CodexRust\_meta\file[1].rs"
+        );
+        assert_eq!(
+            readable_mentions(r"\\server\share\dir").0,
+            r"\\server\share\dir"
+        );
+        assert_eq!(readable_mentions(r"\[тест\] и \_курсив\_").0, "[тест] и _курсив_");
+        assert_eq!(readable_mentions(r"C:\*").0, r"C:\*");
     }
 }

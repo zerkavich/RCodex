@@ -596,7 +596,7 @@ impl Desktop {
             track.moving()
         });
         fx.ui_disclosures.retain(|_, (track, value, target)| {
-            *value = track.set(now, *target as u8 as f32, motion::Curve::Snappy(140), reduced);
+            *value = track.set(now, *target as u8 as f32, motion::POPOVER, reduced);
             track.moving()
         });
         fx.hovers.retain(|_, (track, value, active)| {

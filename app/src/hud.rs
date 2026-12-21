@@ -18,26 +18,38 @@ const SESSION_LOOKBACK_DAYS: u64 = 7;
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Usage {
-    /// Codex input token count already includes `cached`.
+    /// Codex input token count already includes `cached` (and any `cache_write` reported inside input).
     pub input: u64,
     pub cached: u64,
+    /// Prompt cache creation / write tokens (`cache_creation_input_tokens` / `cache_write_input_tokens` / `cache_write_tokens`).
+    pub cache_write: u64,
     pub output: u64,
     pub total: u64,
 }
 
 impl Usage {
     pub fn from_json(v: &Value) -> Self {
-        fn number(v: &Value, camel: &str, snake: &str) -> u64 {
-            v.get(camel)
-                .or_else(|| v.get(snake))
-                .and_then(Value::as_u64)
+        fn number_any(v: &Value, keys: &[&str]) -> u64 {
+            keys.iter()
+                .find_map(|k| v.get(*k).and_then(Value::as_u64))
                 .unwrap_or(0)
         }
         Self {
-            input: number(v, "inputTokens", "input_tokens"),
-            cached: number(v, "cachedInputTokens", "cached_input_tokens"),
-            output: number(v, "outputTokens", "output_tokens"),
-            total: number(v, "totalTokens", "total_tokens"),
+            input: number_any(v, &["inputTokens", "input_tokens"]),
+            cached: number_any(v, &["cachedInputTokens", "cached_input_tokens"]),
+            cache_write: number_any(
+                v,
+                &[
+                    "cacheCreationInputTokens",
+                    "cache_creation_input_tokens",
+                    "cacheWriteInputTokens",
+                    "cache_write_input_tokens",
+                    "cacheWriteTokens",
+                    "cache_write_tokens",
+                ],
+            ),
+            output: number_any(v, &["outputTokens", "output_tokens"]),
+            total: number_any(v, &["totalTokens", "total_tokens"]),
         }
     }
 
@@ -45,6 +57,7 @@ impl Usage {
         Self {
             input: self.input.saturating_sub(baseline.input),
             cached: self.cached.saturating_sub(baseline.cached),
+            cache_write: self.cache_write.saturating_sub(baseline.cache_write),
             output: self.output.saturating_sub(baseline.output),
             total: self.total.saturating_sub(baseline.total),
         }
@@ -116,8 +129,49 @@ pub fn format_rate(v: f64) -> String {
     }
 }
 
-/// User-supplied default per-model tariff table (`$/1M` tokens).
-pub const DEFAULT_MODEL_RATES: &[(&str, ModelRates)] = &[
+/// Formats a dollar amount cleanly (`$2.65`, or 4 decimals for small non-zero values).
+pub fn format_usd(v: f64) -> String {
+    let abs = v.abs();
+    if abs > 0.0 && abs < 0.01 {
+        format!("${abs:.4}")
+    } else {
+        format!("${abs:.2}")
+    }
+}
+
+/// Active base tariff mode selected in `Page::Usage`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PricingMode {
+    Official,
+    #[default]
+    Custom,
+}
+
+/// Default per-image generation rate (`gpt-image-2`, USD per image).
+pub const DEFAULT_IMAGE_RATE: f64 = 0.0529;
+pub const OFFICIAL_IMAGE_RATE: f64 = 0.0529;
+pub const IMAGE_MODEL_SLUG: &str = "gpt-image-2";
+
+/// Official OpenAI API per-model tariff table (`$/1M` tokens: input / output / cache read / cache write).
+pub const OFFICIAL_MODEL_RATES: &[(&str, ModelRates)] = &[
+    ("gpt-6.3-astra", ModelRates::new(8.0, 40.0, 0.40, 8.0)),
+    ("gpt-6.2-astra", ModelRates::new(8.0, 40.0, 0.40, 8.0)),
+    ("gpt-6.2-sol", ModelRates::new(2.0, 10.0, 0.10, 2.0)),
+    ("gpt-6.1-sol", ModelRates::new(2.0, 10.0, 0.20, 2.50)),
+    ("gpt-6.1-terra", ModelRates::new(1.0, 5.0, 0.10, 1.25)),
+    ("gpt-6-astra", ModelRates::new(8.0, 40.0, 0.80, 10.0)),
+    ("gpt-6-sol", ModelRates::new(2.0, 10.0, 0.20, 2.50)),
+    ("gpt-6-luna", ModelRates::new(0.10, 0.50, 0.01, 0.125)),
+    ("gpt-5.6", ModelRates::new(2.0, 10.0, 0.20, 2.50)),
+    ("gpt-5.6-sol", ModelRates::new(4.0, 20.0, 0.40, 5.0)),
+    ("gpt-5.6-terra", ModelRates::new(2.0, 12.0, 0.20, 2.50)),
+    ("gpt-5.6-luna", ModelRates::new(0.20, 1.20, 0.02, 0.25)),
+    ("codex-auto-review", ModelRates::new(0.20, 1.20, 0.02, 0.25)),
+];
+
+/// User-supplied default per-model tariff table (`$/1M` tokens, ~−97% vs official OpenAI API).
+pub const CUSTOM_DEFAULT_RATES: &[(&str, ModelRates)] = &[
     ("gpt-6.3-astra", ModelRates::new(0.2048, 1.02, 0.0205, 0.2048)),
     ("gpt-6.2-astra", ModelRates::new(0.2048, 1.02, 0.0205, 0.2048)),
     ("gpt-6.2-sol", ModelRates::new(0.064, 0.32, 0.0064, 0.064)),
@@ -133,14 +187,52 @@ pub const DEFAULT_MODEL_RATES: &[(&str, ModelRates)] = &[
     ("codex-auto-review", ModelRates::new(0.0064, 0.0384, 0.00064, 0.008)),
 ];
 
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub const DEFAULT_MODEL_RATES: &[(&str, ModelRates)] = CUSTOM_DEFAULT_RATES;
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct PricingConfig {
-    /// Per-model custom rate overrides keyed by lowercase model slug.
+    /// Active base tariff mode (`custom` default = −97% rates from `5b44942`, `official` = OpenAI API).
+    pub mode: PricingMode,
+    /// Per-model custom rate overrides layered on top of the selected base mode.
     pub overrides: BTreeMap<String, ModelRates>,
+    /// Editable per-image generation rate (`gpt-image-2`, USD per image).
+    pub image_rate: f64,
+}
+
+impl Default for PricingConfig {
+    fn default() -> Self {
+        Self {
+            mode: PricingMode::Custom,
+            overrides: BTreeMap::new(),
+            image_rate: DEFAULT_IMAGE_RATE,
+        }
+    }
 }
 
 impl PricingConfig {
+    pub fn official_baseline() -> Self {
+        Self {
+            mode: PricingMode::Official,
+            overrides: BTreeMap::new(),
+            image_rate: OFFICIAL_IMAGE_RATE,
+        }
+    }
+
+    pub fn base_table(&self) -> &'static [(&'static str, ModelRates)] {
+        match self.mode {
+            PricingMode::Official => OFFICIAL_MODEL_RATES,
+            PricingMode::Custom => CUSTOM_DEFAULT_RATES,
+        }
+    }
+
+    pub fn base_rates_for(&self, model: &str) -> Option<ModelRates> {
+        match self.mode {
+            PricingMode::Official => official_rates(model),
+            PricingMode::Custom => custom_default_rates(model),
+        }
+    }
+
     pub fn rates_for(&self, model: &str) -> Option<ModelRates> {
         let key = model.trim().to_ascii_lowercase();
         if let Some(&custom) = self.overrides.get(&key) {
@@ -154,7 +246,31 @@ impl PricingConfig {
         {
             return custom.is_valid().then_some(custom);
         }
-        default_rates(&key)
+        self.base_rates_for(&key)
+    }
+
+    pub fn effective_image_rate(&self) -> f64 {
+        if self.image_rate.is_finite() && self.image_rate >= 0.0 {
+            self.image_rate
+        } else {
+            match self.mode {
+                PricingMode::Official => OFFICIAL_IMAGE_RATE,
+                PricingMode::Custom => DEFAULT_IMAGE_RATE,
+            }
+        }
+    }
+
+    pub fn set_image_rate(&mut self, rate: f64) {
+        if rate.is_finite() && rate >= 0.0 {
+            self.image_rate = rate;
+        }
+    }
+
+    pub fn reset_image_rate(&mut self) {
+        self.image_rate = match self.mode {
+            PricingMode::Official => OFFICIAL_IMAGE_RATE,
+            PricingMode::Custom => DEFAULT_IMAGE_RATE,
+        };
     }
 
     pub fn set_override(&mut self, model: &str, rates: ModelRates) {
@@ -169,15 +285,26 @@ impl PricingConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SavingsSummary {
+    pub current: f64,
+    pub official: f64,
+    pub saved: f64,
+    pub percent: f64,
+    pub unpriced: u64,
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct ModelTotals {
     pub requests: u64,
     pub cost: f64,
     pub normal_uncached: u64,
     pub normal_cached: u64,
+    pub normal_cache_write: u64,
     pub normal_output: u64,
     pub long_uncached: u64,
     pub long_cached: u64,
+    pub long_cache_write: u64,
     pub long_output: u64,
 }
 
@@ -186,10 +313,12 @@ impl ModelTotals {
         let r = cfg.rates_for(model)?;
         let normal = (self.normal_uncached as f64 * r.input
             + self.normal_cached as f64 * r.cache_read
+            + self.normal_cache_write as f64 * r.cache_write
             + self.normal_output as f64 * r.output)
             / 1_000_000.0;
         let long = (self.long_uncached as f64 * r.input * 2.0
             + self.long_cached as f64 * r.cache_read * 2.0
+            + self.long_cache_write as f64 * r.cache_write * 2.0
             + self.long_output as f64 * r.output * 1.5)
             / 1_000_000.0;
         Some(normal + long)
@@ -201,7 +330,9 @@ pub struct Totals {
     pub requests: u64,
     pub input: u64,
     pub cached: u64,
+    pub cache_write: u64,
     pub output: u64,
+    pub images: u64,
     pub cost: f64,
     pub unpriced: u64,
     pub long_hits: u64,
@@ -214,6 +345,9 @@ impl Totals {
         self.input = self.input.saturating_add(usage.input);
         let cached = usage.cached.min(usage.input);
         self.cached = self.cached.saturating_add(cached);
+        let remaining_input = usage.input.saturating_sub(cached);
+        let cache_write = usage.cache_write;
+        self.cache_write = self.cache_write.saturating_add(cache_write);
         self.output = self.output.saturating_add(usage.output);
         if usage.input > INPUT_CUTOFF {
             self.long_hits = self.long_hits.saturating_add(1);
@@ -226,15 +360,19 @@ impl Totals {
             };
         let model_total = self.models.entry(bucket.to_owned()).or_default();
         model_total.requests = model_total.requests.saturating_add(1);
-        let uncached = usage.input.saturating_sub(cached);
+        let uncached = remaining_input.saturating_sub(cache_write);
         let is_long = usage.input > INPUT_CUTOFF;
         if is_long {
             model_total.long_uncached = model_total.long_uncached.saturating_add(uncached);
             model_total.long_cached = model_total.long_cached.saturating_add(cached);
+            model_total.long_cache_write =
+                model_total.long_cache_write.saturating_add(cache_write);
             model_total.long_output = model_total.long_output.saturating_add(usage.output);
         } else {
             model_total.normal_uncached = model_total.normal_uncached.saturating_add(uncached);
             model_total.normal_cached = model_total.normal_cached.saturating_add(cached);
+            model_total.normal_cache_write =
+                model_total.normal_cache_write.saturating_add(cache_write);
             model_total.normal_output = model_total.normal_output.saturating_add(usage.output);
         }
         let Some(r) = default_rates(model) else {
@@ -242,17 +380,27 @@ impl Totals {
             return;
         };
         let multiplier = if is_long { 2.0 } else { 1.0 };
-        let cost = (uncached as f64 * r.input + cached as f64 * r.cache_read) / 1_000_000.0
+        let cost = (uncached as f64 * r.input
+            + cached as f64 * r.cache_read
+            + cache_write as f64 * r.cache_write)
+            / 1_000_000.0
             * multiplier
-            + usage.output as f64 * r.output / 1_000_000.0
-                * if is_long { 1.5 } else { 1.0 };
+            + usage.output as f64 * r.output / 1_000_000.0 * if is_long { 1.5 } else { 1.0 };
         self.cost += cost;
         model_total.cost += cost;
     }
 
+    pub fn add_images(&mut self, count: u64) {
+        if count == 0 {
+            return;
+        }
+        self.images = self.images.saturating_add(count);
+        self.cost += count as f64 * DEFAULT_IMAGE_RATE;
+    }
+
     /// Recomputes total cost and unpriced request count for the active pricing configuration.
     pub fn effective_cost(&self, cfg: &PricingConfig) -> (f64, u64) {
-        let mut total_cost = 0.0;
+        let mut total_cost = self.images as f64 * cfg.effective_image_rate();
         let mut unpriced = 0u64;
         for (name, model) in &self.models {
             if model.requests == 0 {
@@ -264,6 +412,25 @@ impl Totals {
             }
         }
         (total_cost, unpriced)
+    }
+
+    /// Compares current spend against the official OpenAI API baseline.
+    pub fn savings_vs_official(&self, cfg: &PricingConfig) -> SavingsSummary {
+        let (current, unpriced) = self.effective_cost(cfg);
+        let (official, _) = self.effective_cost(&PricingConfig::official_baseline());
+        let saved = official - current;
+        let percent = if official > 0.0 {
+            (saved / official) * 100.0
+        } else {
+            0.0
+        };
+        SavingsSummary {
+            current,
+            official,
+            saved,
+            percent,
+            unpriced,
+        }
     }
 
     pub fn cache_rate(&self) -> f64 {
@@ -278,7 +445,9 @@ impl Totals {
         self.requests = self.requests.saturating_add(other.requests);
         self.input = self.input.saturating_add(other.input);
         self.cached = self.cached.saturating_add(other.cached);
+        self.cache_write = self.cache_write.saturating_add(other.cache_write);
         self.output = self.output.saturating_add(other.output);
+        self.images = self.images.saturating_add(other.images);
         self.cost += other.cost;
         self.unpriced = self.unpriced.saturating_add(other.unpriced);
         self.long_hits = self.long_hits.saturating_add(other.long_hits);
@@ -288,47 +457,68 @@ impl Totals {
             target.cost += model.cost;
             target.normal_uncached = target.normal_uncached.saturating_add(model.normal_uncached);
             target.normal_cached = target.normal_cached.saturating_add(model.normal_cached);
+            target.normal_cache_write = target
+                .normal_cache_write
+                .saturating_add(model.normal_cache_write);
             target.normal_output = target.normal_output.saturating_add(model.normal_output);
             target.long_uncached = target.long_uncached.saturating_add(model.long_uncached);
             target.long_cached = target.long_cached.saturating_add(model.long_cached);
+            target.long_cache_write = target
+                .long_cache_write
+                .saturating_add(model.long_cache_write);
             target.long_output = target.long_output.saturating_add(model.long_output);
         }
     }
 }
 
-/// Default rates (`$/1M` tokens) matching the user's configured provider table,
-/// with exact slug match followed by family/snapshot/provider-prefix matching.
-pub fn default_rates(model: &str) -> Option<ModelRates> {
+fn lookup_rates(table: &[(&str, ModelRates)], model: &str) -> Option<ModelRates> {
     let m = model.trim().to_ascii_lowercase();
     if m.is_empty() || m == "(other)" {
         return None;
     }
-    if let Some((_, rates)) = DEFAULT_MODEL_RATES.iter().find(|(slug, _)| *slug == m) {
+    if let Some((_, rates)) = table.iter().find(|(slug, _)| *slug == m) {
         return Some(*rates);
     }
-    if m.contains("gpt-6.3-astra") || m.contains("gpt-6.2-astra") {
-        Some(ModelRates::new(0.2048, 1.02, 0.0205, 0.2048))
+    let slug = if m.contains("gpt-6.3-astra") || m.contains("gpt-6.2-astra") {
+        "gpt-6.3-astra"
     } else if m.contains("gpt-6-astra") || m.contains("astra") {
-        Some(ModelRates::new(0.256, 1.28, 0.0256, 0.32))
+        "gpt-6-astra"
     } else if m.contains("gpt-6.2-sol") {
-        Some(ModelRates::new(0.064, 0.32, 0.0064, 0.064))
+        "gpt-6.2-sol"
     } else if m.contains("gpt-6.1-sol") || m.contains("gpt-6-sol") {
-        Some(ModelRates::new(0.064, 0.32, 0.0064, 0.08))
+        "gpt-6.1-sol"
     } else if m.contains("gpt-6.1-terra") {
-        Some(ModelRates::new(0.032, 0.16, 0.0032, 0.04))
+        "gpt-6.1-terra"
     } else if m.contains("gpt-6-luna") {
-        Some(ModelRates::new(0.0032, 0.016, 0.00032, 0.004))
+        "gpt-6-luna"
     } else if m.contains("gpt-5.6-sol") {
-        Some(ModelRates::new(0.128, 0.64, 0.0128, 0.16))
+        "gpt-5.6-sol"
     } else if m.contains("gpt-5.6-terra") {
-        Some(ModelRates::new(0.064, 0.384, 0.0064, 0.08))
+        "gpt-5.6-terra"
     } else if m.contains("gpt-5.6-luna") || m.contains("codex-auto-review") {
-        Some(ModelRates::new(0.0064, 0.0384, 0.00064, 0.008))
+        "gpt-5.6-luna"
     } else if m.contains("gpt-5.6") {
-        Some(ModelRates::new(0.064, 0.32, 0.0064, 0.08))
+        "gpt-5.6"
     } else {
-        None
-    }
+        return None;
+    };
+    table.iter().find(|(k, _)| *k == slug).map(|(_, r)| *r)
+}
+
+/// Official OpenAI API rates (`$/1M` tokens), with exact slug match followed by alias/snapshot match.
+pub fn official_rates(model: &str) -> Option<ModelRates> {
+    lookup_rates(OFFICIAL_MODEL_RATES, model)
+}
+
+/// User-supplied default rates (`$/1M` tokens, ~−97% vs official OpenAI API).
+pub fn custom_default_rates(model: &str) -> Option<ModelRates> {
+    lookup_rates(CUSTOM_DEFAULT_RATES, model)
+}
+
+/// Default rates (`$/1M` tokens) matching the user's configured provider table,
+/// with exact slug match followed by family/snapshot/provider-prefix matching.
+pub fn default_rates(model: &str) -> Option<ModelRates> {
+    custom_default_rates(model)
 }
 
 #[derive(Clone, Default, Debug)]
@@ -387,6 +577,8 @@ struct FileState {
     day: NaiveDate,
     legacy: LogTotals,
     records: LogTotals,
+    images_lifetime: u64,
+    images_by_day: HashMap<NaiveDate, u64>,
     last_total: Usage,
     last_context_tokens: u64,
     last_timestamp: Option<DateTime<FixedOffset>>,
@@ -396,6 +588,41 @@ struct FileState {
 impl FileState {
     fn reset(&mut self) {
         *self = Self::default();
+    }
+
+    fn record_images(
+        &mut self,
+        count: u64,
+        timestamp: Option<DateTime<FixedOffset>>,
+    ) {
+        if count == 0 {
+            return;
+        }
+        self.images_lifetime = self.images_lifetime.saturating_add(count);
+        if let Some(date) = timestamp.map(|time| time.with_timezone(&Local).date_naive())
+            && (date == self.day || Some(date) == self.day.succ_opt())
+        {
+            *self.images_by_day.entry(date).or_default() += count;
+        }
+    }
+
+    fn seen_insert(
+        id: &str,
+        source: &Path,
+        seen_global: &mut HashMap<String, PathBuf>,
+        order: &mut VecDeque<(String, PathBuf)>,
+    ) -> bool {
+        if seen_global.contains_key(id) {
+            return false;
+        }
+        seen_global.insert(id.to_owned(), source.to_owned());
+        order.push_back((id.to_owned(), source.to_owned()));
+        if order.len() > MAX_RESPONSE_IDS
+            && let Some((old, _)) = order.pop_front()
+        {
+            seen_global.remove(&old);
+        }
+        true
     }
 
     fn line(
@@ -419,6 +646,39 @@ impl FileState {
                     self.model = model.to_owned();
                 }
             }
+            "response_item" => {
+                let item_type = payload.get("type").and_then(Value::as_str).unwrap_or("");
+                if item_type == "image_generation_call" {
+                    let status = payload.get("status").and_then(Value::as_str).unwrap_or("");
+                    if matches!(status, "failed" | "canceled" | "cancelled" | "in_progress" | "generating" | "queued") {
+                        return;
+                    }
+                    let id = payload
+                        .get("id")
+                        .or_else(|| payload.get("call_id"))
+                        .or_else(|| payload.get("callId"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if !id.is_empty() {
+                        if id.len() > 256 {
+                            self.errors += 1;
+                            return;
+                        }
+                        if !Self::seen_insert(&format!("img:{id}"), source, seen_global, order) {
+                            return;
+                        }
+                    }
+                    let count = payload
+                        .get("image_count")
+                        .or_else(|| payload.get("imageCount"))
+                        .or_else(|| payload.get("n"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(1)
+                        .max(1);
+                    let ts = DateTime::parse_from_rfc3339(timestamp).ok();
+                    self.record_images(count, ts);
+                }
+            }
             "token_usage_record" => {
                 if payload
                     .get("thread_id")
@@ -439,55 +699,100 @@ impl FileState {
                         self.errors += 1;
                         return;
                     }
-                    if seen_global.contains_key(response_id) {
+                    if !Self::seen_insert(response_id, source, seen_global, order) {
                         return;
-                    }
-                    seen_global.insert(response_id.to_owned(), source.to_owned());
-                    order.push_back((response_id.to_owned(), source.to_owned()));
-                    if order.len() > MAX_RESPONSE_IDS
-                        && let Some((old, _)) = order.pop_front()
-                    {
-                        seen_global.remove(&old);
                     }
                 }
                 let model = payload
                     .get("model")
                     .and_then(Value::as_str)
-                    .unwrap_or(&self.model);
-                let usage = Usage::from_json(payload.get("usage").unwrap_or(&Value::Null));
+                    .unwrap_or(&self.model)
+                    .to_owned();
+                let is_image_model = model.to_ascii_lowercase().contains("gpt-image");
+                let usage_val = payload.get("usage").unwrap_or(&Value::Null);
+                let usage = Usage::from_json(usage_val);
                 let timestamp = DateTime::parse_from_rfc3339(timestamp).ok();
-                self.records.add(model, usage, timestamp, self.day);
+                let explicit_images = payload
+                    .get("image_count")
+                    .or_else(|| payload.get("imageCount"))
+                    .or_else(|| usage_val.get("image_count"))
+                    .or_else(|| usage_val.get("imageCount"))
+                    .or_else(|| usage_val.get("images"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                if explicit_images > 0 {
+                    self.record_images(explicit_images, timestamp);
+                } else if is_image_model {
+                    self.record_images(1, timestamp);
+                }
+                if !(is_image_model && usage.total == 0) {
+                    self.records.add(&model, usage, timestamp, self.day);
+                }
                 self.last_context_tokens = usage.total;
                 if let Some(total) = payload.get("thread_token_usage") {
                     self.last_total = Usage::from_json(total);
                 }
                 self.last_timestamp = timestamp;
             }
-            "event_msg" if payload.get("type").and_then(Value::as_str) == Some("token_count") => {
-                if self.has_records {
-                    return;
+            "event_msg" => match payload.get("type").and_then(Value::as_str) {
+                Some("token_count") => {
+                    if self.has_records {
+                        return;
+                    }
+                    let info = payload.get("info").unwrap_or(&Value::Null);
+                    let total =
+                        Usage::from_json(info.get("total_token_usage").unwrap_or(&Value::Null));
+                    // A resumed/forked log may begin with lifetime totals from a previous day.
+                    let delta = if self.legacy_last.total == 0 {
+                        Usage::from_json(info.get("last_token_usage").unwrap_or(&Value::Null))
+                    } else {
+                        total.difference(self.legacy_last)
+                    };
+                    self.legacy_last = total;
+                    let timestamp = DateTime::parse_from_rfc3339(timestamp).ok();
+                    if delta.total > 0 || delta.cache_write > 0 {
+                        self.legacy.add(&self.model, delta, timestamp, self.day);
+                    }
+                    if let Some(total) = info.get("total_token_usage") {
+                        self.last_total = Usage::from_json(total);
+                    }
+                    if let Some(last) = info.get("last_token_usage") {
+                        self.last_context_tokens = Usage::from_json(last).total;
+                    }
+                    self.last_timestamp = timestamp;
                 }
-                let info = payload.get("info").unwrap_or(&Value::Null);
-                let total = Usage::from_json(info.get("total_token_usage").unwrap_or(&Value::Null));
-                // A resumed/forked log may begin with lifetime totals from a previous day.
-                let delta = if self.legacy_last.total == 0 {
-                    Usage::from_json(info.get("last_token_usage").unwrap_or(&Value::Null))
-                } else {
-                    total.difference(self.legacy_last)
-                };
-                self.legacy_last = total;
-                let timestamp = DateTime::parse_from_rfc3339(timestamp).ok();
-                if delta.total > 0 {
-                    self.legacy.add(&self.model, delta, timestamp, self.day);
+                Some("image_generation" | "image_generation_end" | "image_generated") => {
+                    let status = payload.get("status").and_then(Value::as_str).unwrap_or("");
+                    if matches!(status, "failed" | "canceled" | "cancelled" | "in_progress" | "generating" | "queued") {
+                        return;
+                    }
+                    let id = payload
+                        .get("id")
+                        .or_else(|| payload.get("call_id"))
+                        .or_else(|| payload.get("callId"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if !id.is_empty() {
+                        if id.len() > 256 {
+                            self.errors += 1;
+                            return;
+                        }
+                        if !Self::seen_insert(&format!("img:{id}"), source, seen_global, order) {
+                            return;
+                        }
+                    }
+                    let count = payload
+                        .get("image_count")
+                        .or_else(|| payload.get("imageCount"))
+                        .or_else(|| payload.get("count"))
+                        .and_then(Value::as_u64)
+                        .unwrap_or(1)
+                        .max(1);
+                    let ts = DateTime::parse_from_rfc3339(timestamp).ok();
+                    self.record_images(count, ts);
                 }
-                if let Some(total) = info.get("total_token_usage") {
-                    self.last_total = Usage::from_json(total);
-                }
-                if let Some(last) = info.get("last_token_usage") {
-                    self.last_context_tokens = Usage::from_json(last).total;
-                }
-                self.last_timestamp = timestamp;
-            }
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -662,6 +967,9 @@ impl LogReader {
                         .by_day
                         .retain(|date, _| *date == day || Some(*date) == day.succ_opt());
                 }
+                state
+                    .images_by_day
+                    .retain(|date, _| *date == day || Some(*date) == day.succ_opt());
                 state.day = day;
             }
             while remaining > 0 && meta.len() > state.offset {
@@ -699,13 +1007,17 @@ impl LogReader {
                 partial_budget -= state.partial.len();
             }
             let totals = state.totals();
-            if daily.contains(&path)
-                && let Some(today) = totals.by_day.get(&day)
-            {
-                snapshot.today.merge(today);
+            if daily.contains(&path) {
+                if let Some(today) = totals.by_day.get(&day) {
+                    snapshot.today.merge(today);
+                }
+                if let Some(&images) = state.images_by_day.get(&day) {
+                    snapshot.today.add_images(images);
+                }
             }
             if Some(owner.as_str()) == wanted {
                 snapshot.session.merge(&totals.lifetime);
+                snapshot.session.add_images(state.images_lifetime);
                 if state.last_timestamp >= latest_timestamp {
                     latest_timestamp = state.last_timestamp;
                     snapshot.last_total = state.last_total;
@@ -989,6 +1301,7 @@ mod tests {
             Usage {
                 input: 272_000,
                 cached: 100_000,
+                cache_write: 0,
                 output: 1_000,
                 total: 273_000,
             },
@@ -999,6 +1312,7 @@ mod tests {
             Usage {
                 input: 272_001,
                 cached: 100_000,
+                cache_write: 0,
                 output: 1_000,
                 total: 273_001,
             },
@@ -1015,6 +1329,7 @@ mod tests {
             Usage {
                 input: 100,
                 cached: 0,
+                cache_write: 0,
                 output: 5,
                 total: 105,
             },
@@ -1027,6 +1342,7 @@ mod tests {
         let usage = Usage {
             input: 100_000,
             cached: 24_000,
+            cache_write: 0,
             output: 30,
             total: 100_030,
         };
@@ -1063,6 +1379,7 @@ mod tests {
             Usage {
                 input: 100_000,
                 cached: 20_000,
+                cache_write: 0,
                 output: 50_000,
                 total: 150_000,
             },
@@ -1114,12 +1431,14 @@ mod tests {
         let a = Usage {
             input: 2,
             cached: 3,
+            cache_write: 1,
             output: 4,
             total: 5,
         };
         let b = Usage {
             input: 3,
             cached: 1,
+            cache_write: 4,
             output: 6,
             total: 4,
         };
@@ -1128,10 +1447,163 @@ mod tests {
             Usage {
                 input: 0,
                 cached: 2,
+                cache_write: 0,
                 output: 0,
                 total: 1
             }
         );
+    }
+
+    #[test]
+    fn official_custom_mode_switch_and_savings_calculation() {
+        let mut t = Totals::default();
+        t.add(
+            "gpt-6.3-astra",
+            Usage {
+                input: 200_000,
+                cached: 100_000,
+                cache_write: 0,
+                output: 10_000,
+                total: 210_000,
+            },
+        );
+        let mut cfg = PricingConfig::default();
+        assert_eq!(cfg.mode, PricingMode::Custom);
+        let s = t.savings_vs_official(&cfg);
+        // Official: 100K*8 + 100K*0.4 + 10K*40 = 0.8 + 0.04 + 0.4 = 1.24
+        assert!((s.official - 1.24).abs() < 1e-9);
+        // Custom: 100K*0.2048 + 100K*0.0205 + 10K*1.02 = 0.02048 + 0.00205 + 0.0102 = 0.03273
+        assert!((s.current - 0.03273).abs() < 1e-9);
+        assert!((s.saved - (1.24 - 0.03273)).abs() < 1e-9);
+        assert!(s.percent > 96.0 && s.percent < 98.5);
+
+        // Switching to Official mode switches base rates, overrides stay on top.
+        cfg.mode = PricingMode::Official;
+        let (off_cost, _) = t.effective_cost(&cfg);
+        assert!((off_cost - 1.24).abs() < 1e-9);
+        assert_eq!(
+            cfg.rates_for("gpt-6.2-sol"),
+            Some(ModelRates::new(2.0, 10.0, 0.10, 2.0))
+        );
+        cfg.set_override("gpt-6.3-astra", ModelRates::new(4.0, 20.0, 0.20, 4.0));
+        let (ovr_cost, _) = t.effective_cost(&cfg);
+        assert!((ovr_cost - 0.62).abs() < 1e-9);
+        assert_eq!(OFFICIAL_MODEL_RATES.len(), 13);
+        assert_eq!(CUSTOM_DEFAULT_RATES.len(), 13);
+    }
+
+    #[test]
+    fn cache_creation_tokens_billed_in_separate_bucket_with_long_multiplier() {
+        let mut f = FileState {
+            day: Local::now().date_naive(),
+            model: "gpt-6.1-sol".into(),
+            ..Default::default()
+        };
+        let owner = "01a28b60-8a0c-7a90-ac16-a2beeaa66fce";
+        let source = Path::new("rollout-test.jsonl");
+        let mut seen = HashMap::new();
+        let mut order = VecDeque::new();
+        let ts = Local::now().to_rfc3339();
+        let normal = json!({
+            "type": "token_usage_record",
+            "timestamp": ts,
+            "payload": {
+                "thread_id": owner,
+                "response_id": "cw-1",
+                "model": "gpt-6.1-sol",
+                "usage": {
+                    "input_tokens": 100_000,
+                    "cached_input_tokens": 20_000,
+                    "cache_creation_input_tokens": 30_000,
+                    "output_tokens": 10_000,
+                    "total_tokens": 110_000
+                }
+            }
+        });
+        f.line(normal.to_string().as_bytes(), owner, source, &mut seen, &mut order);
+        let cw2 = json!({
+            "type": "token_usage_record",
+            "timestamp": ts,
+            "payload": {
+                "thread_id": owner,
+                "response_id": "cw-2",
+                "model": "gpt-6.1-sol",
+                "usage": {
+                    "input_tokens": 300_000,
+                    "cached_input_tokens": 0,
+                    "cache_write_tokens": 100_000,
+                    "output_tokens": 0,
+                    "total_tokens": 300_000
+                }
+            }
+        });
+        f.line(cw2.to_string().as_bytes(), owner, source, &mut seen, &mut order);
+        let m = f.records.lifetime.models.get("gpt-6.1-sol").unwrap();
+        assert_eq!(m.normal_uncached, 50_000);
+        assert_eq!(m.normal_cached, 20_000);
+        assert_eq!(m.normal_cache_write, 30_000);
+        assert_eq!(m.long_uncached, 200_000);
+        assert_eq!(m.long_cache_write, 100_000);
+        let expected_normal =
+            (50_000.0 * 0.064 + 20_000.0 * 0.0064 + 30_000.0 * 0.08 + 10_000.0 * 0.32) / 1_000_000.0;
+        let expected_long = (200_000.0 * 0.064 + 100_000.0 * 0.08) * 2.0 / 1_000_000.0;
+        let (cost, _) = f.records.lifetime.effective_cost(&PricingConfig::default());
+        assert!((cost - (expected_normal + expected_long)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn gpt_image_2_events_deduplicate_and_add_to_totals() {
+        let mut f = FileState {
+            day: Local::now().date_naive(),
+            ..Default::default()
+        };
+        let owner = "owner";
+        let source = Path::new("rollout-img.jsonl");
+        let mut seen = HashMap::new();
+        let mut order = VecDeque::new();
+        let ts = Local::now().to_rfc3339();
+        let call = json!({
+            "type": "response_item",
+            "timestamp": ts,
+            "payload": {
+                "type": "image_generation_call",
+                "id": "ig_1",
+                "status": "completed"
+            }
+        });
+        f.line(call.to_string().as_bytes(), owner, source, &mut seen, &mut order);
+        // Duplicate ID ignored
+        f.line(call.to_string().as_bytes(), owner, source, &mut seen, &mut order);
+        // Failed call ignored
+        let failed = json!({
+            "type": "response_item",
+            "timestamp": ts,
+            "payload": {
+                "type": "image_generation_call",
+                "id": "ig_2",
+                "status": "failed"
+            }
+        });
+        f.line(failed.to_string().as_bytes(), owner, source, &mut seen, &mut order);
+        // Event with count=2
+        let evt = json!({
+            "type": "event_msg",
+            "timestamp": ts,
+            "payload": {
+                "type": "image_generation_end",
+                "id": "ig_3",
+                "status": "completed",
+                "image_count": 2
+            }
+        });
+        f.line(evt.to_string().as_bytes(), owner, source, &mut seen, &mut order);
+        assert_eq!(f.images_lifetime, 3);
+        let mut totals = Totals::default();
+        totals.add_images(f.images_lifetime);
+        let mut cfg = PricingConfig::default();
+        assert!((totals.effective_cost(&cfg).0 - 3.0 * 0.0529).abs() < 1e-12);
+        cfg.set_image_rate(0.10);
+        assert!((totals.effective_cost(&cfg).0 - 0.30).abs() < 1e-12);
     }
     #[test]
     fn incremental_lines_hold_partials_and_ignore_bad_lines_and_owner_is_filename() {

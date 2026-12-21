@@ -1,6 +1,8 @@
 use super::*;
 use crate::{
-    hud::{HudReader, ModelRates, PricingConfig, Totals, format_rate},
+    hud::{
+        HudReader, IMAGE_MODEL_SLUG, ModelRates, PricingConfig, PricingMode, Totals, format_rate,
+    },
     transport::{self, Profile},
 };
 use std::{cell::Cell, rc::Rc};
@@ -8,7 +10,7 @@ use std::{cell::Cell, rc::Rc};
 const HOME: &str = r"D:\.codex";
 
 pub(super) struct Hud {
-    reader: HudReader,
+    pub(super) reader: HudReader,
     anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
     card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pinned: bool,
@@ -25,6 +27,7 @@ pub(super) struct Hud {
     pub(super) price_out: Entity<InputState>,
     pub(super) price_cache_read: Entity<InputState>,
     pub(super) price_cache_write: Entity<InputState>,
+    pub(super) price_image: Entity<InputState>,
     proxy_busy: bool,
 }
 
@@ -36,6 +39,7 @@ impl Hud {
             "gpt-6.2-sol".to_owned()
         };
         let r = pricing.rates_for(&initial_model).unwrap_or_default();
+        let img_rate = pricing.effective_image_rate();
         Self {
             reader: HudReader::spawn(transport::codex_home(), || {
                 let proxy = transport::proxy_json("/stats", Duration::from_millis(200))
@@ -73,6 +77,11 @@ impl Hud {
             price_cache_write: cx.new(|cx| {
                 let mut s = InputState::new(w, cx).placeholder("0.064");
                 s.set_value(format_rate(r.cache_write), w, cx);
+                s
+            }),
+            price_image: cx.new(|cx| {
+                let mut s = InputState::new(w, cx).placeholder("0.0529");
+                s.set_value(format_rate(img_rate), w, cx);
                 s
             }),
             proxy_busy: false,
@@ -232,12 +241,23 @@ impl Desktop {
             .find(|segment| self.hud.model_hover.as_deref() == Some(segment.name));
         let c = Colors::new(false);
         let muted = rgb(c.muted);
-        let meta = format!(
-            "{runway} · {} {} · >272K: {}",
-            day.requests,
-            tr("запр."),
-            day.long_hits
-        );
+        let meta = if day.images > 0 {
+            format!(
+                "{runway} · {} {} · >272K: {} · {} {}",
+                day.requests,
+                tr("запр."),
+                day.long_hits,
+                day.images,
+                tr("изобр.")
+            )
+        } else {
+            format!(
+                "{runway} · {} {} · >272K: {}",
+                day.requests,
+                tr("запр."),
+                day.long_hits
+            )
+        };
         let info = focused.map_or_else(
             || {
                 if segments.is_empty() {
@@ -469,6 +489,20 @@ impl Desktop {
         }
     }
 
+    pub(super) fn set_hud_pricing_mode(
+        &mut self,
+        mode: PricingMode,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        if self.session.prefs.hud_pricing.mode == mode {
+            return;
+        }
+        self.session.prefs.hud_pricing.mode = mode;
+        let model = self.hud.price_model.clone();
+        self.select_hud_pricing_model(&model, w, cx);
+        self.session.save();
+    }
     pub(super) fn select_hud_pricing_model(&mut self, model: &str, w: &mut Win, cx: &mut Cx) {
         let slug = model.trim().to_ascii_lowercase();
         let r = self
@@ -477,6 +511,7 @@ impl Desktop {
             .hud_pricing
             .rates_for(&slug)
             .unwrap_or_default();
+        let img_rate = self.session.prefs.hud_pricing.effective_image_rate();
         self.hud.price_model = slug;
         self.hud
             .price_in
@@ -490,6 +525,9 @@ impl Desktop {
         self.hud
             .price_cache_write
             .update(cx, |s, c| s.set_value(format_rate(r.cache_write), w, c));
+        self.hud
+            .price_image
+            .update(cx, |s, c| s.set_value(format_rate(img_rate), w, c));
         cx.notify();
     }
     pub(super) fn apply_hud_pricing(&mut self, cx: &mut Cx) {
@@ -513,7 +551,10 @@ impl Desktop {
             parse(&self.hud.price_cache_read.read(cx).value(), cur.cache_read),
             parse(&self.hud.price_cache_write.read(cx).value(), cur.cache_write),
         );
+        let cur_img = self.session.prefs.hud_pricing.effective_image_rate();
+        let next_img = parse(&self.hud.price_image.read(cx).value(), cur_img);
         self.session.prefs.hud_pricing.set_override(&model, next);
+        self.session.prefs.hud_pricing.set_image_rate(next_img);
         self.session.save();
         cx.notify();
     }
@@ -524,7 +565,11 @@ impl Desktop {
         self.session.save();
     }
     pub(super) fn reset_all_hud_pricing(&mut self, w: &mut Win, cx: &mut Cx) {
-        self.session.prefs.hud_pricing = PricingConfig::default();
+        let mode = self.session.prefs.hud_pricing.mode;
+        self.session.prefs.hud_pricing = PricingConfig {
+            mode,
+            ..PricingConfig::default()
+        };
         let model = self.hud.price_model.clone();
         self.select_hud_pricing_model(&model, w, cx);
         self.session.save();
@@ -695,6 +740,19 @@ fn model_segments<'a>(
             }
         })
         .collect();
+    if day.images > 0 {
+        let img_cost = day.images as f64 * pricing.effective_image_rate();
+        segments.push(ModelSegment {
+            name: IMAGE_MODEL_SLUG,
+            requests: day.images,
+            cost: img_cost,
+            share: if day_cost > 0. {
+                img_cost
+            } else {
+                day.images as f64
+            },
+        });
+    }
     let total: f64 = segments.iter().map(|s| s.share).sum();
     if total > 0. {
         for segment in &mut segments {
@@ -712,6 +770,7 @@ fn model_color(name: &str) -> u32 {
         "gpt-6-luna" => 0x4d9085,
         "gpt-6.1-terra" => 0x54789f,
         "gpt-6.3-astra" => 0xb18a54,
+        "gpt-image-2" => 0xc084fc,
         "codex-auto-review" => 0x9b6566,
         _ => 0x71717d,
     }

@@ -1209,6 +1209,7 @@ impl Desktop {
         match m.role {
             Role::User => {
                 let key = format!("user-expanded/{id}");
+                let motion_key = format!("{}-{key}", src.prefix());
                 let excerpt = revise::excerpt(
                     &txt,
                     width * 0.70 - 32.,
@@ -1225,24 +1226,83 @@ impl Desktop {
                             .active()
                             .is_some_and(|hit| hit.id == m.id));
                 let long = excerpt.is_some();
-                let mut shown =
-                    col()
-                        .gap(px(7.))
-                        .child(if let Some(part) = excerpt.filter(|_| !expanded) {
-                            div().child(typography::user_message(
-                                ("user-text", id_ix),
-                                &format!("{part}…"),
-                            ))
-                        } else {
-                            div().child(typography::user_message(("user-text", id_ix), &txt))
-                        });
+                let bubble_bg = if long { c.raised } else { self.prefs().accent };
+                let open_p = self.motion.ui_disclosure_progress(&motion_key, expanded);
+                let moving = !self.motion.reduced && open_p > 0.001 && open_p < 0.999;
+                let text_el = if let Some(part) = excerpt.filter(|_| !expanded) {
+                    div().child(typography::user_message(
+                        ("user-text", id_ix),
+                        &format!("{part}…"),
+                    ))
+                } else {
+                    div().child(typography::user_message(("user-text", id_ix), &txt))
+                };
+                let text_el = if moving {
+                    let ease = if expanded { open_p } else { 1. - open_p };
+                    let dy = if expanded {
+                        (1. - open_p) * -4.
+                    } else {
+                        open_p * 4.
+                    };
+                    text_el
+                        .opacity(0.65 + 0.35 * ease)
+                        .relative()
+                        .top(px(dy))
+                } else {
+                    text_el
+                };
+                let fade_alpha = (1. - open_p).clamp(0., 1.);
+                let text_wrap = if long {
+                    let top_mid = ((fade_alpha * 0.45) * 255.).round().clamp(0., 255.) as u32;
+                    let bot_a = (fade_alpha * 255.).round().clamp(0., 255.) as u32;
+                    div()
+                        .relative()
+                        .child(text_el)
+                        .when(fade_alpha > 0.01, |s| {
+                            s.child(
+                                col()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
+                                    .h(px(34.))
+                                    .child(
+                                        div().w_full().h(px(18.)).bg(linear_gradient(
+                                            180.,
+                                            linear_color_stop(rgba(bubble_bg << 8), 0.),
+                                            linear_color_stop(
+                                                rgba((bubble_bg << 8) | top_mid),
+                                                1.,
+                                            ),
+                                        )),
+                                    )
+                                    .child(
+                                        div().w_full().h(px(16.)).bg(linear_gradient(
+                                            180.,
+                                            linear_color_stop(
+                                                rgba((bubble_bg << 8) | top_mid),
+                                                0.,
+                                            ),
+                                            linear_color_stop(rgba((bubble_bg << 8) | bot_a), 1.),
+                                        )),
+                                    ),
+                            )
+                        })
+                } else {
+                    text_el
+                };
+                let mut shown = col().gap(px(7.)).child(text_wrap);
                 if excerpt.is_some() {
                     shown = shown.child(
                         tile(("show-user", id_ix), cx, move |t, _, _| {
-                            let expanded = &mut t.source_chat_mut(src).expanded;
-                            if !expanded.remove(&key) {
-                                expanded.insert(key.clone());
+                            let was_open = t.source_chat_mut(src).expanded.contains(&key);
+                            let expanded_set = &mut t.source_chat_mut(src).expanded;
+                            if was_open {
+                                expanded_set.remove(&key);
+                            } else {
+                                expanded_set.insert(key.clone());
                             }
+                            t.motion.toggle_ui_disclosure(&motion_key, was_open);
                         })
                         .self_start()
                         .text_size(px(13. * z))
@@ -1268,7 +1328,7 @@ impl Desktop {
                 }
                 inner = inner.items_end().child(
                     div()
-                        .bg(rgb(if long { c.raised } else { self.prefs().accent }))
+                        .bg(rgb(bubble_bg))
                         .text_color(rgb(if long { c.fg } else { 0xe8e9ec }))
                         .px(px(16.))
                         .pt(px(10.))

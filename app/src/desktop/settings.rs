@@ -927,13 +927,87 @@ impl Desktop {
                 };
                 content = content.child(record(tr("Context window"), context, c));
                 {
+                    let snap = self.hud.reader.snapshot();
+                    let pricing = &p.hud_pricing;
+                    let is_official = pricing.mode == crate::hud::PricingMode::Official;
+                    let day_sav = snap.today.savings_vs_official(pricing);
+                    let ses_sav = snap.session.savings_vs_official(pricing);
+                    let img_rate = pricing.effective_image_rate();
+                    let savings_green = if self.prefs().light { 0x15803d } else { 0x86cfa0 };
+                    let savings_warn = if self.prefs().light { 0xb45309 } else { 0xf59e0b };
+                    let savings_line = |title: &str,
+                                        sav: crate::hud::SavingsSummary,
+                                        images: u64|
+                     -> Div {
+                        let detail = if sav.official <= 0.0 && images == 0 {
+                            format!(
+                                "{} {} · {} $0.00",
+                                title,
+                                crate::hud::format_usd(sav.current),
+                                tr("Официально:")
+                            )
+                        } else if sav.saved > 1e-9 {
+                            format!(
+                                "{} {} · {} {} · {} {} (−{:.0}%)",
+                                title,
+                                crate::hud::format_usd(sav.current),
+                                tr("Официально:"),
+                                crate::hud::format_usd(sav.official),
+                                tr("Экономия:"),
+                                crate::hud::format_usd(sav.saved),
+                                sav.percent.abs()
+                            )
+                        } else if sav.saved < -1e-9 {
+                            format!(
+                                "{} {} · {} {} · {} +{} (+{:.0}%)",
+                                title,
+                                crate::hud::format_usd(sav.current),
+                                tr("Официально:"),
+                                crate::hud::format_usd(sav.official),
+                                tr("Разница:"),
+                                crate::hud::format_usd(sav.saved),
+                                sav.percent.abs()
+                            )
+                        } else {
+                            format!(
+                                "{} {} · {} {}",
+                                title,
+                                crate::hud::format_usd(sav.current),
+                                tr("Официально:"),
+                                crate::hud::format_usd(sav.official)
+                            )
+                        };
+                        let img_note = (images > 0).then(|| {
+                            format!(
+                                " · {} {} ({})",
+                                images,
+                                tr("изобр."),
+                                crate::hud::format_usd(images as f64 * img_rate)
+                            )
+                        });
+                        row()
+                            .w_full()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(
+                                label(format!(
+                                    "{detail}{}",
+                                    img_note.as_deref().unwrap_or("")
+                                ))
+                                .text_size(px(12.))
+                                .text_color(rgb(if sav.saved > 1e-9 {
+                                    savings_green
+                                } else if sav.saved < -1e-9 {
+                                    savings_warn
+                                } else {
+                                    c.muted
+                                })),
+                            )
+                    };
+
                     let selected_slug = self.hud.price_model.clone();
-                    let active_rates = p
-                        .hud_pricing
-                        .rates_for(&selected_slug)
-                        .map(crate::hud::ModelRates::format_slash)
-                        .unwrap_or_else(|| "—".to_owned());
-                    let mut slugs: Vec<String> = crate::hud::DEFAULT_MODEL_RATES
+                    let mut slugs: Vec<String> = pricing
+                        .base_table()
                         .iter()
                         .map(|(s, _)| (*s).to_owned())
                         .collect();
@@ -943,49 +1017,228 @@ impl Desktop {
                             slugs.push(s);
                         }
                     }
+                    for k in pricing.overrides.keys() {
+                        if !k.is_empty() && !slugs.contains(k) {
+                            slugs.push(k.clone());
+                        }
+                    }
+
                     content = content.child(category(tr("Прайсинг моделей HUD"), c));
-                    content = content.child(record(
-                        selected_slug.clone(),
-                        format!("{active_rates}  ($/1M: ввод / вывод / чтение кэша / запись в кэш)"),
-                        c,
-                    ));
                     content = content.child(
                         row()
                             .w_full()
-                            .flex_wrap()
+                            .gap(px(6.))
+                            .pb(px(8.))
+                            .child(pill(
+                                "hud-mode-official",
+                                tr("Официальные цены"),
+                                is_official,
+                                c,
+                                cx,
+                                |t, w, cx| {
+                                    t.set_hud_pricing_mode(
+                                        crate::hud::PricingMode::Official,
+                                        w,
+                                        cx,
+                                    )
+                                },
+                            ))
+                            .child(pill(
+                                "hud-mode-custom",
+                                tr("Пользовательские цены"),
+                                !is_official,
+                                c,
+                                cx,
+                                |t, w, cx| {
+                                    t.set_hud_pricing_mode(
+                                        crate::hud::PricingMode::Custom,
+                                        w,
+                                        cx,
+                                    )
+                                },
+                            )),
+                    );
+                    content = content.child(
+                        col()
+                            .w_full()
                             .gap(px(4.))
-                            .px(px(14.))
-                            .pb(px(6.))
-                            .children(slugs.into_iter().enumerate().map(|(idx, slug)| {
-                                let is_sel = slug == selected_slug;
-                                let is_ovr = p.hud_pricing.overrides.contains_key(&slug);
-                                let title = if is_ovr {
-                                    format!("{slug} *")
-                                } else {
-                                    slug.clone()
-                                };
-                                let fg = if is_sel { c.strong() } else { c.muted };
-                                let bg = if is_sel { c.selected } else { c.raised };
-                                tile(("hud-model-pick", idx), cx, move |t, w, cx| {
-                                    t.select_hud_pricing_model(&slug, w, cx)
-                                })
-                                .h(px(26.))
-                                .px(px(9.))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(rgb(if is_sel { c.pop_border } else { c.border }))
-                                .bg(rgb(bg))
+                            .px(px(12.))
+                            .py(px(8.))
+                            .mb(px(8.))
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(c.border))
+                            .bg(rgb(c.raised))
+                            .child(
+                                label(tr("Сколько сэкономил"))
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(c.fg)),
+                            )
+                            .child(savings_line(tr("Сегодня:"), day_sav, snap.today.images))
+                            .child(savings_line(tr("Сессия:"), ses_sav, snap.session.images)),
+                    );
+
+                    // Unified compact pricing table (`Модель | Ввод $ | Выход $ | Чтение кэша $ | Запись в кэш $`)
+                    let header_row = row()
+                        .w_full()
+                        .h(px(28.))
+                        .px(px(10.))
+                        .gap(px(6.))
+                        .bg(rgb(c.raised))
+                        .border_b_1()
+                        .border_color(rgb(c.border))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(c.muted))
+                        .child(div().flex_1().min_w(px(140.)).child(tr("Модель")))
+                        .child(div().w(px(72.)).flex_shrink_0().text_right().child(tr("Ввод $")))
+                        .child(div().w(px(72.)).flex_shrink_0().text_right().child(tr("Выход $")))
+                        .child(
+                            div()
+                                .w(px(90.))
+                                .flex_shrink_0()
+                                .text_right()
+                                .child(tr("Чтение кэша $")),
+                        )
+                        .child(
+                            div()
+                                .w(px(92.))
+                                .flex_shrink_0()
+                                .text_right()
+                                .child(tr("Запись в кэш $")),
+                        );
+
+                    let model_rows = slugs.into_iter().enumerate().map(|(idx, slug)| {
+                        let is_sel = slug == selected_slug;
+                        let is_ovr = pricing.overrides.contains_key(&slug);
+                        let rates = pricing.rates_for(&slug);
+                        let fmt = |val: Option<f64>| {
+                            val.map(crate::hud::format_rate)
+                                .unwrap_or_else(|| "—".to_owned())
+                        };
+                        let bg = if is_sel { c.selected } else { c.bg };
+                        let fg = if is_sel { c.strong() } else { c.fg };
+                        let dot_color = if self.prefs().light { 0xd97706 } else { 0xf59e0b };
+                        let slug_label = slug.clone();
+                        tile(("hud-model-row", idx), cx, move |t, w, cx| {
+                            t.select_hud_pricing_model(&slug, w, cx)
+                        })
+                        .w_full()
+                        .h(px(27.))
+                        .px(px(10.))
+                        .gap(px(6.))
+                        .border_b_1()
+                        .border_color(rgb(c.border))
+                        .bg(rgb(bg))
+                        .text_size(px(11.5))
+                        .text_color(rgb(fg))
+                        .hover(move |s| s.bg(rgb(c.hover)))
+                        .child(
+                            row()
+                                .flex_1()
+                                .min_w(px(140.))
+                                .gap(px(6.))
+                                .child(label(slug_label).truncate())
+                                .when(is_ovr, |s| {
+                                    s.child(
+                                        div()
+                                            .size(px(6.))
+                                            .rounded_full()
+                                            .flex_shrink_0()
+                                            .bg(rgb(dot_color)),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .w(px(72.))
+                                .flex_shrink_0()
+                                .text_right()
+                                .child(fmt(rates.map(|r| r.input))),
+                        )
+                        .child(
+                            div()
+                                .w(px(72.))
+                                .flex_shrink_0()
+                                .text_right()
+                                .child(fmt(rates.map(|r| r.output))),
+                        )
+                        .child(
+                            div()
+                                .w(px(90.))
+                                .flex_shrink_0()
+                                .text_right()
+                                .child(fmt(rates.map(|r| r.cache_read))),
+                        )
+                        .child(
+                            div()
+                                .w(px(92.))
+                                .flex_shrink_0()
+                                .text_right()
+                                .child(fmt(rates.map(|r| r.cache_write))),
+                        )
+                    });
+
+                    let image_row = row()
+                        .w_full()
+                        .h(px(27.))
+                        .px(px(10.))
+                        .gap(px(6.))
+                        .bg(rgb(c.raised))
+                        .text_size(px(11.5))
+                        .text_color(rgb(c.muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(140.))
+                                .text_color(rgb(c.fg))
+                                .child(format!("{} ({})", crate::hud::IMAGE_MODEL_SLUG, tr("за картинку"))),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_right()
+                                .text_color(rgb(c.fg))
+                                .child(format!("${} / {}", crate::hud::format_rate(img_rate), tr("шт."))),
+                        );
+
+                    content = content.child(
+                        col()
+                            .w_full()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgb(c.border))
+                            .overflow_hidden()
+                            .child(header_row)
+                            .children(model_rows)
+                            .child(image_row),
+                    );
+
+                    content = content.child(
+                        row()
+                            .w_full()
+                            .pt(px(10.))
+                            .justify_between()
+                            .child(
+                                label(format!(
+                                    "{} · $/1M{}",
+                                    selected_slug,
+                                    if pricing.overrides.contains_key(&selected_slug) {
+                                        " · изм."
+                                    } else {
+                                        ""
+                                    }
+                                ))
                                 .text_size(px(11.5))
-                                .text_color(rgb(fg))
-                                .hover(move |s| s.bg(rgb(c.hover)).text_color(rgb(c.fg)))
-                                .child(title)
-                            })),
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(c.fg)),
+                            ),
                     );
                     content = content.child(
                         row()
                             .w_full()
                             .gap(px(8.))
-                            .px(px(14.))
                             .py(px(6.))
                             .child(
                                 col()
@@ -1030,6 +1283,18 @@ impl Desktop {
                                             .text_color(rgb(c.muted)),
                                     )
                                     .child(Input::new(&self.hud.price_cache_write)),
+                            )
+                            .child(
+                                col()
+                                    .w(px(108.))
+                                    .flex_shrink_0()
+                                    .gap(px(3.))
+                                    .child(
+                                        label("gpt-image-2 $")
+                                            .text_size(px(11.5))
+                                            .text_color(rgb(c.muted)),
+                                    )
+                                    .child(Input::new(&self.hud.price_image)),
                             ),
                     );
                     content = content.child(
@@ -1037,7 +1302,7 @@ impl Desktop {
                             .w_full()
                             .justify_end()
                             .gap(px(6.))
-                            .px(px(14.))
+                            .pt(px(4.))
                             .pb(px(8.))
                             .child(pill(
                                 "hud-pricing-apply",
