@@ -1833,7 +1833,7 @@ fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement {
     icon(sym, 24., accent).into_any_element()
 }
 
-fn file_ext_pill(path: &str, hover_a: f32, c: Colors) -> Option<Div> {
+fn file_ext_pill(path: &str, hover_a: f32, light: bool, c: Colors) -> Option<Div> {
     if Path::new(path).is_dir() {
         return None;
     }
@@ -1849,12 +1849,16 @@ fn file_ext_pill(path: &str, hover_a: f32, c: Colors) -> Option<Div> {
         div()
             .absolute()
             .top(px(5.))
-            .right(px(6.))
+            .right(px(5.))
+            .px(px(4.5))
+            .py(px(1.))
+            .rounded(px(4.))
             .opacity(vis)
-            .text_size(px(10.))
+            .bg(rgba(if light { 0xffffffa8 } else { 0x161618a8 }))
+            .text_size(px(9.5))
             .line_height(px(12.))
             .font_weight(FontWeight::NORMAL)
-            .text_color(rgb(c.muted))
+            .text_color(rgb(c.subtle))
             .child(format!(".{}", ext.to_ascii_lowercase())),
     )
 }
@@ -2094,7 +2098,7 @@ impl Desktop {
                             .into_any_element()
                     };
                     let ext_pill = (!is_sketch)
-                        .then(|| file_ext_pill(raw_path, hover_a, c))
+                        .then(|| file_ext_pill(raw_path, hover_a, light, c))
                         .flatten();
                     let card = tile(("attachment", i), cx, move |t, w, cx| {
                         t.show_gallery(vec![picture::Picture::Local(path.clone())], 0, w, cx)
@@ -2301,9 +2305,9 @@ impl Desktop {
                             .into_any_element(),
                     };
                     let floating_badge = file_card_icon(raw_path, light, scale);
-                    let ext_pill = file_ext_pill(raw_path, hover_a, c);
+                    let ext_pill = file_ext_pill(raw_path, hover_a, light, c);
                     let card = tile(("attachment", i), cx, move |t, w, cx| {
-                        t.open_files(Some(PathBuf::from(path.clone())), w, cx)
+                        t.preview_attachment(&path, w, cx)
                     })
                     .on_mouse_down(
                         MouseButton::Right,

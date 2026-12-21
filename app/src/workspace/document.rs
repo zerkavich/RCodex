@@ -75,6 +75,22 @@ pub fn open_chat_text(root: &Path, path: &Path) -> Result<Document> {
     read_text(root, path, path.to_owned(), file, true)
 }
 
+pub fn open_attachment_text(root: &Path, path: &Path) -> Result<Document> {
+    let raw_s = path.to_string_lossy();
+    let norm = raw_s
+        .strip_prefix(r"\\?\UNC\")
+        .map(|u| format!(r"\\{u}"))
+        .or_else(|| raw_s.strip_prefix(r"\\?\").map(str::to_owned))
+        .unwrap_or_else(|| raw_s.into_owned());
+    let p = PathBuf::from(norm);
+    let meta = fs::metadata(&p)?;
+    if !meta.is_file() {
+        bail!("Select a regular file.")
+    }
+    let file = fs::File::open(&p)?;
+    read_text(root, &p, p.clone(), file, true)
+}
+
 fn read_text(
     root: &Path,
     path: &Path,

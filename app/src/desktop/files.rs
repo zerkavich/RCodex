@@ -204,6 +204,71 @@ impl Desktop {
     pub(super) fn open_files(&mut self, path: Option<PathBuf>, w: &mut Win, cx: &mut Cx) {
         self.open_location(path, None, w, cx)
     }
+    pub(super) fn preview_attachment(&mut self, raw_path: &str, w: &mut Win, cx: &mut Cx) {
+        let path = PathBuf::from(raw_path);
+        if path.is_dir() {
+            self.prefer_full_view(Panel::Files);
+            self.panel = Some(Panel::Files);
+            self.motion.drawer_open = false;
+            self.open_location(Some(path), None, w, cx);
+            return;
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if matches!(ext.as_str(), "pdf" | "pptx" | "ppt" | "docx" | "doc" | "xlsx" | "xls" | "zip" | "7z" | "rar" | "tar" | "gz" | "exe" | "dll" | "mp4" | "mkv" | "mov" | "avi" | "webm" | "mp3" | "wav" | "ogg") {
+            cx.reveal_path(&path);
+            return;
+        }
+        self.prefer_full_view(Panel::Files);
+        self.panel = Some(Panel::Files);
+        self.motion.drawer_open = false;
+        let root = PathBuf::from(self.cwd());
+        if self.files.root != root {
+            self.files.root = root.clone();
+            self.files.dir = root.clone();
+            self.files.items.clear();
+            self.files.tree = Default::default();
+        }
+        if self.files.tabs.iter().any(|tab| tab.path == path) {
+            self.files.selected = Some(path);
+            self.reveal_file(w, cx);
+            cx.notify();
+            return;
+        }
+        self.files.error = None;
+        self.files.loading = true;
+        self.files.request = self.files.request.wrapping_add(1);
+        let seq = self.files.request;
+        let work = cx.background_executor().spawn(async move {
+            let result = document::open(&root, &path)
+                .map(|loaded| match loaded {
+                    Loaded::Text(doc) => Some(doc),
+                    _ => None,
+                })
+                .or_else(|_| document::open_attachment_text(&root, &path).map(Some));
+            (root, path, result)
+        });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let (root, path, result) = work.await;
+            let _ = weak.update_in(ctx, |t, w, cx| {
+                if t.files.request != seq {
+                    return;
+                }
+                t.files.loading = false;
+                match result {
+                    Ok(Some(doc)) => t.add_document(root, path, Some(doc), w, cx),
+                    Ok(None) => t.add_document(root, path, None, w, cx),
+                    Err(e) => t.files.error = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
     pub(super) fn follow_chat_link(&mut self, href: &str, w: &mut Win, cx: &mut Cx) {
         if href.starts_with("codex://threads/") {
             self.follow_local(href, w, cx);

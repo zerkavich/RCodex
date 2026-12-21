@@ -6,6 +6,37 @@ use std::{
     sync::Arc,
 };
 
+fn read_gallery_local(path: &Path) -> anyhow::Result<Arc<Image>> {
+    use std::io::Read;
+    let raw_s = path.to_string_lossy();
+    let norm = raw_s
+        .strip_prefix(r"\\?\UNC\")
+        .map(|u| format!(r"\\{u}"))
+        .or_else(|| raw_s.strip_prefix(r"\\?\").map(str::to_owned))
+        .unwrap_or_else(|| raw_s.into_owned());
+    let p = Path::new(&norm);
+    anyhow::ensure!(p.is_file(), "Image file not found.");
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let fmt = match ext.as_str() {
+        "png" => ImageFormat::Png,
+        "jpg" | "jpeg" => ImageFormat::Jpeg,
+        "webp" => ImageFormat::Webp,
+        "gif" => ImageFormat::Gif,
+        "bmp" => ImageFormat::Bmp,
+        _ => anyhow::bail!("Unsupported image format."),
+    };
+    let mut bytes = Vec::new();
+    std::fs::File::open(p)?
+        .take(32 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)?;
+    anyhow::ensure!(bytes.len() <= 32 * 1024 * 1024, "Image too large.");
+    Ok(Arc::new(Image::from_bytes(fmt, bytes)))
+}
+
 enum LocalPreview {}
 impl Asset for LocalPreview {
     type Source = PathBuf;
@@ -13,8 +44,9 @@ impl Asset for LocalPreview {
     fn load(path: PathBuf, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
         let renderer = cx.svg_renderer();
         async move {
-            Picture::read_local_preview(&path)?
-                .read()?
+            Picture::read_local_preview(&path)
+                .and_then(|p| p.read())
+                .or_else(|_| read_gallery_local(&path))?
                 .to_image_data(renderer)
                 .map_err(Into::into)
         }
