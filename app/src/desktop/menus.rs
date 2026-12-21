@@ -75,7 +75,7 @@ impl Desktop {
             self.composer_access_bounds.get()
         }.filter(|bounds| bounds.top() > px(16.))?;
         let card = self.menu_view(menu, width, height, cx);
-        let gap_y = if menu == Menu::Add { 6. } else { 8. };
+        let gap_y = if menu == Menu::Add { 5. } else { 8. };
         Some(deferred(
             anchored()
                 .anchor(Anchor::BottomLeft)
@@ -1249,11 +1249,11 @@ impl Desktop {
                 let scale = self.last_scale;
                 let add_heading = |text: &str, top_gap: f32| -> AnyElement {
                     label(text.to_owned())
-                        .h(px(28.))
+                        .h(px(24.))
                         .mt(px(top_gap))
-                        .pt(px(4.))
-                        .mx(px(10.))
-                        .text_size(px(12.5))
+                        .pt(px(2.))
+                        .mx(px(8.))
+                        .text_size(px(12.))
                         .text_color(rgb(c.muted))
                         .flex_shrink_0()
                         .into_any_element()
@@ -1269,12 +1269,12 @@ impl Desktop {
                  -> AnyElement {
                     let mut entry = tile(("menu-option", num), cx, move |t, w, cx| action(t, w, cx))
                         .when(selected, |s| s.bg(row_hover))
-                        .gap(px(10.))
+                        .gap(px(8.))
                         .w_full()
-                        .h(px(36.))
-                        .px(px(10.))
+                        .h(px(29.))
+                        .px(px(8.))
                         .flex_shrink_0()
-                        .rounded(px(10.))
+                        .rounded(px(8.))
                         .hover(move |s| s.bg(row_hover));
                     if let Some(el) = leading {
                         entry = entry.child(el);
@@ -1282,7 +1282,7 @@ impl Desktop {
                     entry
                         .child(
                             label(title)
-                                .text_size(px(13.5))
+                                .text_size(px(13.))
                                 .text_color(rgb(c.fg))
                                 .when(desc.is_empty(), |s| s.flex_1()),
                         )
@@ -1290,7 +1290,7 @@ impl Desktop {
                             s.child(
                                 label(desc)
                                     .flex_1()
-                                    .text_size(px(13.))
+                                    .text_size(px(12.5))
                                     .text_color(rgb(c.muted)),
                             )
                         })
@@ -1298,11 +1298,11 @@ impl Desktop {
                             s.child(
                                 label(right_kbd)
                                     .flex_shrink_0()
-                                    .text_size(px(11.5))
+                                    .text_size(px(11.))
                                     .text_color(rgb(c.fg))
                                     .rounded_full()
-                                    .px(px(8.))
-                                    .py(px(2.))
+                                    .px(px(7.))
+                                    .py(px(1.5))
                                     .bg(kbd_bg),
                             )
                         })
@@ -1310,7 +1310,7 @@ impl Desktop {
                 };
                 let sym_slot = |sym: &'static str, sz: f32, col_hex: u32| -> AnyElement {
                     row()
-                        .size(px(20.))
+                        .size(px(16.))
                         .justify_center()
                         .flex_shrink_0()
                         .child(icon(sym, sz, col_hex))
@@ -1336,26 +1336,54 @@ impl Desktop {
                             action,
                             cx,
                         ));
-                        total += 36.;
+                        total += 29.;
                     }};
                 }
 
-                // Section 1: Добавить
+                // Section 1: Добавить (exact 5 items matching official Codex Desktop 1:1)
                 children.push(add_heading(tr("Добавить"), 0.));
-                total += 28.;
+                total += 24.;
                 push_add!(
-                    Some(sym_slot("paperclip", 17., c.subtle)),
+                    Some(sym_slot("paperclip", 15., c.subtle)),
                     tr("Файлы и папки"),
                     "",
                     self.hint("Ctrl+U"),
                     |t, w, cx| t.picker(false, w, cx)
                 );
+                if let Some(app) = self.appshot.clone() {
+                    let app_icon = if let Some(rendered) = app.icon.clone() {
+                        gpui::img(rendered)
+                            .size(px(16.))
+                            .rounded(px(3.))
+                            .flex_shrink_0()
+                            .into_any_element()
+                    } else {
+                        sym_slot("monitor", 15., c.subtle)
+                    };
+                    let app_title = format!("{} {}", tr("Прикрепить"), app.name);
+                    let hwnd = app.hwnd;
+                    let name_for_file = app.name.clone();
+                    push_add!(
+                        Some(app_icon),
+                        app_title,
+                        "",
+                        "",
+                        move |t, w, cx| {
+                            if let Some(path) = appshot::capture_window(hwnd, &name_for_file) {
+                                t.attach(&[path]);
+                                t.focus_editor(w, cx);
+                            }
+                            t.menu = None;
+                            cx.notify();
+                        }
+                    );
+                }
                 if self.session.stored() {
                     let goal_active = self.chat().goal.is_some();
                     push_add!(
                         Some(sym_slot(
                             "goal-target",
-                            18.,
+                            15.5,
                             if goal_active { 0x60a5fa } else { c.subtle }
                         )),
                         tr("Цель"),
@@ -1368,7 +1396,7 @@ impl Desktop {
                 push_add!(
                     Some(sym_slot(
                         "plan-lightbulb",
-                        18.,
+                        15.5,
                         if plan_on { 0x60a5fa } else { c.subtle }
                     )),
                     tr("Режим планирования"),
@@ -1381,28 +1409,12 @@ impl Desktop {
                     |t, w, cx| t.toggle_planning(w, cx)
                 );
                 push_add!(
-                    Some(sym_slot("git-branch", 17., c.subtle)),
-                    "Cascade",
-                    tr("Автоэскалация по тесту"),
+                    Some(sym_slot("sketch-squiggle", 15.5, 0x14b885)),
+                    tr("Рисовать"),
+                    tr("Нарисовать эскиз"),
                     "",
-                    |t, w, cx| t.open_hud_solver("cascade", w, cx)
+                    |t, w, cx| t.show_modal(Modal::Sketch, w, cx)
                 );
-                push_add!(
-                    Some(sym_slot("layers", 17., c.subtle)),
-                    "Best-of-3",
-                    tr("3 попытки с выбором лучшей"),
-                    "",
-                    |t, w, cx| t.open_hud_solver("best-of-3", w, cx)
-                );
-                if self.browser.current().is_some_and(|t| !t.url.is_empty()) {
-                    push_add!(
-                        Some(sym_slot("globe", 17., c.subtle)),
-                        tr("Добавить текущий URL"),
-                        "",
-                        "",
-                        |t, w, cx| t.attach_url(w, cx)
-                    );
-                }
 
                 // Section 2: Плагины
                 let mut ordered_plugins: Vec<_> = self
@@ -1437,8 +1449,8 @@ impl Desktop {
                     })
                     .collect();
                 if !ordered_plugins.is_empty() || !extra_servers.is_empty() {
-                    children.push(add_heading(tr("Плагины"), 10.));
-                    total += 38.;
+                    children.push(add_heading(tr("Плагины"), 6.));
+                    total += 30.;
                     for plug in ordered_plugins {
                         let pname = plug.name.clone();
                         let ppath = plug.path.clone();
@@ -1447,7 +1459,7 @@ impl Desktop {
                             &plug.name,
                             plug.icon_path.as_deref(),
                             plug.brand_color,
-                            20.,
+                            16.,
                             scale,
                             c.subtle,
                         );
@@ -1468,7 +1480,7 @@ impl Desktop {
                             format!("MCP · {} tools", srv.tools.len())
                         };
                         push_add!(
-                            Some(sym_slot("mcp-badge", 18.5, 0xe08b26)),
+                            Some(sym_slot("mcp-badge", 15.5, 0xe08b26)),
                             srv.name,
                             desc,
                             "",
@@ -1479,8 +1491,8 @@ impl Desktop {
 
                 // Section 3: Агенты (custom agents from ~/.codex/agents/*.toml, icon-free like original)
                 if !self.session.extensions.agents.is_empty() {
-                    children.push(add_heading(tr("Агенты"), 10.));
-                    total += 38.;
+                    children.push(add_heading(tr("Агенты"), 6.));
+                    total += 30.;
                     for agent in &self.session.extensions.agents {
                         let aid = agent.id.clone();
                         push_add!(
@@ -1494,8 +1506,8 @@ impl Desktop {
                 }
 
                 // Section 4: Файлы и чаты
-                children.push(add_heading(tr("Файлы и чаты"), 10.));
-                total += 38.;
+                children.push(add_heading(tr("Файлы и чаты"), 6.));
+                total += 30.;
                 let num = children.len();
                 let index = self.menu_keys.callbacks.borrow().len();
                 let search_action: MenuAction =
@@ -1511,19 +1523,46 @@ impl Desktop {
                     })
                     .when(selected, |s| s.bg(row_hover))
                     .w_full()
-                    .h(px(34.))
-                    .px(px(10.))
+                    .h(px(29.))
+                    .px(px(8.))
                     .flex_shrink_0()
-                    .rounded(px(10.))
+                    .rounded(px(8.))
                     .hover(move |s| s.bg(row_hover))
                     .child(
                         label(tr("Введите запрос для поиска файлов или чатов"))
-                            .text_size(px(13.))
+                            .text_size(px(12.5))
                             .text_color(rgb(c.muted)),
                     )
                     .into_any_element(),
                 );
-                total += 34.;
+                total += 29.;
+
+                // Section 5: Режимы (Megabuild solvers + active browser URL, placed below so top viewport stays 1:1)
+                children.push(add_heading(tr("Режимы"), 6.));
+                total += 30.;
+                push_add!(
+                    Some(sym_slot("git-branch", 15., c.subtle)),
+                    "Cascade",
+                    tr("Автоэскалация по тесту"),
+                    "",
+                    |t, w, cx| t.open_hud_solver("cascade", w, cx)
+                );
+                push_add!(
+                    Some(sym_slot("layers", 15., c.subtle)),
+                    "Best-of-3",
+                    tr("3 попытки с выбором лучшей"),
+                    "",
+                    |t, w, cx| t.open_hud_solver("best-of-3", w, cx)
+                );
+                if self.browser.current().is_some_and(|t| !t.url.is_empty()) {
+                    push_add!(
+                        Some(sym_slot("globe", 15., c.subtle)),
+                        tr("Добавить текущий URL"),
+                        "",
+                        "",
+                        |t, w, cx| t.attach_url(w, cx)
+                    );
+                }
             }
             Menu::Location => {
                 heading!(tr("Where should this chat run?"));
@@ -2048,8 +2087,7 @@ impl Desktop {
                 .then(|| self.composer_access_bounds.get())
                 .flatten()
         }) {
-            let cap = if menu == Menu::Add { 400. } else { 320. };
-            total.min(cap).min((f32::from(anchor.top()) - 14.).max(0.))
+            total.min(320.).min((f32::from(anchor.top()) - 14.).max(0.))
         } else {
             total.min(height - 26.)
         };
@@ -2085,11 +2123,11 @@ impl Desktop {
             })
             .w(px(menu_w))
             .max_h(px(max_h))
-            .rounded(px(if is_add { 18. } else { 14. }))
+            .rounded(px(if is_add { 16. } else { 14. }))
             .border_1()
             .border_color(pop_border)
             .bg(rgb(if is_add { add_bg } else { c.pop }))
-            .p(px(if is_add { 7. } else { 5. }))
+            .p(px(if is_add { 6. } else { 5. }))
             .shadow_lg()
             .text_size(px(13.4))
             .text_color(rgb(c.fg))
@@ -2110,7 +2148,7 @@ impl Desktop {
                 cx.notify()
             }));
         if is_add {
-            let inner_h = (max_h - 14.).max(40.);
+            let inner_h = (max_h - 12.).max(40.);
             let show_fade =
                 self.menu_keys.scroll.max_offset().y + self.menu_keys.scroll.offset().y > px(4.)
                     || total > max_h + 4.;

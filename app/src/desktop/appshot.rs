@@ -1,0 +1,630 @@
+//! Active background window discovery and live appshot capture (`Attach <App>`),
+//! matching official Codex Desktop's `+` menu appshot action.
+use gpui::RenderImage;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+#[derive(Clone)]
+pub(super) struct AppshotTarget {
+    pub hwnd: isize,
+    pub name: String,
+    pub icon: Option<Arc<RenderImage>>,
+}
+
+/// Friendly app display name matching official Codex's `Attach {appName}` behavior:
+/// Explorer folder windows keep their folder title (e.g. `Windows Software Development Kit`),
+/// while apps use their clean brand/product name (e.g. `Antigravity`, `Visual Studio Code`).
+pub(crate) fn friendly_app_name(exe_stem: &str, title: &str) -> String {
+    let lower = exe_stem.to_ascii_lowercase();
+    match lower.as_str() {
+        "explorer" => {
+            let trimmed = title.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+            "File Explorer".to_owned()
+        }
+        "antigravity" => "Antigravity".to_owned(),
+        "code" => "Visual Studio Code".to_owned(),
+        "code - insiders" => "VS Code Insiders".to_owned(),
+        "chrome" => "Google Chrome".to_owned(),
+        "msedge" => "Microsoft Edge".to_owned(),
+        "firefox" => "Firefox".to_owned(),
+        "brave" => "Brave".to_owned(),
+        "discord" => "Discord".to_owned(),
+        "telegram" => "Telegram".to_owned(),
+        "windowsterminal" => "Terminal".to_owned(),
+        "notepad" => "Notepad".to_owned(),
+        "devenv" => "Visual Studio".to_owned(),
+        "cursor" => "Cursor".to_owned(),
+        "windsurf" => "Windsurf".to_owned(),
+        "obsidian" => "Obsidian".to_owned(),
+        "figma" => "Figma".to_owned(),
+        "slack" => "Slack".to_owned(),
+        _ => {
+            if !exe_stem.is_empty() {
+                let mut chars = exe_stem.chars();
+                match chars.next() {
+                    Some(first) => first.to_uppercase().to_string() + chars.as_str(),
+                    None => title.trim().to_owned(),
+                }
+            } else {
+                title.trim().to_owned()
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    struct BitmapInfoHeader {
+        bi_size: u32,
+        bi_width: i32,
+        bi_height: i32,
+        bi_planes: u16,
+        bi_bit_count: u16,
+        bi_compression: u32,
+        bi_size_image: u32,
+        bi_x_pels_per_meter: i32,
+        bi_y_pels_per_meter: i32,
+        bi_clr_used: u32,
+        bi_clr_important: u32,
+    }
+
+    #[repr(C)]
+    struct BitmapInfo {
+        bmi_header: BitmapInfoHeader,
+        bmi_colors: [u32; 1],
+    }
+
+    #[repr(C)]
+    struct ShFileInfoW {
+        hicon: isize,
+        i_icon: i32,
+        dw_attributes: u32,
+        sz_display_name: [u16; 260],
+        sz_type_name: [u16; 80],
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumWindows(
+            cb: unsafe extern "system" fn(isize, isize) -> i32,
+            lparam: isize,
+        ) -> i32;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn IsIconic(hwnd: isize) -> i32;
+        fn GetWindow(hwnd: isize, cmd: u32) -> isize;
+        fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
+        fn GetWindowTextLengthW(hwnd: isize) -> i32;
+        fn GetWindowTextW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
+        fn GetClassNameW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
+        fn GetWindowRect(hwnd: isize, rect: *mut Rect) -> i32;
+        fn GetWindowThreadProcessId(hwnd: isize, pid: *mut u32) -> u32;
+        fn SendMessageTimeoutW(
+            hwnd: isize,
+            msg: u32,
+            wparam: usize,
+            lparam: isize,
+            flags: u32,
+            timeout_ms: u32,
+            result: *mut usize,
+        ) -> isize;
+        fn GetClassLongPtrW(hwnd: isize, index: i32) -> usize;
+        fn DrawIconEx(
+            hdc: isize,
+            x: i32,
+            y: i32,
+            hicon: isize,
+            cx: i32,
+            cy: i32,
+            step: u32,
+            brush: isize,
+            flags: u32,
+        ) -> i32;
+        fn DestroyIcon(hicon: isize) -> i32;
+        fn PrintWindow(hwnd: isize, hdc: isize, flags: u32) -> i32;
+        fn GetDC(hwnd: isize) -> isize;
+        fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+    }
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmGetWindowAttribute(hwnd: isize, attr: u32, pv: *mut c_void, cb: u32) -> i32;
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+        fn QueryFullProcessImageNameW(
+            proc: isize,
+            flags: u32,
+            buf: *mut u16,
+            size: *mut u32,
+        ) -> i32;
+        fn CloseHandle(handle: isize) -> i32;
+    }
+
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SHGetFileInfoW(
+            path: *const u16,
+            attr: u32,
+            info: *mut ShFileInfoW,
+            cb: u32,
+            flags: u32,
+        ) -> usize;
+    }
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn CreateCompatibleDC(hdc: isize) -> isize;
+        fn DeleteDC(hdc: isize) -> i32;
+        fn CreateDIBSection(
+            hdc: isize,
+            pbmi: *const BitmapInfo,
+            usage: u32,
+            bits: *mut *mut c_void,
+            hsection: isize,
+            offset: u32,
+        ) -> isize;
+        fn SelectObject(hdc: isize, obj: isize) -> isize;
+        fn DeleteObject(obj: isize) -> i32;
+        fn BitBlt(
+            dst: isize,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            src: isize,
+            sx: i32,
+            sy: i32,
+            rop: u32,
+        ) -> i32;
+    }
+
+    struct SearchState {
+        own_pid: u32,
+        found: Option<(isize, String, String, String)>, // hwnd, title, exe_path, exe_stem
+    }
+
+    fn read_window_text(hwnd: isize) -> String {
+        let len = unsafe { GetWindowTextLengthW(hwnd) };
+        if len <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; (len as usize).min(512) + 1];
+        let copied = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if copied <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..copied as usize])
+    }
+
+    fn read_class_name(hwnd: isize) -> String {
+        let mut buf = [0u16; 128];
+        let copied = unsafe { GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if copied <= 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..copied as usize])
+    }
+
+    fn read_process_path(pid: u32) -> String {
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle == 0 {
+            return String::new();
+        }
+        let mut buf = [0u16; 520];
+        let mut size = buf.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut size) };
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        if ok == 0 || size == 0 {
+            return String::new();
+        }
+        String::from_utf16_lossy(&buf[..size as usize])
+    }
+
+    unsafe extern "system" fn enum_proc(hwnd: isize, lparam: isize) -> i32 {
+        const GW_OWNER: u32 = 4;
+        const GWL_EXSTYLE: i32 = -20;
+        const WS_EX_TOOLWINDOW: i32 = 0x0000_0080;
+        const WS_EX_NOACTIVATE: i32 = 0x0800_0000;
+        const DWMWA_CLOAKED: u32 = 14;
+
+        let state = unsafe { &mut *(lparam as *mut SearchState) };
+        if unsafe { IsWindowVisible(hwnd) } == 0 || unsafe { IsIconic(hwnd) } != 0 {
+            return 1;
+        }
+        if unsafe { GetWindow(hwnd, GW_OWNER) } != 0 {
+            return 1;
+        }
+        let ex_style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) };
+        if (ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0 {
+            return 1;
+        }
+        let mut cloaked: u32 = 0;
+        let hr = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                (&raw mut cloaked).cast::<c_void>(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        if hr == 0 && cloaked != 0 {
+            return 1;
+        }
+        let mut rect = Rect::default();
+        if unsafe { GetWindowRect(hwnd, &raw mut rect) } == 0
+            || (rect.right - rect.left) < 120
+            || (rect.bottom - rect.top) < 80
+        {
+            return 1;
+        }
+        let mut pid: u32 = 0;
+        unsafe {
+            let _ = GetWindowThreadProcessId(hwnd, &raw mut pid);
+        }
+        if pid == 0 || pid == state.own_pid {
+            return 1;
+        }
+        let class = read_class_name(hwnd);
+        if matches!(
+            class.as_str(),
+            "Progman"
+                | "WorkerW"
+                | "Shell_TrayWnd"
+                | "Shell_SecondaryTrayWnd"
+                | "Windows.UI.Core.CoreWindow"
+                | "ForegroundStaging"
+                | "MultitaskingViewFrame"
+                | "NarratorHelperWindow"
+        ) {
+            return 1;
+        }
+        let title = read_window_text(hwnd);
+        if title.trim().is_empty() {
+            return 1;
+        }
+        let exe_path = read_process_path(pid);
+        let exe_stem = Path::new(&exe_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_owned();
+        let lower_stem = exe_stem.to_ascii_lowercase();
+        if matches!(
+            lower_stem.as_str(),
+            "codex" | "codex-rust" | "codex rust" | "textinputhost" | "shellexperiencehost" | "searchhost"
+        ) {
+            return 1;
+        }
+        state.found = Some((hwnd, title, exe_path, exe_stem));
+        0
+    }
+
+    fn render_hicon_bgra(hicon: isize, size: u32) -> Option<image::RgbaImage> {
+        let size = size.clamp(16, 64) as i32;
+        let draw_on = |fill_byte: u8| -> Option<Vec<u8>> {
+            let screen = unsafe { GetDC(0) };
+            let dc = unsafe { CreateCompatibleDC(screen) };
+            if screen != 0 {
+                unsafe {
+                    let _ = ReleaseDC(0, screen);
+                }
+            }
+            if dc == 0 {
+                return None;
+            }
+            let bmi = BitmapInfo {
+                bmi_header: BitmapInfoHeader {
+                    bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                    bi_width: size,
+                    bi_height: -size,
+                    bi_planes: 1,
+                    bi_bit_count: 32,
+                    bi_compression: 0,
+                    bi_size_image: 0,
+                    bi_x_pels_per_meter: 0,
+                    bi_y_pels_per_meter: 0,
+                    bi_clr_used: 0,
+                    bi_clr_important: 0,
+                },
+                bmi_colors: [0],
+            };
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let bmp = unsafe {
+                CreateDIBSection(dc, &raw const bmi, 0, &raw mut bits, 0, 0)
+            };
+            if bmp == 0 || bits.is_null() {
+                unsafe {
+                    let _ = DeleteDC(dc);
+                }
+                return None;
+            }
+            let old = unsafe { SelectObject(dc, bmp) };
+            let byte_len = (size * size * 4) as usize;
+            unsafe {
+                std::ptr::write_bytes(bits.cast::<u8>(), fill_byte, byte_len);
+                let _ = DrawIconEx(dc, 0, 0, hicon, size, size, 0, 0, 3);
+            }
+            let out = unsafe { std::slice::from_raw_parts(bits.cast::<u8>(), byte_len) }.to_vec();
+            unsafe {
+                let _ = SelectObject(dc, old);
+                let _ = DeleteObject(bmp);
+                let _ = DeleteDC(dc);
+            }
+            Some(out)
+        };
+        let black = draw_on(0)?;
+        let (black_px, _) = black.as_chunks::<4>();
+        let has_alpha = black_px.iter().any(|px| px[3] > 0);
+        let mut rgba = image::RgbaImage::new(size as u32, size as u32);
+        if has_alpha {
+            // Convert premultiplied BGRA into straight RGBA so `downscale_premultiplied_bgra`
+            // or GPUI's straight BGRA pipeline stays halo-free.
+            for (i, px) in black_px.iter().enumerate() {
+                let x = (i as u32) % (size as u32);
+                let y = (i as u32) / (size as u32);
+                let a = px[3];
+                let (b, g, r) = if a > 0 {
+                    let af = a as f32 / 255.0;
+                    (
+                        ((px[0] as f32 / af).round().clamp(0.0, 255.0)) as u8,
+                        ((px[1] as f32 / af).round().clamp(0.0, 255.0)) as u8,
+                        ((px[2] as f32 / af).round().clamp(0.0, 255.0)) as u8,
+                    )
+                } else {
+                    (0, 0, 0)
+                };
+                // Store straight BGRA directly for GPUI RenderImage.
+                rgba.put_pixel(x, y, image::Rgba([b, g, r, a]));
+            }
+        } else {
+            let white = draw_on(255)?;
+            let (white_px, _) = white.as_chunks::<4>();
+            let mut any_visible = false;
+            for (i, (pb, pw)) in black_px.iter().zip(white_px.iter()).enumerate() {
+                let x = (i as u32) % (size as u32);
+                let y = (i as u32) / (size as u32);
+                let a = 255u8.saturating_sub(pw[0].saturating_sub(pb[0]));
+                if a > 0 {
+                    any_visible = true;
+                }
+                rgba.put_pixel(x, y, image::Rgba([pb[0], pb[1], pb[2], a]));
+            }
+            if !any_visible {
+                return None;
+            }
+        }
+        Some(rgba)
+    }
+
+    fn extract_window_icon(hwnd: isize, exe_path: &str, device_px: u32) -> Option<Arc<RenderImage>> {
+        const WM_GETICON: u32 = 0x007F;
+        const SMTO_ABORTIFHUNG: u32 = 2;
+        const GCLP_HICONSM: i32 = -34;
+        const GCLP_HICON: i32 = -14;
+        const SHGFI_ICON: u32 = 0x0000_0100;
+
+        let mut hicon: isize = 0;
+        let mut owned = false;
+        for kind in [2usize, 0, 1] {
+            let mut res: usize = 0;
+            let ok = unsafe {
+                SendMessageTimeoutW(hwnd, WM_GETICON, kind, 0, SMTO_ABORTIFHUNG, 40, &raw mut res)
+            };
+            if ok != 0 && res != 0 {
+                hicon = res as isize;
+                break;
+            }
+        }
+        if hicon == 0 {
+            let h = unsafe { GetClassLongPtrW(hwnd, GCLP_HICONSM) };
+            if h != 0 {
+                hicon = h as isize;
+            }
+        }
+        if hicon == 0 {
+            let h = unsafe { GetClassLongPtrW(hwnd, GCLP_HICON) };
+            if h != 0 {
+                hicon = h as isize;
+            }
+        }
+        if hicon == 0 && !exe_path.is_empty() {
+            let wide: Vec<u16> = exe_path.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut info = ShFileInfoW {
+                hicon: 0,
+                i_icon: 0,
+                dw_attributes: 0,
+                sz_display_name: [0; 260],
+                sz_type_name: [0; 80],
+            };
+            let ok = unsafe {
+                SHGetFileInfoW(
+                    wide.as_ptr(),
+                    0,
+                    &raw mut info,
+                    std::mem::size_of::<ShFileInfoW>() as u32,
+                    SHGFI_ICON,
+                )
+            };
+            if ok != 0 && info.hicon != 0 {
+                hicon = info.hicon;
+                owned = true;
+            }
+        }
+        if hicon == 0 {
+            return None;
+        }
+        let img = render_hicon_bgra(hicon, device_px.clamp(16, 48));
+        if owned {
+            unsafe {
+                let _ = DestroyIcon(hicon);
+            }
+        }
+        img.map(|frame| Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
+    }
+
+    pub(super) fn detect_target(device_px: u32) -> Option<AppshotTarget> {
+        let mut state = SearchState {
+            own_pid: std::process::id(),
+            found: None,
+        };
+        unsafe {
+            let _ = EnumWindows(enum_proc, (&raw mut state) as isize);
+        }
+        let (hwnd, title, exe_path, exe_stem) = state.found?;
+        let name = friendly_app_name(&exe_stem, &title);
+        let icon = extract_window_icon(hwnd, &exe_path, device_px);
+        Some(AppshotTarget { hwnd, name, icon })
+    }
+
+    pub(super) fn capture_window(hwnd: isize, name: &str) -> Option<PathBuf> {
+        const PW_RENDERFULLCONTENT: u32 = 2;
+        const SRCCOPY: u32 = 0x00CC_0020;
+
+        let mut rect = Rect::default();
+        if unsafe { GetWindowRect(hwnd, &raw mut rect) } == 0 {
+            return None;
+        }
+        let w = (rect.right - rect.left).clamp(1, 7680);
+        let h = (rect.bottom - rect.top).clamp(1, 4320);
+        let screen = unsafe { GetDC(0) };
+        let mem = unsafe { CreateCompatibleDC(screen) };
+        if mem == 0 {
+            if screen != 0 {
+                unsafe {
+                    let _ = ReleaseDC(0, screen);
+                }
+            }
+            return None;
+        }
+        let bmi = BitmapInfo {
+            bmi_header: BitmapInfoHeader {
+                bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                bi_width: w,
+                bi_height: -h,
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: 0,
+                bi_size_image: 0,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            },
+            bmi_colors: [0],
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let bmp = unsafe { CreateDIBSection(mem, &raw const bmi, 0, &raw mut bits, 0, 0) };
+        if bmp == 0 || bits.is_null() {
+            unsafe {
+                let _ = DeleteDC(mem);
+                if screen != 0 {
+                    let _ = ReleaseDC(0, screen);
+                }
+            }
+            return None;
+        }
+        let old = unsafe { SelectObject(mem, bmp) };
+        let mut ok = unsafe { PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT) } != 0;
+        if !ok {
+            ok = unsafe { PrintWindow(hwnd, mem, 0) } != 0;
+        }
+        if !ok && screen != 0 {
+            ok = unsafe { BitBlt(mem, 0, 0, w, h, screen, rect.left, rect.top, SRCCOPY) } != 0;
+        }
+        let byte_len = (w as usize) * (h as usize) * 4;
+        let raw = if ok {
+            Some(unsafe { std::slice::from_raw_parts(bits.cast::<u8>(), byte_len) }.to_vec())
+        } else {
+            None
+        };
+        unsafe {
+            let _ = SelectObject(mem, old);
+            let _ = DeleteObject(bmp);
+            let _ = DeleteDC(mem);
+            if screen != 0 {
+                let _ = ReleaseDC(0, screen);
+            }
+        }
+        let bgra = raw?;
+        let mut rgba = image::RgbaImage::new(w as u32, h as u32);
+        for (i, px) in bgra.as_chunks::<4>().0.iter().enumerate() {
+            let x = (i as u32) % (w as u32);
+            let y = (i as u32) / (w as u32);
+            rgba.put_pixel(x, y, image::Rgba([px[2], px[1], px[0], 255]));
+        }
+        let slug: String = name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+            .take(28)
+            .collect();
+        let slug = slug.trim_matches('-');
+        let slug = if slug.is_empty() { "window" } else { slug };
+        let ts = chrono::Local::now().format("%Y%m%d-%H%M%S");
+        let path = std::env::temp_dir().join(format!("codex-appshot-{slug}-{ts}.png"));
+        rgba.save(&path).ok()?;
+        Some(path)
+    }
+}
+
+pub(super) fn detect_target(device_px: u32) -> Option<AppshotTarget> {
+    #[cfg(windows)]
+    {
+        win::detect_target(device_px)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = device_px;
+        None
+    }
+}
+
+pub(super) fn capture_window(hwnd: isize, name: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        win::capture_window(hwnd, name)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hwnd, name);
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::friendly_app_name;
+
+    #[test]
+    fn maps_friendly_app_names_for_attach_menu() {
+        assert_eq!(friendly_app_name("Antigravity", "Antigravity - CodexRust"), "Antigravity");
+        assert_eq!(
+            friendly_app_name("explorer", "Windows Software Development Kit"),
+            "Windows Software Development Kit"
+        );
+        assert_eq!(friendly_app_name("Code", "menus.rs - Visual Studio Code"), "Visual Studio Code");
+        assert_eq!(friendly_app_name("customapp", "Window"), "Customapp");
+    }
+}

@@ -1235,7 +1235,7 @@ pub(super) fn plugin_icon_element(
     if name.eq_ignore_ascii_case("visualize") {
         return gpui::img(crate::assets::visualize_icon_image(device_px))
             .size(px(size_px))
-            .rounded(px(4.))
+            .rounded(px(3.))
             .flex_shrink_0()
             .into_any_element();
     }
@@ -1244,7 +1244,7 @@ pub(super) fn plugin_icon_element(
     {
         return gpui::img(rendered)
             .size(px(size_px))
-            .rounded(px(4.))
+            .rounded(px(3.))
             .flex_shrink_0()
             .into_any_element();
     }

@@ -454,22 +454,22 @@ impl Desktop {
         let matches = self.candidates();
         let new = self.session.is_new() && !self.chat().busy();
         let h = if new {
-            (self.last_bounds.1 * 0.5 - 102.).clamp(76., 360.)
+            (self.last_bounds.1 * 0.5 - 102.).clamp(76., 320.)
         } else {
-            (self.last_bounds.1 - 220.).clamp(76., 400.)
+            (self.last_bounds.1 - 220.).clamp(76., 320.)
         };
         let mut box_ = col()
             .id("typeahead")
             .absolute()
             .left_0()
             .bottom(relative(1.))
-            .mb(px(6.))
+            .mb(px(5.))
             .w(px(width))
             .max_h(px(h))
             .occlude()
             .shadow_lg()
-            .p(px(7.))
-            .rounded(px(18.))
+            .p(px(6.))
+            .rounded(px(16.))
             .bg(rgb(pop_bg))
             .border_1()
             .border_color(pop_border)
@@ -496,14 +496,14 @@ impl Desktop {
                 } else {
                     tr("Ничего не найдено")
                 })
-                .p(px(10.))
+                .p(px(8.))
                 .text_color(rgb(c.muted)),
             );
         } else {
             let match_count = matches.len();
             let mut list = col()
                 .id("suggestions")
-                .max_h(px(h - 14.))
+                .max_h(px(h - 12.))
                 .w_full()
                 .pr(px(6.))
                 .overflow_y_scroll()
@@ -518,10 +518,10 @@ impl Desktop {
                 })
                 .w_full()
                 .flex_shrink_0()
-                .h(px(36.))
-                .rounded(px(10.))
-                .gap(px(10.))
-                .px(px(10.))
+                .h(px(29.))
+                .rounded(px(8.))
+                .gap(px(8.))
+                .px(px(8.))
                 .when(i == selected, |s| s.bg(row_hover))
                 .hover(move |s| s.bg(row_hover));
                 if let Some((pname, ipath, color)) = item.plugin_icon {
@@ -529,23 +529,23 @@ impl Desktop {
                         &pname,
                         ipath.as_deref(),
                         color,
-                        20.,
+                        16.,
                         scale,
                         c.muted,
                     ));
                 } else if let Some(sym) = item.icon {
                     entry = entry.child(
                         row()
-                            .size(px(20.))
+                            .size(px(16.))
                             .justify_center()
                             .flex_shrink_0()
-                            .child(icon(sym, 17., c.muted)),
+                            .child(icon(sym, 15., c.muted)),
                     );
                 }
                 entry = entry
                     .child(
                         label(item.label)
-                            .text_size(px(13.5))
+                            .text_size(px(13.))
                             .text_color(rgb(c.fg))
                             .when(item.detail.is_empty(), |s| s.flex_1()),
                     )
@@ -553,7 +553,7 @@ impl Desktop {
                         s.child(
                             label(item.detail)
                                 .flex_1()
-                                .text_size(px(13.))
+                                .text_size(px(12.5))
                                 .text_color(rgb(c.muted)),
                         )
                     })
@@ -561,13 +561,13 @@ impl Desktop {
                         s.child(
                             label(item.right)
                                 .flex_shrink_0()
-                                .text_size(px(12.5))
+                                .text_size(px(12.))
                                 .text_color(rgb(c.muted)),
                         )
                     });
                 list = list.child(entry);
             }
-            let show_fade = (match_count as f32 * 36.) > (h - 18.);
+            let show_fade = (match_count as f32 * 29.) > (h - 16.);
             box_ = box_.child(
                 div()
                     .relative()

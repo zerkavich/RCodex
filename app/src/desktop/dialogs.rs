@@ -50,6 +50,10 @@ impl Desktop {
                 self.session.get_goal();
                 ""
             }
+            Modal::Sketch => {
+                self.sketch.reset();
+                ""
+            }
             Modal::EditGoal => {
                 initial = self
                     .chat()
@@ -652,6 +656,7 @@ impl Desktop {
             Modal::Close => tr("Close Codex Rust?"),
             Modal::ConfirmArchive => tr("Archive chat?"),
             Modal::MessageDetails => tr("Request details"),
+            Modal::Sketch => tr("Рисовать"),
         };
         let has_list = matches!(
             m,
@@ -681,6 +686,8 @@ impl Desktop {
             );
         let ww = (width - 32.).min(if m == Modal::Image {
             908.
+        } else if m == Modal::Sketch {
+            580.
         } else if wide {
             560.
         } else {
@@ -967,6 +974,7 @@ impl Desktop {
                 Modal::EditBookmark => card = card.child(self.bookmark_form(c, cx)),
                 Modal::Implement => card = card.child(self.plan_view(c, cx)),
                 Modal::Goal => card = card.child(self.goal_view(cx)),
+                Modal::Sketch => card = card.child(self.sketch_view(c, cx)),
                 Modal::BrowserExcerpt => {
                     card = card
                         .child(

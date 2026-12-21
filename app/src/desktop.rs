@@ -27,6 +27,7 @@ mod agents;
 mod animation;
 mod annotations;
 mod approvals;
+mod appshot;
 mod async_questions;
 mod attention;
 mod bookmarks;
@@ -67,6 +68,7 @@ mod reasoning_picker;
 mod queue;
 mod resources;
 mod review;
+mod sketch;
 mod revise;
 #[cfg(debug_assertions)]
 mod runtime_checks;
@@ -192,6 +194,7 @@ enum Modal {
     StartReview,
     DiscardFile,
     MessageDetails,
+    Sketch,
 }
 #[derive(PartialEq, Eq, Copy, Clone, Debug)]
 enum WorkspaceTab {
@@ -709,6 +712,8 @@ pub struct Desktop {
     login_waiting: bool,
     force_close: bool,
     dictation: dictation::Dictation,
+    appshot: Option<appshot::AppshotTarget>,
+    sketch: sketch::SketchPad,
 }
 impl Desktop {
     pub fn new(window: &mut Win, cx: &mut Cx, profile: crate::transport::Profile) -> Self {
@@ -838,6 +843,8 @@ impl Desktop {
             gallery: Default::default(),
             term_tools: terminal_tools::Tools::new(window, cx),
             fonts: fonts::Picker::new(window, cx),
+            appshot: None,
+            sketch: Default::default(),
             files: Default::default(),
             project_editor: Default::default(),
             reveal: Default::default(),

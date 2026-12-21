@@ -241,6 +241,9 @@ fn drawing(name: &str) -> Option<&'static str> {
         "goal-target" => {
             r#"<circle cx="12" cy="12" r="8.6" stroke-dasharray="3.2 2.4" stroke-width="1.55"/><circle cx="12" cy="12" r="4.6" stroke-width="1.55"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><path d="M16.2 7.8 19.6 4.4M16.8 4.4h2.8v2.8" stroke-width="1.5"/>"#
         }
+        "sketch-squiggle" => {
+            r#"<path d="M3.2 14.4c1.3-4.6 3.5-8.9 5.5-8.6 2 .3-.2 7.6 1.5 9.1 1.7 1.5 4.8-6.4 6.6-5.7 1.8.7-.6 6.8 1.4 7.3 1.2.3 2.1-1.3 2.8-2.8" stroke-width="2.05"/>"#
+        }
         "skill-cube" => {
             r#"<path d="M12 2.8 4.2 7.3v9.4L12 21.2l7.8-4.5V7.3L12 2.8ZM4.2 7.3 12 11.8l7.8-4.5M12 11.8v9.4" stroke-width="1.55"/>"#
         }

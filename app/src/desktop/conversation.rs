@@ -1806,6 +1806,10 @@ impl Desktop {
                         cx.stop_propagation();
                         t.click_xy = (e.position().x.into(), e.position().y.into());
                         let opening = t.menu != Some(Menu::Add);
+                        if opening && !t.session.client.is_fixture() {
+                            let icon_px = (16. * t.last_scale.max(1.)).round().clamp(16., 48.) as u32;
+                            t.appshot = appshot::detect_target(icon_px);
+                        }
                         t.popup(Menu::Add);
                         if opening && !t.session.client.is_fixture() {
                             if t.session.plugins.is_empty()
