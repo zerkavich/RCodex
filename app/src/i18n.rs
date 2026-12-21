@@ -1643,6 +1643,8 @@ const TEXT: &[(&str, &str)] = &[
     ("Нарисовать эскиз", "Draw a sketch"),
     ("Прикрепить эскиз", "Attach sketch"),
     ("Режимы", "Modes"),
+    ("Папка", "Folder"),
+    ("Файл", "File"),
     ("Использовать плагин", "Use plugin"),
     ("Инструкции", "Instructions"),
     ("Загрузка инструкций…", "Loading instructions…"),

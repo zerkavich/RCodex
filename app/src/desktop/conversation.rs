@@ -1605,10 +1605,109 @@ impl Desktop {
             .child(actions)
             .mb(px(if is_user { 17.29 } else { 6. }))
     }
+}
 
+fn format_bytes_short(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * 1024;
+    if bytes >= MB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{} KB", (bytes + KB / 2) / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn preview_caption(path: &str) -> Option<String> {
+    let stem = Path::new(path).file_stem()?.to_str()?;
+    if let Some(rest) = stem.strip_prefix("codex-appshot-") {
+        // Format: codex-appshot-<slug>-YYYYMMDD-HHMMSS
+        let parts: Vec<&str> = rest.split('-').collect();
+        let slug = if parts.len() >= 3 {
+            parts[..parts.len() - 2].join(" ")
+        } else {
+            rest.to_owned()
+        };
+        let nice = crate::session::extensions::humanize_slug(&slug);
+        if !nice.is_empty() {
+            return Some(nice);
+        }
+    }
+    if stem.starts_with("codex-sketch-") {
+        return Some(tr("Рисовать").to_owned());
+    }
+    None
+}
+
+fn file_badge_style(path: &str, light: bool) -> (Option<String>, &'static str, u32, u32) {
+    if Path::new(path).is_dir() {
+        return (
+            None,
+            "folder",
+            if light { 0xd97706 } else { 0xf59e0b },
+            if light { 0xf59e0b24 } else { 0xf59e0b28 },
+        );
+    }
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let tag = (!ext.is_empty() && ext.len() <= 4).then(|| ext.to_ascii_uppercase());
+    match ext.as_str() {
+        "pdf" => (
+            Some("PDF".into()),
+            "file-text",
+            if light { 0xdc2626 } else { 0xf87171 },
+            if light { 0xef444420 } else { 0xef444428 },
+        ),
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "c" | "cpp" | "h" | "hpp" | "cs"
+        | "java" | "kt" | "swift" | "sh" | "ps1" => (
+            tag,
+            "file-code",
+            if light { 0x2563eb } else { 0x60a5fa },
+            if light { 0x3b82f620 } else { 0x3b82f626 },
+        ),
+        "json" | "toml" | "yaml" | "yml" | "xml" | "ini" | "env" => (
+            tag,
+            "braces",
+            if light { 0xd97706 } else { 0xfbbf24 },
+            if light { 0xf59e0b20 } else { 0xf59e0b26 },
+        ),
+        "md" | "txt" | "doc" | "docx" | "rtf" | "odt" => (
+            tag,
+            "file-text",
+            if light { 0x7c3aed } else { 0xa78bfa },
+            if light { 0x8b5cf620 } else { 0x8b5cf626 },
+        ),
+        "csv" | "xls" | "xlsx" => (
+            tag,
+            "table",
+            if light { 0x059669 } else { 0x34d399 },
+            if light { 0x10b98120 } else { 0x10b98126 },
+        ),
+        "zip" | "7z" | "rar" | "tar" | "gz" => (
+            tag,
+            "archive",
+            if light { 0xea580c } else { 0xfb923c },
+            if light { 0xf9731620 } else { 0xf9731626 },
+        ),
+        _ => (
+            tag,
+            "file-text",
+            if light { 0x52525b } else { 0xa1a1aa },
+            if light { 0x00000010 } else { 0xffffff14 },
+        ),
+    }
+}
+
+impl Desktop {
     fn composer(&self, width: f32, w: &Win, cx: &mut Cx) -> Div {
         let c = self.colors();
+        let light = self.prefs().light;
         let z = self.prefs().zoom;
+        let scale = self.last_scale;
         let chat = self.chat();
         let anchor = self.composer_bounds.clone();
         let mut compose = col()
@@ -1618,7 +1717,7 @@ impl Desktop {
             .bg(rgb(c.compose))
             .border_1()
             .border_color(rgb(composer_border(
-                self.prefs().light,
+                light,
                 self.editor.focus_handle(cx).is_focused(w),
             )))
             .rounded(px(20.))
@@ -1626,64 +1725,63 @@ impl Desktop {
             .pb(px(6.))
             .px(px(8.))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(self.prefs().light, |s| s.shadow_sm());
-        if chat.planning == Some(true) {
-            compose = compose.child(
-                row().w_full().pb(px(6.)).pl(px(4.)).child(
-                    tile("exit-planning", cx, |t, w, cx| t.toggle_planning(w, cx))
-                        .h(px(25.))
-                        .px(px(8.))
-                        .rounded(px(7.))
-                        .gap(px(6.))
-                        .bg(rgb(c.raised))
-                        .text_color(rgb(c.purple))
-                        .text_size(px(12.5))
-                        .hover(move |s| s.bg(rgb(c.badge)))
-                        .child(icon("list-checks", 14., c.purple))
-                        .child(tr("Plan mode"))
-                        .child(icon("x", 12., c.muted)),
-                ),
-            )
-        }
-        if !chat.draft.files.is_empty() || !chat.draft.skills.is_empty() {
+            .when(light, |s| s.shadow_sm());
+
+        // Antigravity-style left-aligned file & image preview strip
+        if !chat.draft.files.is_empty() {
+            let card_bg = if light { 0xf4f4f6 } else { 0x252426 };
+            let card_bd = rgba(if light { 0x00000016 } else { 0xffffff1a });
             let mut files = row()
                 .id("draft-files")
-                .gap(px(6.))
-                .overflow_x_scroll()
                 .w_full()
+                .justify_start()
+                .items_center()
+                .gap(px(8.))
+                .overflow_x_scroll()
                 .flex_shrink_0()
-                .pb(px(5.));
-            for (i, path) in chat.draft.files.iter().enumerate() {
-                let path = path.clone();
-                let remove = path.clone();
-                files = files.child(
-                    tile(("attachment", i), cx, move |t, w, cx| {
-                        if media::can_preview(&path) {
-                            t.show_gallery(vec![picture::Picture::Local(path.clone())], 0, w, cx)
-                        } else {
-                            t.target = path.clone();
-                            t.popup(Menu::Attachment)
-                        }
+                .px(px(4.))
+                .pb(px(8.));
+            for (i, raw_path) in chat.draft.files.iter().enumerate() {
+                let path = raw_path.clone();
+                let remove = raw_path.clone();
+                if media::can_preview(raw_path) {
+                    let caption = preview_caption(raw_path);
+                    let card_w = if caption.is_some() { 94. } else { 74. };
+                    let thumb_card = tile(("attachment", i), cx, move |t, w, cx| {
+                        t.show_gallery(vec![picture::Picture::Local(path.clone())], 0, w, cx)
                     })
+                    .relative()
                     .flex_shrink_0()
-                    .max_w(px(220.))
-                    .rounded(px(9.))
-                    .h(px(32.))
-                    .bg(rgb(c.raised))
-                    .px(px(8.))
-                    .gap(px(7.))
-                    .when(media::can_preview(&chat.draft.files[i]), |s| {
-                        s.child(
-                            img(PathBuf::from(&chat.draft.files[i]))
-                                .size(px(24.))
-                                .rounded_md()
-                                .object_fit(ObjectFit::Cover),
+                    .w(px(card_w))
+                    .h(px(54.))
+                    .rounded(px(10.))
+                    .overflow_hidden()
+                    .bg(rgb(if light { 0xeaecef } else { 0x161618 }))
+                    .border_1()
+                    .border_color(card_bd)
+                    .child(
+                        img(PathBuf::from(raw_path))
+                            .size_full()
+                            .object_fit(ObjectFit::Cover),
+                    )
+                    .when_some(caption, |card, cap| {
+                        card.child(
+                            row()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right_0()
+                                .h(px(18.))
+                                .px(px(5.))
+                                .bg(rgba(0x111113c4))
+                                .child(
+                                    label(cap)
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(0xf4f4f5)),
+                                ),
                         )
                     })
-                    .when(!media::can_preview(&chat.draft.files[i]), |s| {
-                        s.child(icon("paperclip", 13., c.muted))
-                    })
-                    .child(label(file_name(&chat.draft.files[i])).text_size(px(12.)))
                     .child(
                         tile(("drop-attachment", i), cx, move |t, _, _| {
                             t.session
@@ -1692,70 +1790,249 @@ impl Desktop {
                                 .files
                                 .retain(|item| item != &remove)
                         })
-                        .size(px(17.))
+                        .absolute()
+                        .top(px(3.))
+                        .right(px(3.))
+                        .size(px(16.))
+                        .justify_center()
+                        .rounded_full()
+                        .bg(rgba(0x18181bcc))
+                        .border_1()
+                        .border_color(rgba(0xffffff28))
+                        .hover(|s| s.bg(rgba(0x000000ee)))
+                        .child(icon("x", 9.5, 0xffffff)),
+                    );
+                    files = files.child(thumb_card);
+                } else {
+                    let (badge_tag, badge_sym, fg_hex, bg_rgba) = file_badge_style(raw_path, light);
+                    let meta_str = if Path::new(raw_path).is_dir() {
+                        tr("Папка").to_owned()
+                    } else {
+                        let ext_u = Path::new(raw_path)
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .unwrap_or_default()
+                            .to_ascii_uppercase();
+                        let size_s = std::fs::metadata(raw_path)
+                            .ok()
+                            .map(|m| format_bytes_short(m.len()))
+                            .unwrap_or_default();
+                        match (ext_u.is_empty(), size_s.is_empty()) {
+                            (false, false) => format!("{ext_u} · {size_s}"),
+                            (false, true) => ext_u,
+                            (true, false) => size_s,
+                            (true, true) => tr("Файл").to_owned(),
+                        }
+                    };
+                    let preview_tile = row()
+                        .size(px(34.))
+                        .rounded(px(8.))
+                        .bg(rgba(bg_rgba))
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(if let Some(tag) = badge_tag {
+                            div()
+                                .text_size(px(10.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(fg_hex))
+                                .child(tag)
+                                .into_any_element()
+                        } else {
+                            icon(badge_sym, 16., fg_hex).into_any_element()
+                        });
+                    let file_card = tile(("attachment", i), cx, move |t, _, _| {
+                        t.target = path.clone();
+                        t.popup(Menu::Attachment)
+                    })
+                    .flex_shrink_0()
+                    .min_w(px(148.))
+                    .max_w(px(228.))
+                    .h(px(54.))
+                    .rounded(px(10.))
+                    .bg(rgb(card_bg))
+                    .border_1()
+                    .border_color(card_bd)
+                    .px(px(8.))
+                    .gap(px(8.))
+                    .hover(move |s| s.bg(rgb(c.raised)))
+                    .child(preview_tile)
+                    .child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(1.))
+                            .child(
+                                label(file_name(raw_path))
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(c.fg)),
+                            )
+                            .child(
+                                label(meta_str)
+                                    .text_size(px(11.))
+                                    .text_color(rgb(c.muted)),
+                            ),
+                    )
+                    .child(
+                        tile(("drop-attachment", i), cx, move |t, _, _| {
+                            t.session
+                                .chat_mut()
+                                .draft
+                                .files
+                                .retain(|item| item != &remove)
+                        })
+                        .size(px(18.))
                         .flex_shrink_0()
                         .justify_center()
                         .rounded_full()
                         .hover(move |s| s.bg(rgb(c.badge)))
-                        .child(icon("x", 13., c.muted)),
-                    ),
-                )
+                        .child(icon("x", 11., c.muted)),
+                    );
+                    files = files.child(file_card);
+                }
             }
+            compose = compose.child(files)
+        }
+
+        // Inline mention tokens integrated directly with the composer input line (1:1 with official Codex)
+        let textarea_slot = div()
+            .relative()
+            .flex_1()
+            .min_w(px(140.))
+            .child(
+                self.with_file_paste(Textarea::new(&self.editor).xsmall(), cx)
+                    .appearance(false)
+                    .bordered(false)
+                    .aria_label(tr(if self.session.is_new() && !chat.busy() {
+                        "Поручите что угодно"
+                    } else {
+                        "Работайте с Codex"
+                    }))
+                    .text_size(px(14. * z))
+                    .line_height(px(21.5 * z))
+                    .pl(px(0.3))
+                    .pr(px(1.7))
+                    .pt(px(0.8))
+                    .pb(px(3.2)),
+            )
+            .children(self.prediction_view(width, c, cx));
+
+        if chat.draft.skills.is_empty() {
+            compose = compose.child(
+                div()
+                    .relative()
+                    .w_full()
+                    .min_h(px(48.))
+                    .flex_shrink_0()
+                    .child(textarea_slot),
+            );
+        } else {
+            let token_hover = rgba(if light { 0x0000000c } else { 0xffffff12 });
+            let mut input_line = row()
+                .w_full()
+                .min_h(px(48.))
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(6.))
+                .gap_y(px(2.))
+                .px(px(4.))
+                .flex_shrink_0();
             for (i, (name, path)) in chat.draft.skills.iter().enumerate() {
-                let is_plugin = path.starts_with("plugin://") || path.starts_with("app://");
-                let (chip_icon, chip_color, prefix) = if is_plugin {
-                    let tint = self
-                        .session
-                        .plugins
-                        .iter()
-                        .find(|p| p.path == *path)
-                        .and_then(|p| p.brand_color)
-                        .unwrap_or(MCP_ACCENT);
-                    (integrations::plugin_icon(name), tint, "@")
-                } else {
-                    ("blocks", c.purple, "$")
-                };
-                files = files.child(
+                let token_el = if path.starts_with("agent://") {
                     tile(("skill", i), cx, move |t, _, _| {
                         t.session.chat_mut().draft.skills.remove(i);
                     })
                     .flex_shrink_0()
-                    .rounded(px(9.))
-                    .h(px(32.))
-                    .bg(rgb(c.raised))
-                    .px(px(8.))
-                    .gap(px(7.))
-                    .child(icon(chip_icon, 13., chip_color))
-                    .child(label(format!("{prefix}{name}")).text_size(px(12.)))
-                    .child(icon("x", 13., c.muted)),
-                )
+                    .h(px(24.))
+                    .px(px(3.))
+                    .rounded(px(6.))
+                    .hover(move |s| s.bg(token_hover))
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .text_size(px(14. * z))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(c.fg))
+                            .child(format!("@{name}")),
+                    )
+                } else if path.starts_with("plugin://")
+                    || path.starts_with("app://")
+                    || path.starts_with("mcp://")
+                {
+                    let plug_meta = self
+                        .session
+                        .plugins
+                        .iter()
+                        .chain(&self.session.catalog.apps)
+                        .find(|p| p.path == *path || p.name.eq_ignore_ascii_case(name));
+                    let icon_path = plug_meta.and_then(|p| p.icon_path.as_deref());
+                    let brand = plug_meta.and_then(|p| p.brand_color);
+                    let display = integrations::localized_plugin_name(name);
+                    let txt_color = integrations::plugin_mention_color(name, brand, light);
+                    let leading = if path.starts_with("mcp://") {
+                        row()
+                            .size(px(17.))
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(icon("mcp-badge", 16., 0xe08b26))
+                            .into_any_element()
+                    } else {
+                        integrations::plugin_icon_element(
+                            name, icon_path, brand, 17., scale, c.subtle,
+                        )
+                    };
+                    tile(("skill", i), cx, move |t, _, _| {
+                        t.session.chat_mut().draft.skills.remove(i);
+                    })
+                    .flex_shrink_0()
+                    .h(px(24.))
+                    .px(px(3.))
+                    .gap(px(5.))
+                    .rounded(px(6.))
+                    .hover(move |s| s.bg(token_hover))
+                    .child(leading)
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .text_size(px(14. * z))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(txt_color))
+                            .child(display),
+                    )
+                } else {
+                    let skill_color = if light { 0x7c3aed } else { 0xa78bfa };
+                    let nice = self
+                        .session
+                        .extensions
+                        .skills
+                        .iter()
+                        .find(|sk| sk.path == *path && !sk.title.is_empty())
+                        .map(|sk| sk.title.clone())
+                        .unwrap_or_else(|| crate::session::extensions::humanize_slug(name));
+                    tile(("skill", i), cx, move |t, _, _| {
+                        t.session.chat_mut().draft.skills.remove(i);
+                    })
+                    .flex_shrink_0()
+                    .h(px(24.))
+                    .px(px(3.))
+                    .gap(px(4.))
+                    .rounded(px(6.))
+                    .hover(move |s| s.bg(token_hover))
+                    .child(icon("skill-cube", 14.5, skill_color))
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .text_size(px(14. * z))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(skill_color))
+                            .child(nice),
+                    )
+                };
+                input_line = input_line.child(token_el);
             }
-            compose = compose.child(files)
+            input_line = input_line.child(textarea_slot);
+            compose = compose.child(input_line);
         }
-        compose = compose.child(
-            div()
-                .relative()
-                .w_full()
-                .min_h(px(48.))
-                .flex_shrink_0()
-                .child(
-                    self.with_file_paste(Textarea::new(&self.editor).xsmall(), cx)
-                        .appearance(false)
-                        .bordered(false)
-                        .aria_label(tr(if self.session.is_new() && !chat.busy() {
-                            "Поручите что угодно"
-                        } else {
-                            "Работайте с Codex"
-                        }))
-                        .text_size(px(14. * z))
-                        .line_height(px(21.5 * z))
-                        .pl(px(0.3))
-                        .pr(px(1.7))
-                        .pt(px(0.8))
-                        .pb(px(3.2)),
-                )
-                .children(self.prediction_view(width, c, cx)),
-        );
         if self.dictation.active() {
             return compose.child(self.voice_controls(width, cx));
         }
@@ -1901,6 +2178,31 @@ impl Desktop {
                     })
                     .tooltip(|w, cx| Tooltip::new(tr("Разрешения")).build(w, cx)),
             );
+        if chat.planning == Some(true) {
+            controls = controls
+                .child(
+                    div()
+                        .w(px(1.))
+                        .h(px(14.))
+                        .mx(px(4.))
+                        .flex_shrink_0()
+                        .bg(rgba(if light { 0x0000001a } else { 0xffffff1c })),
+                )
+                .child(
+                    tile("exit-planning", cx, |t, w, cx| t.toggle_planning(w, cx))
+                        .h(px(26.))
+                        .px(px(7.))
+                        .rounded_full()
+                        .gap(px(5.))
+                        .flex_shrink_0()
+                        .text_color(rgb(c.muted))
+                        .text_size(px(13. * z))
+                        .hover(move |s| s.bg(rgb(add_fill)).text_color(rgb(c.fg)))
+                        .child(icon("plan-lightbulb", 14.5, c.muted))
+                        .child(tr("План"))
+                        .tooltip(|w, cx| Tooltip::new(tr("Выключить режим «План»")).build(w, cx)),
+                );
+        }
         controls = controls
             .child(self.profile_button(width, cx))
             .child(space());

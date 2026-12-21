@@ -330,22 +330,18 @@ impl Desktop {
         self.select_page(page, cx);
     }
     pub(super) fn insert_agent_mention(&mut self, agent_id: &str, w: &mut Win, cx: &mut Cx) {
-        let token = format!("@{agent_id}");
+        let path = format!("agent://{agent_id}");
         let chat = self.session.chat_mut();
-        if !chat.draft.text.split_whitespace().any(|w| w == token) {
-            if !chat.draft.text.is_empty() && !chat.draft.text.ends_with([' ', '\n', '\t']) {
-                chat.draft.text.push(' ');
-            }
-            chat.draft.text.push_str(&token);
-            chat.draft.text.push(' ');
+        if !chat.draft.skills.iter().any(|v| v.1 == path) {
+            chat.draft.skills.push((agent_id.to_owned(), path));
             chat.draft_version += 1;
         }
         if self.panel.is_some() && self.last_bounds.0 < 700. {
             self.close_panel(w, cx);
         }
         self.web_zoom = false;
-        self.sync_editor(w, cx);
         self.dismiss(w, cx);
+        self.focus_editor(w, cx);
     }
     pub(super) fn insert_plugin_or_mcp(
         &mut self,
@@ -371,25 +367,17 @@ impl Desktop {
         if !valid {
             return;
         }
-        let token = format!("@{name}");
         let chat = self.session.chat_mut();
-        if !is_mcp && !chat.draft.skills.iter().any(|v| v.1 == path) {
+        if !chat.draft.skills.iter().any(|v| v.1 == path) {
             chat.draft.skills.push((name.to_owned(), path.to_owned()));
-        }
-        if !chat.draft.text.contains(&token) {
-            if !chat.draft.text.is_empty() && !chat.draft.text.ends_with([' ', '\n', '\t']) {
-                chat.draft.text.push(' ');
-            }
-            chat.draft.text.push_str(&token);
-            chat.draft.text.push(' ');
             chat.draft_version += 1;
         }
         if self.panel.is_some() && self.last_bounds.0 < 700. {
             self.close_panel(w, cx);
         }
         self.web_zoom = false;
-        self.sync_editor(w, cx);
         self.dismiss(w, cx);
+        self.focus_editor(w, cx);
     }
     pub(super) fn mention(
         &mut self,
@@ -1193,6 +1181,36 @@ impl Desktop {
             out = out.child(note(message, c).mt(px(24.)))
         }
         out
+    }
+}
+
+pub(super) fn plugin_mention_color(name: &str, brand_color: Option<u32>, light: bool) -> u32 {
+    match name.to_ascii_lowercase().as_str() {
+        "browser" | "браузер" => if light { 0x013b7b } else { 0x728caf },
+        "computer use" | "computer-use" | "компьютер" => if light { 0x2563eb } else { 0x82a6ea },
+        "context-mode" => if light { 0x0285ff } else { 0x339cff },
+        "ponytail" => if light { 0x3f3f46 } else { 0x848386 },
+        "visualize" => if light { 0x0169cc } else { 0x389eff },
+        _ => {
+            if let Some(col) = brand_color {
+                if !light {
+                    let r = ((col >> 16) & 0xff) as f32;
+                    let g = ((col >> 8) & 0xff) as f32;
+                    let b = (col & 0xff) as f32;
+                    let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+                    if lum < 95. {
+                        let boost =
+                            |v: f32| (v + (185. - v) * 0.52).round().clamp(0., 255.) as u32;
+                        return (boost(r) << 16) | (boost(g) << 8) | boost(b);
+                    }
+                }
+                col
+            } else if light {
+                0x0285ff
+            } else {
+                0x339cff
+            }
+        }
     }
 }
 

@@ -621,6 +621,24 @@ impl Desktop {
             w.prevent_default();
             return;
         }
+        if !ctrl
+            && !shift
+            && !k.modifiers.alt
+            && key == "backspace"
+            && self.modal.is_none()
+            && self.menu.is_none()
+            && self.editor.focus_handle(cx).is_focused(w)
+            && !self.chat().draft.skills.is_empty()
+        {
+            let ed = self.editor.read(cx);
+            if !ed.is_composing() && ed.cursor() == 0 && ed.selected_range().is_empty() {
+                self.session.chat_mut().draft.skills.pop();
+                cx.stop_propagation();
+                w.prevent_default();
+                cx.notify();
+                return;
+            }
+        }
         if ctrl && self.panel == Some(Panel::Files) && matches!(key, "tab" | "pageup" | "pagedown")
         {
             self.cycle_file(key == "pageup" || shift, w, cx);

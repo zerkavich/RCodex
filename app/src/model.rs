@@ -1160,10 +1160,32 @@ impl Draft {
                 text.push_str(&format!("\n\nReferenced local file: {file}"))
             }
         }
+        let mut mention_prefixes = Vec::new();
+        for (name, path) in &self.skills {
+            if path.starts_with("mcp://") || path.starts_with("agent://") {
+                let tok = format!("@{name}");
+                if !text.split_whitespace().any(|w| w == tok)
+                    && !mention_prefixes.contains(&tok)
+                {
+                    mention_prefixes.push(tok);
+                }
+            }
+        }
+        if !mention_prefixes.is_empty() {
+            let prefix = mention_prefixes.join(" ");
+            if text.is_empty() {
+                text = prefix;
+            } else {
+                text = format!("{prefix} {text}");
+            }
+        }
         if !text.is_empty() {
             content.insert(0, json!({"type":"text","text":text,"text_elements":[]}))
         }
         for (name, path) in &self.skills {
+            if path.starts_with("mcp://") || path.starts_with("agent://") {
+                continue;
+            }
             let kind = if path.starts_with("app://") || path.starts_with("plugin://") {
                 "mention"
             } else {
@@ -1619,5 +1641,33 @@ impl Chat {
         }
         self.cancel_requested = false;
         self.loading = false;
+    }
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::Draft;
+
+    #[test]
+    fn draft_input_serializes_inline_plugin_skill_mcp_and_agent_mentions() {
+        let draft = Draft {
+            text: "check layout".into(),
+            files: vec![],
+            skills: vec![
+                ("Browser".into(), "plugin://browser@openai-bundled".into()),
+                ("context-mode".into(), "mcp://context-mode".into()),
+                ("junior".into(), "agent://junior".into()),
+                ("humanizer-ru".into(), r"D:\skills\humanizer-ru\SKILL.md".into()),
+            ],
+        };
+        let arr = draft.input();
+        let items = arr.as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["type"], "text");
+        assert_eq!(items[0]["text"], "@context-mode @junior check layout");
+        assert_eq!(items[1]["type"], "mention");
+        assert_eq!(items[1]["path"], "plugin://browser@openai-bundled");
+        assert_eq!(items[2]["type"], "skill");
+        assert_eq!(items[2]["name"], "humanizer-ru");
     }
 }

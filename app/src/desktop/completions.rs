@@ -382,7 +382,7 @@ impl Desktop {
                 }
             }
             Pick::Agent(id) => {
-                self.insert_text(format!("@{id} "), w, cx);
+                self.insert_agent_mention(&id, w, cx);
             }
             Pick::File(path) => self.attach(&[path.into()]),
         }
