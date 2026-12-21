@@ -713,6 +713,7 @@ pub struct Desktop {
     force_close: bool,
     dictation: dictation::Dictation,
     appshot: Option<appshot::AppshotTarget>,
+    attached_appshots: std::collections::HashMap<String, (String, Option<std::sync::Arc<RenderImage>>)>,
     sketch: sketch::SketchPad,
 }
 impl Desktop {
@@ -844,6 +845,7 @@ impl Desktop {
             term_tools: terminal_tools::Tools::new(window, cx),
             fonts: fonts::Picker::new(window, cx),
             appshot: None,
+            attached_appshots: Default::default(),
             sketch: Default::default(),
             files: Default::default(),
             project_editor: Default::default(),

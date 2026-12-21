@@ -9,6 +9,20 @@ impl Desktop {
         self.focus_editor(w, cx);
         cx.notify()
     }
+    pub(super) fn toggle_goal_mode(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.menu = None;
+        let active = self.chat().goal_mode || self.chat().goal.is_some();
+        if active {
+            self.session.chat_mut().goal_mode = false;
+            if self.session.stored() && self.chat().goal.is_some() {
+                self.session.clear_goal();
+            }
+        } else {
+            self.session.chat_mut().goal_mode = true;
+        }
+        self.focus_editor(w, cx);
+        cx.notify()
+    }
     pub(super) fn goal_indicator(&self, width: f32, cx: &mut Cx) -> Option<Tile> {
         let goal = self.chat().goal.as_ref()?;
         let c = self.colors();

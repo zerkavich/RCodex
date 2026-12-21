@@ -1607,18 +1607,6 @@ impl Desktop {
     }
 }
 
-fn format_bytes_short(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * 1024;
-    if bytes >= MB {
-        format!("{:.1} MB", bytes as f64 / MB as f64)
-    } else if bytes >= KB {
-        format!("{} KB", (bytes + KB / 2) / KB)
-    } else {
-        format!("{bytes} B")
-    }
-}
-
 fn preview_caption(path: &str) -> Option<String> {
     let stem = Path::new(path).file_stem()?.to_str()?;
     if let Some(rest) = stem.strip_prefix("codex-appshot-") {
@@ -1661,6 +1649,12 @@ fn file_badge_style(path: &str, light: bool) -> (Option<String>, &'static str, u
             "file-text",
             if light { 0xdc2626 } else { 0xf87171 },
             if light { 0xef444420 } else { 0xef444428 },
+        ),
+        "pptx" | "ppt" => (
+            tag,
+            "file-text",
+            if light { 0xc43e1c } else { 0xfb923c },
+            if light { 0xf9731620 } else { 0xf9731628 },
         ),
         "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "c" | "cpp" | "h" | "hpp" | "cs"
         | "java" | "kt" | "swift" | "sh" | "ps1" => (
@@ -1727,109 +1721,267 @@ impl Desktop {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(light, |s| s.shadow_sm());
 
-        // Antigravity-style left-aligned file & image preview strip
+        // 1:1 Official Codex fade-card attachment strip (Appshot, images, sketches, & universal file previews)
         if !chat.draft.files.is_empty() {
-            let card_bg = if light { 0xf4f4f6 } else { 0x252426 };
-            let card_bd = rgba(if light { 0x00000016 } else { 0xffffff1a });
+            let fade_bg = c.compose;
+            let page_bg = if light { 0xffffff } else { 0x161618 };
+            let page_bd = rgba(if light { 0x00000018 } else { 0xffffff18 });
+            let mono_font = self.prefs().fonts.mono();
             let mut files = row()
                 .id("draft-files")
                 .w_full()
                 .justify_start()
-                .items_center()
-                .gap(px(8.))
+                .items_end()
+                .gap(px(12.))
                 .overflow_x_scroll()
                 .flex_shrink_0()
-                .px(px(4.))
-                .pb(px(8.));
+                .px(px(6.))
+                .pt(px(4.))
+                .pb(px(10.));
             for (i, raw_path) in chat.draft.files.iter().enumerate() {
                 let path = raw_path.clone();
                 let remove = raw_path.clone();
-                if media::can_preview(raw_path) {
-                    let caption = preview_caption(raw_path);
-                    let card_w = if caption.is_some() { 94. } else { 74. };
-                    let thumb_card = tile(("attachment", i), cx, move |t, w, cx| {
+                let hkey = SharedString::from(format!("att-card-{i}"));
+                let hcb = hkey.clone();
+                let hover_a = self.motion.hover_progress(&hkey);
+                let remove_btn = tile(("drop-attachment", i), cx, move |t, _, _| {
+                    t.attached_appshots.remove(&remove);
+                    t.session
+                        .chat_mut()
+                        .draft
+                        .files
+                        .retain(|item| item != &remove);
+                })
+                .absolute()
+                .top(px(5.))
+                .right(px(5.))
+                .size(px(18.))
+                .justify_center()
+                .rounded_full()
+                .opacity(hover_a)
+                .bg(rgba(0x18181bd8))
+                .border_1()
+                .border_color(rgba(0xffffff28))
+                .hover(|s| s.bg(rgba(0x000000f0)))
+                .child(icon("x", 10.5, 0xffffff));
+
+                let fade_overlay = div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(62.))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(rgba(fade_bg << 8), 0.),
+                        linear_color_stop(rgba((fade_bg << 8) | 0xff), 1.),
+                    ));
+
+                if let Some((app_name, app_icon)) = self.attached_appshots.get(raw_path) {
+                    // Official Codex Appshot card (`function w` in webview.asar):
+                    // 192x108 preview fading smoothly into c.compose + floating 24px centered app icon + centered name
+                    let floating_icon = if let Some(rendered) = app_icon.clone() {
+                        gpui::img(rendered)
+                            .size(px(24.))
+                            .rounded(px(5.))
+                            .into_any_element()
+                    } else {
+                        row()
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .bg(rgb(c.raised))
+                            .justify_center()
+                            .child(icon("monitor", 15., c.fg))
+                            .into_any_element()
+                    };
+                    let card = tile(("attachment", i), cx, move |t, w, cx| {
                         t.show_gallery(vec![picture::Picture::Local(path.clone())], 0, w, cx)
                     })
-                    .relative()
+                    .flex_col()
+                    .items_center()
                     .flex_shrink_0()
-                    .w(px(card_w))
-                    .h(px(54.))
-                    .rounded(px(10.))
-                    .overflow_hidden()
-                    .bg(rgb(if light { 0xeaecef } else { 0x161618 }))
-                    .border_1()
-                    .border_color(card_bd)
+                    .w(px(192.))
+                    .relative()
+                    .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                        t.motion.set_hover(hcb.clone(), *inside);
+                        cx.notify();
+                    }))
                     .child(
-                        img(PathBuf::from(raw_path))
-                            .size_full()
-                            .object_fit(ObjectFit::Cover),
+                        div()
+                            .relative()
+                            .w(px(192.))
+                            .h(px(108.))
+                            .child(
+                                div()
+                                    .w(px(192.))
+                                    .h(px(96.))
+                                    .rounded(px(8.))
+                                    .overflow_hidden()
+                                    .bg(rgb(page_bg))
+                                    .child(
+                                        img(PathBuf::from(raw_path))
+                                            .size_full()
+                                            .object_fit(ObjectFit::Cover),
+                                    )
+                                    .child(fade_overlay),
+                            )
+                            .child(
+                                row()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .justify_center()
+                                    .child(floating_icon),
+                            ),
                     )
-                    .when_some(caption, |card, cap| {
-                        card.child(
-                            row()
-                                .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .right_0()
-                                .h(px(18.))
-                                .px(px(5.))
-                                .bg(rgba(0x111113c4))
-                                .child(
-                                    label(cap)
-                                        .text_size(px(10.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(0xf4f4f5)),
-                                ),
-                        )
-                    })
                     .child(
-                        tile(("drop-attachment", i), cx, move |t, _, _| {
-                            t.session
-                                .chat_mut()
-                                .draft
-                                .files
-                                .retain(|item| item != &remove)
-                        })
-                        .absolute()
-                        .top(px(3.))
-                        .right(px(3.))
-                        .size(px(16.))
-                        .justify_center()
-                        .rounded_full()
-                        .bg(rgba(0x18181bcc))
-                        .border_1()
-                        .border_color(rgba(0xffffff28))
-                        .hover(|s| s.bg(rgba(0x000000ee)))
-                        .child(icon("x", 9.5, 0xffffff)),
-                    );
-                    files = files.child(thumb_card);
-                } else {
-                    let (badge_tag, badge_sym, fg_hex, bg_rgba) = file_badge_style(raw_path, light);
-                    let meta_str = if Path::new(raw_path).is_dir() {
-                        tr("Папка").to_owned()
+                        label(app_name.clone())
+                            .mt(px(4.))
+                            .w_full()
+                            .text_center()
+                            .text_size(px(13.))
+                            .line_height(px(17.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(c.fg)),
+                    )
+                    .child(remove_btn);
+                    files = files.child(card);
+                } else if media::can_preview(raw_path) {
+                    let is_sketch = Path::new(raw_path)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| s.starts_with("codex-sketch-"));
+                    let caption = preview_caption(raw_path).unwrap_or_else(|| file_name(raw_path));
+                    let badge_el = if is_sketch {
+                        row()
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .bg(rgba(0x14b8852c))
+                            .justify_center()
+                            .child(icon("sketch-squiggle", 15., 0x14b885))
                     } else {
-                        let ext_u = Path::new(raw_path)
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .unwrap_or_default()
-                            .to_ascii_uppercase();
-                        let size_s = std::fs::metadata(raw_path)
-                            .ok()
-                            .map(|m| format_bytes_short(m.len()))
-                            .unwrap_or_default();
-                        match (ext_u.is_empty(), size_s.is_empty()) {
-                            (false, false) => format!("{ext_u} · {size_s}"),
-                            (false, true) => ext_u,
-                            (true, false) => size_s,
-                            (true, true) => tr("Файл").to_owned(),
-                        }
+                        row()
+                            .size(px(24.))
+                            .rounded(px(6.))
+                            .bg(rgba(if light { 0x00000018 } else { 0xffffff22 }))
+                            .justify_center()
+                            .child(icon("image", 14., c.fg))
                     };
-                    let preview_tile = row()
-                        .size(px(34.))
-                        .rounded(px(8.))
+                    let card = tile(("attachment", i), cx, move |t, w, cx| {
+                        t.show_gallery(vec![picture::Picture::Local(path.clone())], 0, w, cx)
+                    })
+                    .flex_col()
+                    .items_center()
+                    .flex_shrink_0()
+                    .w(px(164.))
+                    .relative()
+                    .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                        t.motion.set_hover(hcb.clone(), *inside);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .relative()
+                            .w(px(164.))
+                            .h(px(108.))
+                            .child(
+                                div()
+                                    .w(px(164.))
+                                    .h(px(96.))
+                                    .rounded(px(8.))
+                                    .overflow_hidden()
+                                    .bg(rgb(page_bg))
+                                    .child(
+                                        img(PathBuf::from(raw_path))
+                                            .size_full()
+                                            .object_fit(ObjectFit::Cover),
+                                    )
+                                    .child(fade_overlay),
+                            )
+                            .child(
+                                row()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .justify_center()
+                                    .child(badge_el),
+                            ),
+                    )
+                    .child(
+                        label(caption)
+                            .mt(px(4.))
+                            .w_full()
+                            .text_center()
+                            .text_size(px(12.5))
+                            .line_height(px(17.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(c.fg)),
+                    )
+                    .child(remove_btn);
+                    files = files.child(card);
+                } else {
+                    // Universal file preview card: real Windows Shell thumbnail (.pptx/.pdf/.docx)
+                    // OR real live UTF-8 code/markdown mini-page (.md/.cpp/.rs/.py/.json/...)
+                    // OR crisp miniature document wireframe, styled identically to the Appshot fade card.
+                    let (badge_tag, badge_sym, fg_hex, bg_rgba) = file_badge_style(raw_path, light);
+                    let shell_thumb = appshot::file_shell_thumbnail(raw_path, 240);
+                    let text_lines = if shell_thumb.is_none() {
+                        appshot::file_text_preview(raw_path)
+                    } else {
+                        None
+                    };
+                    let preview_body: AnyElement = if let Some(thumb) = shell_thumb {
+                        img(thumb)
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element()
+                    } else if let Some(lines) = text_lines {
+                        let mut page = col()
+                            .size_full()
+                            .p(px(7.))
+                            .gap(px(1.5))
+                            .overflow_hidden()
+                            .bg(rgb(page_bg));
+                        for ln in lines {
+                            page = page.child(
+                                div()
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .font_family(mono_font.clone())
+                                    .text_size(px(8.5))
+                                    .line_height(px(10.5))
+                                    .text_color(rgb(c.subtle))
+                                    .child(ln),
+                            );
+                        }
+                        page.into_any_element()
+                    } else {
+                        let line_col = rgba(if light { 0x00000014 } else { 0xffffff16 });
+                        let accent_col = rgba((fg_hex << 8) | 0x44);
+                        col()
+                            .size_full()
+                            .p(px(10.))
+                            .gap(px(5.))
+                            .bg(rgb(page_bg))
+                            .child(div().w(px(52.)).h(px(5.)).rounded_full().bg(accent_col))
+                            .child(div().w_full().h(px(4.)).rounded_full().bg(line_col))
+                            .child(div().w(px(116.)).h(px(4.)).rounded_full().bg(line_col))
+                            .child(div().w(px(94.)).h(px(4.)).rounded_full().bg(line_col))
+                            .child(div().w(px(124.)).h(px(4.)).rounded_full().bg(line_col))
+                            .into_any_element()
+                    };
+                    let floating_badge = row()
+                        .h(px(24.))
+                        .min_w(px(24.))
+                        .px(px(if badge_tag.is_some() { 6. } else { 0. }))
+                        .rounded(px(6.))
                         .bg(rgba(bg_rgba))
+                        .border_1()
+                        .border_color(rgba((fg_hex << 8) | 0x40))
                         .justify_center()
-                        .flex_shrink_0()
                         .child(if let Some(tag) = badge_tag {
                             div()
                                 .text_size(px(10.))
@@ -1838,63 +1990,66 @@ impl Desktop {
                                 .child(tag)
                                 .into_any_element()
                         } else {
-                            icon(badge_sym, 16., fg_hex).into_any_element()
+                            icon(badge_sym, 14.5, fg_hex).into_any_element()
                         });
-                    let file_card = tile(("attachment", i), cx, move |t, _, _| {
+                    let card = tile(("attachment", i), cx, move |t, _, _| {
                         t.target = path.clone();
                         t.popup(Menu::Attachment)
                     })
+                    .flex_col()
+                    .items_center()
                     .flex_shrink_0()
-                    .min_w(px(148.))
-                    .max_w(px(228.))
-                    .h(px(54.))
-                    .rounded(px(10.))
-                    .bg(rgb(card_bg))
-                    .border_1()
-                    .border_color(card_bd)
-                    .px(px(8.))
-                    .gap(px(8.))
-                    .hover(move |s| s.bg(rgb(c.raised)))
-                    .child(preview_tile)
+                    .w(px(156.))
+                    .relative()
+                    .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                        t.motion.set_hover(hcb.clone(), *inside);
+                        cx.notify();
+                    }))
                     .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(1.))
+                        div()
+                            .relative()
+                            .w(px(156.))
+                            .h(px(108.))
                             .child(
-                                label(file_name(raw_path))
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(c.fg)),
+                                div()
+                                    .w(px(156.))
+                                    .h(px(96.))
+                                    .rounded(px(8.))
+                                    .overflow_hidden()
+                                    .border_1()
+                                    .border_color(page_bd)
+                                    .bg(rgb(page_bg))
+                                    .child(preview_body)
+                                    .child(fade_overlay),
                             )
                             .child(
-                                label(meta_str)
-                                    .text_size(px(11.))
-                                    .text_color(rgb(c.muted)),
+                                row()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .justify_center()
+                                    .child(floating_badge),
                             ),
                     )
                     .child(
-                        tile(("drop-attachment", i), cx, move |t, _, _| {
-                            t.session
-                                .chat_mut()
-                                .draft
-                                .files
-                                .retain(|item| item != &remove)
-                        })
-                        .size(px(18.))
-                        .flex_shrink_0()
-                        .justify_center()
-                        .rounded_full()
-                        .hover(move |s| s.bg(rgb(c.badge)))
-                        .child(icon("x", 11., c.muted)),
-                    );
-                    files = files.child(file_card);
+                        label(file_name(raw_path))
+                            .mt(px(4.))
+                            .w_full()
+                            .text_center()
+                            .text_size(px(12.5))
+                            .line_height(px(17.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(c.fg)),
+                    )
+                    .child(remove_btn);
+                    files = files.child(card);
                 }
             }
             compose = compose.child(files)
         }
 
-        // Inline mention tokens integrated directly with the composer input line (1:1 with official Codex)
+        // Inline mention tokens integrated directly with the composer input line (top-aligned, 0px vertical shift)
         let textarea_slot = div()
             .relative()
             .flex_1()
@@ -1928,11 +2083,14 @@ impl Desktop {
             );
         } else {
             let token_hover = rgba(if light { 0x0000000c } else { 0xffffff12 });
-            let mut input_line = row()
+            let token_h = (22.5 * z).round();
+            let mut input_line = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_start()
                 .w_full()
                 .min_h(px(48.))
-                .flex_wrap()
-                .items_center()
                 .gap_x(px(6.))
                 .gap_y(px(2.))
                 .px(px(4.))
@@ -1943,7 +2101,7 @@ impl Desktop {
                         t.session.chat_mut().draft.skills.remove(i);
                     })
                     .flex_shrink_0()
-                    .h(px(24.))
+                    .h(px(token_h))
                     .px(px(3.))
                     .rounded(px(6.))
                     .hover(move |s| s.bg(token_hover))
@@ -1985,7 +2143,7 @@ impl Desktop {
                         t.session.chat_mut().draft.skills.remove(i);
                     })
                     .flex_shrink_0()
-                    .h(px(24.))
+                    .h(px(token_h))
                     .px(px(3.))
                     .gap(px(5.))
                     .rounded(px(6.))
@@ -2013,7 +2171,7 @@ impl Desktop {
                         t.session.chat_mut().draft.skills.remove(i);
                     })
                     .flex_shrink_0()
-                    .h(px(24.))
+                    .h(px(token_h))
                     .px(px(3.))
                     .gap(px(4.))
                     .rounded(px(6.))
@@ -2178,30 +2336,81 @@ impl Desktop {
                     })
                     .tooltip(|w, cx| Tooltip::new(tr("Разрешения")).build(w, cx)),
             );
-        if chat.planning == Some(true) {
-            controls = controls
-                .child(
-                    div()
-                        .w(px(1.))
-                        .h(px(14.))
-                        .mx(px(4.))
-                        .flex_shrink_0()
-                        .bg(rgba(if light { 0x0000001a } else { 0xffffff1c })),
-                )
-                .child(
-                    tile("exit-planning", cx, |t, w, cx| t.toggle_planning(w, cx))
-                        .h(px(26.))
-                        .px(px(7.))
-                        .rounded_full()
-                        .gap(px(5.))
-                        .flex_shrink_0()
-                        .text_color(rgb(c.muted))
-                        .text_size(px(13. * z))
-                        .hover(move |s| s.bg(rgb(add_fill)).text_color(rgb(c.fg)))
-                        .child(icon("plan-lightbulb", 14.5, c.muted))
-                        .child(tr("План"))
-                        .tooltip(|w, cx| Tooltip::new(tr("Выключить режим «План»")).build(w, cx)),
-                );
+        let goal_active = chat.goal_mode || chat.goal.is_some();
+        let plan_active = chat.planning == Some(true);
+        if goal_active || plan_active {
+            controls = controls.child(
+                div()
+                    .w(px(1.))
+                    .h(px(14.))
+                    .mx(px(4.))
+                    .flex_shrink_0()
+                    .bg(rgba(if light { 0x0000001a } else { 0xffffff1c })),
+            );
+        }
+        if goal_active {
+            let gkey = SharedString::from("composer-goal-pill");
+            let gcb = gkey.clone();
+            let g_hov = self.motion.hover_progress(&gkey);
+            let g_bg = animation::fade_rgba(rgb(add_fill), g_hov);
+            controls = controls.child(
+                tile("exit-goal", cx, |t, w, cx| t.toggle_goal_mode(w, cx))
+                    .h(px(26.))
+                    .px(px(8.))
+                    .rounded_full()
+                    .gap(px(5.))
+                    .flex_shrink_0()
+                    .bg(g_bg)
+                    .text_color(rgb(c.muted))
+                    .text_size(px(13. * z))
+                    .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                        t.motion.set_hover(gcb.clone(), *inside);
+                        cx.notify();
+                    }))
+                    .child(icon(
+                        if g_hov > 0.15 {
+                            "circle-x-filled"
+                        } else {
+                            "goal-target"
+                        },
+                        15.,
+                        if g_hov > 0.15 { c.subtle } else { c.muted },
+                    ))
+                    .child(tr("Цель"))
+                    .tooltip(|w, cx| Tooltip::new(tr("Четкая цель")).build(w, cx)),
+            );
+        }
+        if plan_active {
+            let pkey = SharedString::from("composer-plan-pill");
+            let pcb = pkey.clone();
+            let p_hov = self.motion.hover_progress(&pkey);
+            let p_bg = animation::fade_rgba(rgb(add_fill), p_hov);
+            controls = controls.child(
+                tile("exit-planning", cx, |t, w, cx| t.toggle_planning(w, cx))
+                    .h(px(26.))
+                    .px(px(8.))
+                    .rounded_full()
+                    .gap(px(5.))
+                    .flex_shrink_0()
+                    .bg(p_bg)
+                    .text_color(rgb(c.muted))
+                    .text_size(px(13. * z))
+                    .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                        t.motion.set_hover(pcb.clone(), *inside);
+                        cx.notify();
+                    }))
+                    .child(icon(
+                        if p_hov > 0.15 {
+                            "circle-x-filled"
+                        } else {
+                            "plan-lightbulb"
+                        },
+                        15.,
+                        if p_hov > 0.15 { c.subtle } else { c.muted },
+                    ))
+                    .child(tr("План"))
+                    .tooltip(|w, cx| Tooltip::new(tr("Выключить режим «План»")).build(w, cx)),
+            );
         }
         controls = controls
             .child(self.profile_button(width, cx))

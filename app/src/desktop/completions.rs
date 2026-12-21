@@ -50,14 +50,23 @@ enum Pick {
     File(String),
     Mention(String, String),
     Agent(String),
+    AttachFiles,
+    AttachAppshot(isize, String),
+    ToggleGoal,
+    TogglePlan,
+    OpenSketch,
+    SearchFiles,
 }
 #[derive(Clone)]
 struct Candidate {
+    section: &'static str,
     label: String,
     detail: String,
     right: String,
-    icon: Option<&'static str>,
+    right_kbd: bool,
+    icon: Option<(&'static str, Option<u32>)>,
     plugin_icon: Option<(String, Option<String>, Option<u32>)>,
+    appshot_icon: Option<std::sync::Arc<RenderImage>>,
     pick: Pick,
 }
 #[derive(Default)]
@@ -167,14 +176,23 @@ impl Desktop {
         if channel == '/' || !self.session.ready {
             return;
         }
-        if channel == '@'
-            && prior != Some('@')
-            && !self.session.catalog.loading_apps
-            && !self.session.catalog.loading_plugins
-            && self.session.plugins.is_empty()
-            && self.session.catalog.apps.is_empty()
-        {
-            self.session.plugins()
+        if channel == '@' && prior != Some('@') {
+            if !self.session.client.is_fixture() {
+                let icon_px = (16. * self.last_scale.max(1.)).round().clamp(16., 48.) as u32;
+                self.appshot = appshot::detect_target(icon_px);
+                if self.session.plugins.is_empty()
+                    || self.session.extensions.agents.is_empty()
+                {
+                    self.session.merge_local_extensions();
+                }
+            }
+            if !self.session.catalog.loading_apps
+                && !self.session.catalog.loading_plugins
+                && self.session.plugins.is_empty()
+                && self.session.catalog.apps.is_empty()
+            {
+                self.session.plugins()
+            }
         }
         if (prior != Some(channel) || self.complete.project != root)
             && (!self.session.catalog.loading_skills || self.complete.project != root)
@@ -215,11 +233,14 @@ impl Desktop {
                 }
                 if matches(command) || matches(detail) {
                     items.push(Candidate {
+                        section: "",
                         label: command.into(),
                         detail: detail.into(),
                         right: String::new(),
-                        icon: Some(icon),
+                        right_kbd: false,
+                        icon: Some((icon, None)),
                         plugin_icon: None,
+                        appshot_icon: None,
                         pick: Pick::Command(command),
                     })
                 }
@@ -228,59 +249,217 @@ impl Desktop {
             return items;
         }
         if trigger.channel == '@' {
-            let results = &self.session.matches;
-            if !q.is_empty()
-                && results.query == trigger.query
-                && results.root == self.chat().info.cwd
-            {
-                for (rel, path) in results.files.iter().take(18) {
+            // Section 1: Добавить (1:1 with official Codex @ / + menu)
+            let files_title = tr("Файлы и папки");
+            if matches(files_title) || matches("files") {
+                items.push(Candidate {
+                    section: "Добавить",
+                    label: files_title.into(),
+                    detail: String::new(),
+                    right: self.hint("Ctrl+U"),
+                    right_kbd: true,
+                    icon: Some(("paperclip", None)),
+                    plugin_icon: None,
+                    appshot_icon: None,
+                    pick: Pick::AttachFiles,
+                });
+            }
+            if let Some(app) = &self.appshot {
+                let app_label = format!("{} {}", tr("Прикрепить"), app.name);
+                if matches(&app_label) || matches(&app.name) || matches("attach") {
                     items.push(Candidate {
-                        label: file_name(path),
-                        detail: rel.clone(),
+                        section: "Добавить",
+                        label: app_label,
+                        detail: String::new(),
                         right: String::new(),
-                        icon: Some("file"),
+                        right_kbd: false,
+                        icon: Some(("monitor", None)),
                         plugin_icon: None,
-                        pick: Pick::File(path.clone()),
-                    })
+                        appshot_icon: app.icon.clone(),
+                        pick: Pick::AttachAppshot(app.hwnd, app.name.clone()),
+                    });
                 }
             }
-            for x in self
+            let goal_active = self.chat().goal_mode || self.chat().goal.is_some();
+            let goal_title = tr("Цель");
+            if matches(goal_title) || matches("goal") {
+                items.push(Candidate {
+                    section: "Добавить",
+                    label: goal_title.into(),
+                    detail: if goal_active {
+                        tr("Четкая цель").into()
+                    } else {
+                        tr("Поставьте цель, к которой будете двигаться").into()
+                    },
+                    right: String::new(),
+                    right_kbd: false,
+                    icon: Some(("goal-target", goal_active.then_some(0x60a5fa))),
+                    plugin_icon: None,
+                    appshot_icon: None,
+                    pick: Pick::ToggleGoal,
+                });
+            }
+            let plan_on = self.chat().planning == Some(true);
+            let plan_title = tr("Режим планирования");
+            if matches(plan_title) || matches("plan") {
+                items.push(Candidate {
+                    section: "Добавить",
+                    label: plan_title.into(),
+                    detail: if plan_on {
+                        tr("Выключить режим «План»").into()
+                    } else {
+                        tr("Включить режим «План»").into()
+                    },
+                    right: String::new(),
+                    right_kbd: false,
+                    icon: Some(("plan-lightbulb", plan_on.then_some(0x60a5fa))),
+                    plugin_icon: None,
+                    appshot_icon: None,
+                    pick: Pick::TogglePlan,
+                });
+            }
+            let sketch_title = tr("Рисовать");
+            if matches(sketch_title) || matches("sketch") || matches("draw") {
+                items.push(Candidate {
+                    section: "Добавить",
+                    label: sketch_title.into(),
+                    detail: tr("Нарисовать эскиз").into(),
+                    right: String::new(),
+                    right_kbd: false,
+                    icon: Some(("sketch-squiggle", Some(0x14b885))),
+                    plugin_icon: None,
+                    appshot_icon: None,
+                    pick: Pick::OpenSketch,
+                });
+            }
+
+            // Section 2: Плагины
+            let mut ordered_plugins: Vec<_> = self
                 .session
                 .plugins
                 .iter()
                 .chain(&self.session.catalog.apps)
-                .filter(|v| matches(&v.name))
-            {
+                .filter(|v| {
+                    !v.name.eq_ignore_ascii_case("plan")
+                        && (matches(&v.name)
+                            || matches(&integrations::localized_plugin_name(&v.name))
+                            || matches(&v.description))
+                })
+                .collect();
+            ordered_plugins.sort_by_key(|m| {
+                let rank = match m.name.to_ascii_lowercase().as_str() {
+                    "browser" => 0u8,
+                    "computer use" | "computer-use" => 1,
+                    "visualize" => 2,
+                    "context-mode" => 3,
+                    "ponytail" => 4,
+                    _ => 5,
+                };
+                (rank, m.name.to_lowercase())
+            });
+            for x in ordered_plugins {
                 items.push(Candidate {
+                    section: "Плагины",
                     label: integrations::localized_plugin_name(&x.name),
                     detail: x.description.clone(),
                     right: String::new(),
-                    icon: Some(if x.path.starts_with("app://") {
-                        "blocks"
-                    } else {
-                        integrations::plugin_icon(&x.name)
-                    }),
+                    right_kbd: false,
+                    icon: Some((
+                        if x.path.starts_with("app://") {
+                            "blocks"
+                        } else {
+                            integrations::plugin_icon(&x.name)
+                        },
+                        None,
+                    )),
                     plugin_icon: (!x.path.starts_with("app://"))
                         .then(|| (x.name.clone(), x.icon_path.clone(), x.brand_color)),
+                    appshot_icon: None,
                     pick: Pick::Mention(x.name.clone(), x.path.clone()),
                 })
             }
+            for srv in self.session.extensions.servers.iter().filter(|srv| {
+                !self
+                    .session
+                    .plugins
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case(&srv.name))
+                    && matches(&srv.name)
+            }) {
+                let desc = if srv.tools.is_empty() {
+                    tr(&srv.runtime).to_owned()
+                } else {
+                    format!("MCP · {} tools", srv.tools.len())
+                };
+                items.push(Candidate {
+                    section: "Плагины",
+                    label: srv.name.clone(),
+                    detail: desc,
+                    right: String::new(),
+                    right_kbd: false,
+                    icon: Some(("mcp-badge", Some(0xe08b26))),
+                    plugin_icon: None,
+                    appshot_icon: None,
+                    pick: Pick::Mention(srv.name.clone(), format!("mcp://{}", srv.name)),
+                });
+            }
+
+            // Section 3: Агенты (icon-free like official Codex)
             for agent in self
                 .session
                 .extensions
                 .agents
                 .iter()
-                .filter(|a| matches(&a.id) || matches(&a.title))
+                .filter(|a| matches(&a.id) || matches(&a.title) || matches(&a.description))
             {
                 items.push(Candidate {
+                    section: "Агенты",
                     label: agent.title.clone(),
                     detail: agent.description.clone(),
-                    right: tr("Агенты").to_owned(),
+                    right: String::new(),
+                    right_kbd: false,
                     icon: None,
                     plugin_icon: None,
+                    appshot_icon: None,
                     pick: Pick::Agent(agent.id.clone()),
                 })
             }
+
+            // Section 4: Файлы и чаты
+            let results = &self.session.matches;
+            if !q.is_empty()
+                && results.query == trigger.query
+                && results.root == self.chat().info.cwd
+                && !results.files.is_empty()
+            {
+                for (rel, path) in results.files.iter().take(18) {
+                    items.push(Candidate {
+                        section: "Файлы и чаты",
+                        label: file_name(path),
+                        detail: rel.clone(),
+                        right: String::new(),
+                        right_kbd: false,
+                        icon: Some(("file", None)),
+                        plugin_icon: None,
+                        appshot_icon: None,
+                        pick: Pick::File(path.clone()),
+                    })
+                }
+            } else if q.is_empty() {
+                items.push(Candidate {
+                    section: "Файлы и чаты",
+                    label: String::new(),
+                    detail: tr("Введите запрос для поиска файлов или чатов").into(),
+                    right: String::new(),
+                    right_kbd: false,
+                    icon: None,
+                    plugin_icon: None,
+                    appshot_icon: None,
+                    pick: Pick::SearchFiles,
+                });
+            }
+            items.truncate(64);
+            return items;
         }
         for skill in self.session.skills.iter().filter(|s| {
             matches(&s.name)
@@ -317,11 +496,14 @@ impl Desktop {
                 _ => (nice_skill, tr("Локальный файл").to_owned()),
             };
             items.push(Candidate {
+                section: "",
                 label: display_label,
                 detail: skill.description.clone(),
                 right: source_right,
-                icon: Some("skill-cube"),
+                right_kbd: false,
+                icon: Some(("skill-cube", None)),
                 plugin_icon: None,
+                appshot_icon: None,
                 pick: Pick::Mention(skill.name.clone(), skill.path.clone()),
             })
         }
@@ -385,6 +567,23 @@ impl Desktop {
                 self.insert_agent_mention(&id, w, cx);
             }
             Pick::File(path) => self.attach(&[path.into()]),
+            Pick::AttachFiles => self.picker(false, w, cx),
+            Pick::AttachAppshot(hwnd, name) => {
+                let card_icon = self
+                    .appshot
+                    .as_ref()
+                    .filter(|a| a.hwnd == hwnd)
+                    .and_then(|a| a.large_icon.clone().or_else(|| a.icon.clone()));
+                if let Some(path) = appshot::capture_window(hwnd, &name) {
+                    let key = path.to_string_lossy().into_owned();
+                    self.attached_appshots.insert(key, (name, card_icon));
+                    self.attach(&[path]);
+                }
+            }
+            Pick::ToggleGoal => self.toggle_goal_mode(w, cx),
+            Pick::TogglePlan => self.toggle_planning(w, cx),
+            Pick::OpenSketch => self.show_modal(Modal::Sketch, w, cx),
+            Pick::SearchFiles => self.show_modal(Modal::Search, w, cx),
         }
         cx.notify()
     }
@@ -459,7 +658,21 @@ impl Desktop {
             (self.last_bounds.1 - 220.).clamp(76., 320.)
         };
         let inner_h = (h - 14.).max(40.);
-        let scrollable = !matches.is_empty() && (matches.len() as f32 * 29.) > inner_h;
+        let kbd_bg = if light {
+            rgba(0x00000010)
+        } else {
+            rgb(0x4b4a4b)
+        };
+        let mut approx_h = 0.0f32;
+        let mut prev_sec = "";
+        for item in &matches {
+            if !item.section.is_empty() && item.section != prev_sec {
+                approx_h += if prev_sec.is_empty() { 24. } else { 30. };
+                prev_sec = item.section;
+            }
+            approx_h += 29.;
+        }
+        let scrollable = !matches.is_empty() && approx_h > inner_h;
         let mut box_ = col()
             .id("typeahead")
             .absolute()
@@ -516,7 +729,22 @@ impl Desktop {
             let selected = self.complete.selected.min(match_count - 1);
             let serial = self.complete.serial;
             let scale = self.last_scale;
+            let mut active_section = "";
             for (i, item) in matches.into_iter().enumerate() {
+                if !item.section.is_empty() && item.section != active_section {
+                    let top_gap = if active_section.is_empty() { 0. } else { 6. };
+                    active_section = item.section;
+                    list = list.child(
+                        label(tr(active_section).to_owned())
+                            .h(px(24.))
+                            .mt(px(top_gap))
+                            .pt(px(2.))
+                            .mx(px(8.))
+                            .text_size(px(12.))
+                            .text_color(rgb(c.muted))
+                            .flex_shrink_0(),
+                    );
+                }
                 let pick = item.pick;
                 let mut entry = tile(("suggestion", i), cx, move |t, w, cx| {
                     t.accept_candidate(serial, pick.clone(), w, cx)
@@ -529,7 +757,14 @@ impl Desktop {
                 .px(px(8.))
                 .when(i == selected, |s| s.bg(row_hover))
                 .hover(move |s| s.bg(row_hover));
-                if let Some((pname, ipath, color)) = item.plugin_icon {
+                if let Some(rendered) = item.appshot_icon {
+                    entry = entry.child(
+                        gpui::img(rendered)
+                            .size(px(16.))
+                            .rounded(px(3.))
+                            .flex_shrink_0(),
+                    );
+                } else if let Some((pname, ipath, color)) = item.plugin_icon {
                     entry = entry.child(integrations::plugin_icon_element(
                         &pname,
                         ipath.as_deref(),
@@ -538,22 +773,24 @@ impl Desktop {
                         scale,
                         c.muted,
                     ));
-                } else if let Some(sym) = item.icon {
+                } else if let Some((sym, custom_col)) = item.icon {
                     entry = entry.child(
                         row()
                             .size(px(16.))
                             .justify_center()
                             .flex_shrink_0()
-                            .child(icon(sym, 15., c.muted)),
+                            .child(icon(sym, 15.5, custom_col.unwrap_or(c.subtle))),
                     );
                 }
-                entry = entry
-                    .child(
+                if !item.label.is_empty() {
+                    entry = entry.child(
                         label(item.label)
                             .text_size(px(13.))
                             .text_color(rgb(c.fg))
                             .when(item.detail.is_empty(), |s| s.flex_1()),
-                    )
+                    );
+                }
+                entry = entry
                     .when(!item.detail.is_empty(), |s| {
                         s.child(
                             label(item.detail)
@@ -566,8 +803,17 @@ impl Desktop {
                         s.child(
                             label(item.right)
                                 .flex_shrink_0()
-                                .text_size(px(12.))
-                                .text_color(rgb(c.muted)),
+                                .when(item.right_kbd, |b| {
+                                    b.text_size(px(11.))
+                                        .text_color(rgb(c.fg))
+                                        .rounded_full()
+                                        .px(px(7.))
+                                        .py(px(1.5))
+                                        .bg(kbd_bg)
+                                })
+                                .when(!item.right_kbd, |b| {
+                                    b.text_size(px(12.)).text_color(rgb(c.muted))
+                                }),
                         )
                     });
                 list = list.child(entry);

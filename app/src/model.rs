@@ -1290,6 +1290,7 @@ pub struct Chat {
     pub pending_review: Option<Value>,
     pub queue: Queue,
     pub planning: Option<bool>,
+    pub goal_mode: bool,
     pub goal: Option<Goal>,
     pub goal_pending: bool,
     pub goal_version: u64,

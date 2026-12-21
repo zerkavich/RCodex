@@ -1363,6 +1363,7 @@ impl Desktop {
                     let app_title = format!("{} {}", tr("Прикрепить"), app.name);
                     let hwnd = app.hwnd;
                     let name_for_file = app.name.clone();
+                    let card_icon = app.large_icon.clone().or(app.icon.clone());
                     push_add!(
                         Some(app_icon),
                         app_title,
@@ -1370,6 +1371,9 @@ impl Desktop {
                         "",
                         move |t, w, cx| {
                             if let Some(path) = appshot::capture_window(hwnd, &name_for_file) {
+                                let key = path.to_string_lossy().into_owned();
+                                t.attached_appshots
+                                    .insert(key, (name_for_file.clone(), card_icon.clone()));
                                 t.attach(&[path]);
                                 t.focus_editor(w, cx);
                             }
@@ -1378,20 +1382,22 @@ impl Desktop {
                         }
                     );
                 }
-                if self.session.stored() {
-                    let goal_active = self.chat().goal.is_some();
-                    push_add!(
-                        Some(sym_slot(
-                            "goal-target",
-                            15.5,
-                            if goal_active { 0x60a5fa } else { c.subtle }
-                        )),
-                        tr("Цель"),
-                        tr("Поставьте цель, к которой будете двигаться"),
-                        "",
-                        |t, w, cx| t.show_modal(Modal::Goal, w, cx)
-                    );
-                }
+                let goal_active = self.chat().goal_mode || self.chat().goal.is_some();
+                push_add!(
+                    Some(sym_slot(
+                        "goal-target",
+                        15.5,
+                        if goal_active { 0x60a5fa } else { c.subtle }
+                    )),
+                    tr("Цель"),
+                    if goal_active {
+                        tr("Четкая цель")
+                    } else {
+                        tr("Поставьте цель, к которой будете двигаться")
+                    },
+                    "",
+                    |t, w, cx| t.toggle_goal_mode(w, cx)
+                );
                 let plan_on = self.chat().planning == Some(true);
                 push_add!(
                     Some(sym_slot(
@@ -1403,7 +1409,7 @@ impl Desktop {
                     if plan_on {
                         tr("Выключить режим «План»")
                     } else {
-                        tr("Режим планирования включен")
+                        tr("Включить режим «План»")
                     },
                     "",
                     |t, w, cx| t.toggle_planning(w, cx)

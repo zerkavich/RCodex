@@ -2,8 +2,10 @@
 //! matching official Codex Desktop's `+` menu appshot action.
 use gpui::RenderImage;
 use std::{
+    collections::HashMap,
+    io::Read,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, LazyLock, Mutex},
 };
 
 #[derive(Clone)]
@@ -11,6 +13,7 @@ pub(super) struct AppshotTarget {
     pub hwnd: isize,
     pub name: String,
     pub icon: Option<Arc<RenderImage>>,
+    pub large_icon: Option<Arc<RenderImage>>,
 }
 
 /// Friendly app display name matching official Codex's `Attach {appName}` behavior:
@@ -496,7 +499,104 @@ mod win {
         let (hwnd, title, exe_path, exe_stem) = state.found?;
         let name = friendly_app_name(&exe_stem, &title);
         let icon = extract_window_icon(hwnd, &exe_path, device_px);
-        Some(AppshotTarget { hwnd, name, icon })
+        let large_px = (device_px.saturating_mul(2)).clamp(32, 64);
+        let large_icon = extract_window_icon(hwnd, &exe_path, large_px).or_else(|| icon.clone());
+        Some(AppshotTarget {
+            hwnd,
+            name,
+            icon,
+            large_icon,
+        })
+    }
+
+    pub(super) fn shell_thumbnail(path: &str, max_px: u32) -> Option<Arc<RenderImage>> {
+        use windows::Win32::{
+            Foundation::SIZE,
+            Graphics::Gdi::{
+                BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, DeleteObject,
+                GetDC, GetDIBits, GetObjectW, HGDIOBJ, ReleaseDC,
+            },
+            System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
+            UI::Shell::{
+                IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK,
+                SIIGBF_THUMBNAILONLY,
+            },
+        };
+        use windows::core::PCWSTR;
+
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let factory: IShellItemImageFactory =
+            unsafe { SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None) }.ok()?;
+        let sz = max_px.clamp(64, 320) as i32;
+        let hbmp = unsafe {
+            factory.GetImage(
+                SIZE { cx: sz, cy: sz },
+                SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK,
+            )
+        }
+        .ok()?;
+        let mut bm = BITMAP::default();
+        let got = unsafe {
+            GetObjectW(
+                HGDIOBJ(hbmp.0),
+                std::mem::size_of::<BITMAP>() as i32,
+                Some((&raw mut bm).cast()),
+            )
+        };
+        if got == 0 || bm.bmWidth <= 0 || bm.bmHeight <= 0 {
+            unsafe {
+                let _ = DeleteObject(HGDIOBJ(hbmp.0));
+            }
+            return None;
+        }
+        let w = bm.bmWidth as u32;
+        let h = bm.bmHeight as u32;
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: bm.bmWidth,
+                biHeight: -bm.bmHeight,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            bmiColors: [Default::default()],
+        };
+        let mut buf = vec![0u8; (w as usize) * (h as usize) * 4];
+        let hdc = unsafe { GetDC(None) };
+        let lines = unsafe {
+            GetDIBits(
+                hdc,
+                hbmp,
+                0,
+                h,
+                Some(buf.as_mut_ptr().cast()),
+                &raw mut bmi,
+                DIB_RGB_COLORS,
+            )
+        };
+        unsafe {
+            let _ = ReleaseDC(None, hdc);
+            let _ = DeleteObject(HGDIOBJ(hbmp.0));
+        }
+        if lines == 0 {
+            return None;
+        }
+        // GPUI RenderImage expects straight BGRA; force opaque if thumbnail alpha is all zero.
+        let (pxs, _) = buf.as_chunks::<4>();
+        let has_alpha = pxs.iter().any(|p| p[3] > 0);
+        let mut frame = image::RgbaImage::new(w, h);
+        for (i, p) in pxs.iter().enumerate() {
+            let x = (i as u32) % w;
+            let y = (i as u32) / w;
+            let a = if has_alpha { p[3] } else { 255 };
+            frame.put_pixel(x, y, image::Rgba([p[0], p[1], p[2], a]));
+        }
+        Some(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
     }
 
     pub(super) fn capture_window(hwnd: isize, name: &str) -> Option<PathBuf> {
@@ -611,6 +711,86 @@ pub(super) fn capture_window(hwnd: isize, name: &str) -> Option<PathBuf> {
         let _ = (hwnd, name);
         None
     }
+}
+
+/// Cached real Windows Shell thumbnail for attached files (`.pptx`, `.pdf`, `.docx`, etc.).
+pub(super) fn file_shell_thumbnail(path: &str, max_px: u32) -> Option<Arc<RenderImage>> {
+    type ThumbCache = Mutex<HashMap<String, Option<Arc<RenderImage>>>>;
+    static CACHE: LazyLock<ThumbCache> = LazyLock::new(Default::default);
+    {
+        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = cache.get(path) {
+            return existing.clone();
+        }
+    }
+    #[cfg(windows)]
+    let thumb = win::shell_thumbnail(path, max_px);
+    #[cfg(not(windows))]
+    let thumb = {
+        let _ = max_px;
+        None
+    };
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.insert(path.to_owned(), thumb.clone());
+    thumb
+}
+
+/// Cached miniature text/code preview lines for UTF-8 files (`.md`, `.cpp`, `.rs`, `.py`, etc.).
+pub(super) fn file_text_preview(path: &str) -> Option<Vec<String>> {
+    type TextCache = Mutex<HashMap<String, Option<Vec<String>>>>;
+    static CACHE: LazyLock<TextCache> = LazyLock::new(Default::default);
+    {
+        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = cache.get(path) {
+            return existing.clone();
+        }
+    }
+    let lines = read_preview_lines(path);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.insert(path.to_owned(), lines.clone());
+    lines
+}
+
+fn read_preview_lines(path: &str) -> Option<Vec<String>> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(
+        ext.as_str(),
+        "pdf" | "pptx" | "ppt" | "docx" | "doc" | "xlsx" | "xls" | "zip" | "7z" | "rar" | "gz"
+            | "tar" | "exe" | "dll" | "bin" | "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
+            | "mp3" | "mp4" | "wav" | "ogg"
+    ) {
+        return None;
+    }
+    let f = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::with_capacity(2048);
+    f.take(2048).read_to_end(&mut buf).ok()?;
+    if buf.contains(&0) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let out: Vec<String> = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(10)
+        .map(|l| {
+            let trimmed = l.replace('\t', "  ");
+            let mut s: String = trimmed.chars().take(42).collect();
+            if trimmed.chars().count() > 42 {
+                s.push('…');
+            }
+            s
+        })
+        .collect();
+    (!out.is_empty()).then_some(out)
 }
 
 #[cfg(test)]
