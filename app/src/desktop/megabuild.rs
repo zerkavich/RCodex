@@ -16,6 +16,7 @@ pub(super) struct Hud {
     pinned: bool,
     pinned_pos: Option<(f32, f32)>,
     drag_grab: Option<(f32, f32)>,
+    drag_size: Option<(f32, f32)>,
     drag_next_pos: Option<(f32, f32)>,
     drag_frame_pending: bool,
     hover: [bool; 2],
@@ -54,6 +55,7 @@ impl Hud {
             pinned: false,
             pinned_pos: None,
             drag_grab: None,
+            drag_size: None,
             drag_next_pos: None,
             drag_frame_pending: false,
             hover: [false; 2],
@@ -108,6 +110,12 @@ impl Hud {
 
 impl Desktop {
     fn hud_hover(&mut self, source: usize, inside: bool, cx: &mut Cx) {
+        if self.hud.is_dragging() {
+            return;
+        }
+        if self.hud.hover[source] == inside && self.hud.close.is_none() {
+            return;
+        }
         self.hud.hover[source] = inside;
         if source == 1 && !inside {
             self.hud.model_hover = None;
@@ -132,6 +140,7 @@ impl Desktop {
         if !self.hud.pinned {
             self.hud.pinned_pos = None;
             self.hud.drag_grab = None;
+            self.hud.drag_size = None;
             self.hud.drag_next_pos = None;
             self.hud.drag_frame_pending = false;
         }
@@ -140,6 +149,7 @@ impl Desktop {
     pub(super) fn hud_reset_pos(&mut self, cx: &mut Cx) {
         self.hud.pinned_pos = None;
         self.hud.drag_grab = None;
+        self.hud.drag_size = None;
         self.hud.drag_next_pos = None;
         self.hud.drag_frame_pending = false;
         cx.notify();
@@ -152,41 +162,46 @@ impl Desktop {
         let vh = f32::from(w.viewport_size().height);
         let (cw, ch) = self
             .hud
-            .card_bounds
-            .get()
-            .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
-            .unwrap_or((284., 180.));
+            .drag_size
+            .or_else(|| {
+                self.hud
+                    .card_bounds
+                    .get()
+                    .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
+            })
+            .unwrap_or((296., 180.));
         let max_x = (vw - cw - 8.).max(8.);
         let max_y = (vh - ch - 8.).max(8.);
-        let nx = (f32::from(pos.x) - gx).clamp(8., max_x);
-        let ny = (f32::from(pos.y) - gy).clamp(8., max_y);
+        let nx = (f32::from(pos.x) - gx).clamp(8., max_x).round();
+        let ny = (f32::from(pos.y) - gy).clamp(8., max_y).round();
         let ref_pos = self.hud.drag_next_pos.or(self.hud.pinned_pos);
-        if let Some((ox, oy)) = ref_pos
-            && (nx - ox).abs() < 0.5
-            && (ny - oy).abs() < 0.5
-        {
+        if ref_pos == Some((nx, ny)) {
             return;
         }
-        self.hud.drag_next_pos = Some((nx, ny));
-        if self.hud.drag_frame_pending {
-            return;
-        }
-        self.hud.drag_frame_pending = true;
-        let weak = cx.entity().downgrade();
-        w.on_next_frame(move |_, cx| {
-            let _ = weak.update(cx, |this, cx| {
-                this.hud.drag_frame_pending = false;
-                if let Some(next) = this.hud.drag_next_pos.take()
-                    && this.hud.pinned_pos != Some(next)
-                {
-                    this.hud.pinned_pos = Some(next);
-                    cx.notify();
-                }
+        if !self.hud.drag_frame_pending {
+            self.hud.pinned_pos = Some((nx, ny));
+            self.hud.drag_next_pos = None;
+            self.hud.drag_frame_pending = true;
+            let weak = cx.entity().downgrade();
+            w.on_next_frame(move |_, cx| {
+                let _ = weak.update(cx, |this, cx| {
+                    this.hud.drag_frame_pending = false;
+                    if let Some(next) = this.hud.drag_next_pos.take()
+                        && this.hud.pinned_pos != Some(next)
+                    {
+                        this.hud.pinned_pos = Some(next);
+                        cx.notify();
+                    }
+                });
             });
-        });
+            cx.notify();
+        } else {
+            self.hud.drag_next_pos = Some((nx, ny));
+        }
     }
     pub(super) fn hud_drag_end(&mut self, cx: &mut Cx) {
         let mut changed = self.hud.drag_grab.take().is_some();
+        self.hud.drag_size = None;
         self.hud.drag_frame_pending = false;
         if let Some(next) = self.hud.drag_next_pos.take()
             && self.hud.pinned_pos != Some(next)
@@ -388,6 +403,9 @@ impl Desktop {
                     .hover(move |s| s.bg(rgb(color + 0x202020)))
                     .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                     .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                        if t.hud.is_dragging() {
+                            return;
+                        }
                         if *inside {
                             t.hud.model_hover = Some(name.clone());
                         } else if t.hud.model_hover.as_deref() == Some(name.as_str()) {
@@ -430,6 +448,8 @@ impl Desktop {
                             let gx = f32::from(e.position.x - b.left());
                             let gy = f32::from(e.position.y - b.top());
                             t.hud.drag_grab = Some((gx, gy));
+                            t.hud.drag_size = Some((f32::from(b.size.width), f32::from(b.size.height)));
+                            t.hud.drag_next_pos = None;
                             cx.stop_propagation();
                             cx.notify();
                         }
@@ -475,6 +495,7 @@ impl Desktop {
                                             let gx = f32::from(e.position.x - b.left());
                                             let gy = f32::from(e.position.y - b.top());
                                             t.hud.drag_grab = Some((gx, gy));
+                                            t.hud.drag_size = Some((f32::from(b.size.width), f32::from(b.size.height)));
                                             t.hud.drag_next_pos = None;
                                             cx.stop_propagation();
                                             cx.notify();
@@ -623,16 +644,25 @@ impl Desktop {
         if let Some((px_x, px_y)) = self.hud.pinned.then_some(self.hud.pinned_pos).flatten() {
             let vw = f32::from(w.viewport_size().width);
             let vh = f32::from(w.viewport_size().height);
-            let ch = self
+            let (cw, ch) = self
                 .hud
-                .card_bounds
-                .get()
-                .map(|b| f32::from(b.size.height))
-                .unwrap_or(180.);
-            let x = px_x.clamp(8., (vw - width - 8.).max(8.));
+                .drag_size
+                .or_else(|| {
+                    self.hud
+                        .card_bounds
+                        .get()
+                        .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
+                })
+                .unwrap_or((width, 180.));
+            let x = px_x.clamp(8., (vw - cw - 8.).max(8.));
             let y = px_y.clamp(8., (vh - ch - 8.).max(8.));
             return Some(deferred(
-                div().absolute().left(px(x)).top(px(y)).child(panel),
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(width))
+                    .child(panel),
             ));
         }
         Some(deferred(

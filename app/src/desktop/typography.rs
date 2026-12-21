@@ -181,49 +181,206 @@ pub(super) fn hex_swatch_chip(
         .when(copied, |s| s.child(icon("check", 11. * zoom, if light { 0x15803d } else { 0x86efac })))
 }
 
-pub(super) fn hex_swatch_row(
+pub(super) fn inline_hex_text(
     id_prefix: &'static str,
     seed: usize,
     source: &str,
+    mention_spans: Vec<Range<usize>>,
     zoom: f32,
     light: bool,
     fg: u32,
     mono: SharedString,
-) -> Option<Div> {
+) -> Div {
     let matches = find_hex_colors(source);
     if matches.is_empty() {
-        return None;
+        return col().child(
+            SelectableText::new((id_prefix, seed), source.to_owned()).highlights(
+                mention_spans.into_iter().map(|span| {
+                    (
+                        span,
+                        HighlightStyle {
+                            color: Some(rgb(0x71e878).into()),
+                            font_weight: Some(FontWeight::SEMIBOLD),
+                            ..Default::default()
+                        },
+                    )
+                }),
+            ),
+        );
     }
-    let mut seen = Vec::<String>::new();
-    let mut chips = Vec::new();
-    for (idx, (range, rgba_val)) in matches.into_iter().enumerate() {
-        let token = &source[range];
-        if seen.iter().any(|s| s.eq_ignore_ascii_case(token)) {
-            continue;
+
+    let mut line_els = Vec::new();
+    let mut line_start = 0usize;
+    let mut chip_ix = 0usize;
+    let mut text_ix = 0usize;
+
+    for raw_line in source.split('\n') {
+        let line_end = line_start + raw_line.len();
+        let line_str = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        let eff_end = line_start + line_str.len();
+
+        let line_matches: Vec<_> = matches
+            .iter()
+            .filter(|(r, _)| r.start >= line_start && r.end <= eff_end)
+            .cloned()
+            .collect();
+
+        if line_matches.is_empty() {
+            let local_spans: Vec<_> = mention_spans
+                .iter()
+                .filter_map(|s| {
+                    let a = s.start.max(line_start);
+                    let b = s.end.min(eff_end);
+                    (a < b).then_some((a - line_start)..(b - line_start))
+                })
+                .collect();
+            let txt = if line_str.is_empty() {
+                " ".to_owned()
+            } else {
+                line_str.to_owned()
+            };
+            line_els.push(
+                div()
+                    .w_full()
+                    .child(
+                        SelectableText::new((id_prefix, seed.wrapping_mul(1009).wrapping_add(text_ix)), txt)
+                            .highlights(local_spans.into_iter().map(|span| {
+                                (
+                                    span,
+                                    HighlightStyle {
+                                        color: Some(rgb(0x71e878).into()),
+                                        font_weight: Some(FontWeight::SEMIBOLD),
+                                        ..Default::default()
+                                    },
+                                )
+                            })),
+                    )
+                    .into_any_element(),
+            );
+            text_ix += 1;
+        } else {
+            let mut segs: Vec<AnyElement> = Vec::new();
+            let mut cursor = line_start;
+            for (range, rgba_val) in line_matches {
+                // Skip surrounding backticks if the HEX match was standalone `#hex` inside backticks.
+                let mut seg_end = range.start;
+                let mut after_start = range.end;
+                if seg_end > line_start
+                    && after_start < eff_end
+                    && source.as_bytes()[seg_end - 1] == b'`'
+                    && source.as_bytes()[after_start] == b'`'
+                {
+                    seg_end -= 1;
+                    after_start += 1;
+                }
+                if cursor < seg_end {
+                    let slice = &source[cursor..seg_end];
+                    let local_spans: Vec<_> = mention_spans
+                        .iter()
+                        .filter_map(|s| {
+                            let a = s.start.max(cursor);
+                            let b = s.end.min(seg_end);
+                            (a < b).then_some((a - cursor)..(b - cursor))
+                        })
+                        .collect();
+                    if local_spans.is_empty() {
+                        segs.push(
+                            div()
+                                .text_color(rgb(fg))
+                                .child(slice.to_owned())
+                                .into_any_element(),
+                        );
+                    } else {
+                        segs.push(
+                            SelectableText::new(
+                                (id_prefix, seed.wrapping_mul(1009).wrapping_add(text_ix)),
+                                slice.to_owned(),
+                            )
+                            .highlights(local_spans.into_iter().map(|span| {
+                                (
+                                    span,
+                                    HighlightStyle {
+                                        color: Some(rgb(0x71e878).into()),
+                                        font_weight: Some(FontWeight::SEMIBOLD),
+                                        ..Default::default()
+                                    },
+                                )
+                            }))
+                            .into_any_element(),
+                        );
+                        text_ix += 1;
+                    }
+                }
+                let token = &source[range];
+                segs.push(
+                    hex_swatch_chip(
+                        (id_prefix, seed.wrapping_mul(4099).wrapping_add(chip_ix)),
+                        SharedString::from(token.to_owned()),
+                        rgba_val,
+                        zoom,
+                        light,
+                        fg,
+                        mono.clone(),
+                    )
+                    .into_any_element(),
+                );
+                chip_ix += 1;
+                cursor = after_start;
+            }
+            if cursor < eff_end {
+                let slice = &source[cursor..eff_end];
+                let local_spans: Vec<_> = mention_spans
+                    .iter()
+                    .filter_map(|s| {
+                        let a = s.start.max(cursor);
+                        let b = s.end.min(eff_end);
+                        (a < b).then_some((a - cursor)..(b - cursor))
+                    })
+                    .collect();
+                if local_spans.is_empty() {
+                    segs.push(
+                        div()
+                            .text_color(rgb(fg))
+                            .child(slice.to_owned())
+                            .into_any_element(),
+                    );
+                } else {
+                    segs.push(
+                        SelectableText::new(
+                            (id_prefix, seed.wrapping_mul(1009).wrapping_add(text_ix)),
+                            slice.to_owned(),
+                        )
+                        .highlights(local_spans.into_iter().map(|span| {
+                            (
+                                span,
+                                HighlightStyle {
+                                    color: Some(rgb(0x71e878).into()),
+                                    font_weight: Some(FontWeight::SEMIBOLD),
+                                    ..Default::default()
+                                },
+                            )
+                        }))
+                        .into_any_element(),
+                    );
+                    text_ix += 1;
+                }
+            }
+            line_els.push(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_y(px(2.))
+                    .children(segs)
+                    .into_any_element(),
+            );
         }
-        seen.push(token.to_owned());
-        if seen.len() > 8 {
-            break;
-        }
-        chips.push(hex_swatch_chip(
-            (id_prefix, seed.wrapping_mul(31).wrapping_add(idx)),
-            SharedString::from(token.to_owned()),
-            rgba_val,
-            zoom,
-            light,
-            fg,
-            mono.clone(),
-        ));
+
+        line_start = line_end + 1;
     }
-    (!chips.is_empty()).then(|| {
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(5. * zoom))
-            .pt(px(4.))
-            .children(chips)
-    })
+
+    col().w_full().children(line_els)
 }
 
 fn is_windows_path_token(token: &str) -> bool {
@@ -350,22 +507,8 @@ pub(super) fn plain_display_text(source: &str) -> String {
     readable_mentions(source).0
 }
 
-pub(super) fn user_message(id: impl Into<ElementId>, source: &str) -> SelectableText {
-    let (text, spans) = readable_mentions(source);
-    SelectableText::new(id, text).highlights(spans.into_iter().map(|span| {
-        (
-            span,
-            HighlightStyle {
-                color: Some(rgb(0x71e878).into()),
-                font_weight: Some(FontWeight::SEMIBOLD),
-                ..Default::default()
-            },
-        )
-    }))
-}
-
 pub(super) fn user_message_with_swatches(
-    id: impl Into<ElementId>,
+    _id: impl Into<ElementId>,
     seed: usize,
     source: &str,
     zoom: f32,
@@ -374,19 +517,7 @@ pub(super) fn user_message_with_swatches(
     mono: SharedString,
 ) -> Div {
     let (text, spans) = readable_mentions(source);
-    let swatches = hex_swatch_row("user-hex", seed, &text, zoom, light, fg, mono);
-    col()
-        .child(SelectableText::new(id, text).highlights(spans.into_iter().map(|span| {
-            (
-                span,
-                HighlightStyle {
-                    color: Some(rgb(0x71e878).into()),
-                    font_weight: Some(FontWeight::SEMIBOLD),
-                    ..Default::default()
-                },
-            )
-        })))
-        .children(swatches)
+    inline_hex_text("user-text", seed, &text, spans, zoom, light, fg, mono)
 }
 
 pub(super) fn scrollbar(handle: &ScrollHandle, light: bool) -> impl IntoElement {

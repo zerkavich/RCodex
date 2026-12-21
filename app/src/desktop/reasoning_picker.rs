@@ -29,6 +29,14 @@ pub(crate) fn is_ultra_effort(effort: &str) -> bool {
     effort == "ultra"
 }
 
+pub(crate) fn is_persistent_effort(effort: &str) -> bool {
+    effort == "persistent"
+}
+
+fn is_purple_effort(effort: &str) -> bool {
+    is_ultra_effort(effort) || is_persistent_effort(effort)
+}
+
 pub(crate) fn should_show_reset(model: &Model, selected_effort: &str) -> bool {
     !model.default_effort.is_empty() && selected_effort != model.default_effort
 }
@@ -428,7 +436,7 @@ impl Desktop {
 
     pub(super) fn live_reasoning_effort(&self) -> (String, bool) {
         if let Some((_, effort)) = self.session.profile().locked_model() {
-            return (effort.to_owned(), is_ultra_effort(effort));
+            return (effort.to_owned(), is_purple_effort(effort));
         }
         if let Some(model) = self.session.model()
             && !model.efforts.is_empty()
@@ -440,12 +448,12 @@ impl Desktop {
                 .unwrap_or_else(|| self.effort_step(model))
                 .min(model.efforts.len() - 1);
             let key = model.efforts[step].clone();
-            let ultra = is_ultra_effort(&key);
-            return (key, ultra);
+            let purple = is_purple_effort(&key);
+            return (key, purple);
         }
         let key = self.chat().info.effort.clone();
-        let ultra = is_ultra_effort(&key);
-        (key, ultra)
+        let purple = is_purple_effort(&key);
+        (key, purple)
     }
 
     pub(super) fn current_effort_ratio(&self) -> (f32, bool) {
@@ -484,6 +492,7 @@ impl Desktop {
             })
             .map_or(effort, String::as_str);
         let ultra_selected = is_ultra_effort(selected);
+        let persistent_selected = is_persistent_effort(selected);
         let has_slider = model.is_some_and(|m| locked.is_none() && !m.efforts.is_empty());
 
         let max_card_h = (f32::from(w.viewport_size().height) - 55.).clamp(140., 316.);
@@ -544,6 +553,7 @@ impl Desktop {
             );
             let model_label = row()
                 .gap(px(3.))
+                .items_center()
                 .justify_center()
                 .text_size(px(13.))
                 .line_height(px(18.))
@@ -621,207 +631,263 @@ impl Desktop {
             }
             if let Some(model) = model.filter(|m| locked.is_none() && !m.efforts.is_empty()) {
                 let track = self.reasoning_picker.track.clone();
-                let count = model.efforts.len();
-                let ratio = self.motion.effort_ratio;
+                let standard_efforts: Vec<&String> = model
+                    .efforts
+                    .iter()
+                    .filter(|e| !is_persistent_effort(e))
+                    .collect();
+                let has_persistent = standard_efforts.len() < model.efforts.len();
+                let count = if has_persistent {
+                    standard_efforts.len().max(1)
+                } else {
+                    model.efforts.len()
+                };
+                let ratio = if has_persistent && persistent_selected {
+                    1.0
+                } else if has_persistent {
+                    let std_idx = standard_efforts
+                        .iter()
+                        .position(|e| e.as_str() == selected)
+                        .unwrap_or(count.saturating_sub(1));
+                    std_idx as f32 / count.saturating_sub(1).max(1) as f32
+                } else {
+                    self.motion.effort_ratio
+                };
+                let fallback_effort = if !is_persistent_effort(&model.default_effort)
+                    && !model.default_effort.is_empty()
+                {
+                    model.default_effort.clone()
+                } else {
+                    standard_efforts
+                        .last()
+                        .map(|s| (*s).clone())
+                        .unwrap_or_else(|| "high".to_owned())
+                };
                 let thumb_scale = if self.motion.effort_thumb_scale > 0. {
                     self.motion.effort_thumb_scale
                 } else {
                     1.
                 };
                 let anim_phase = self.motion.effort_anim_phase;
-                pane = pane.child(
-                    div()
-                        .id("reasoning-slider")
-                        .relative()
-                        .mt(px(if ultra_selected { 6. } else { 10. }))
-                        .h(px(SLIDER_HEIGHT))
-                        .cursor_pointer()
-                        .aria_label(tr("Reasoning effort"))
-                        .on_hover(cx.listener(|t, inside: &bool, _, cx| {
-                            if t.reasoning_picker.thumb_hovered != *inside {
-                                t.reasoning_picker.thumb_hovered = *inside;
+                let slider_el = div()
+                    .id("reasoning-slider")
+                    .relative()
+                    .flex_1()
+                    .h(px(SLIDER_HEIGHT))
+                    .cursor_pointer()
+                    .aria_label(tr("Reasoning effort"))
+                    .on_hover(cx.listener(|t, inside: &bool, _, cx| {
+                        if t.reasoning_picker.thumb_hovered != *inside {
+                            t.reasoning_picker.thumb_hovered = *inside;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|t, e: &MouseDownEvent, _, cx| {
+                            if let Some(bounds) = t.reasoning_picker.track.get() {
+                                t.reasoning_picker.drag = Some(ratio_at(bounds, e.position.x));
+                                cx.stop_propagation();
                                 cx.notify();
                             }
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|t, e: &MouseDownEvent, _, cx| {
-                                if let Some(bounds) = t.reasoning_picker.track.get() {
-                                    t.reasoning_picker.drag = Some(ratio_at(bounds, e.position.x));
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }
-                            }),
-                        )
-                        .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| {
-                            if t.reasoning_picker.is_dragging() {
-                                if e.pressed_button == Some(MouseButton::Left) {
-                                    t.drag_effort(e.position.x, cx);
-                                } else {
-                                    t.finish_effort_drag(e.position.x, cx);
-                                }
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|t, e: &MouseMoveEvent, _, cx| {
+                        if t.reasoning_picker.is_dragging() {
+                            if e.pressed_button == Some(MouseButton::Left) {
+                                t.drag_effort(e.position.x, cx);
+                            } else {
+                                t.finish_effort_drag(e.position.x, cx);
                             }
-                        }))
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|t, e: &MouseUpEvent, _, cx| {
-                                t.finish_effort_drag(e.position.x, cx)
-                            }),
-                        )
-                        .on_mouse_up_out(
-                            MouseButton::Left,
-                            cx.listener(|t, e: &MouseUpEvent, _, cx| {
-                                t.finish_effort_drag(e.position.x, cx)
-                            }),
-                        )
-                        .child(
-                            canvas(
-                                |_, _, _| (),
-                                move |bounds, _, w, _| {
-                                    track.set(Some(bounds));
-                                    let track_top =
-                                        bounds.top() + px((SLIDER_HEIGHT - TRACK_HEIGHT) / 2.);
-                                    let track_left = bounds.left() + px(TRACK_PAD_X);
-                                    let track_w = (bounds.size.width - px(TRACK_PAD_X * 2.))
-                                        .max(px(THUMB_REST));
-                                    let track_bounds = Bounds::new(
-                                        point(track_left, track_top),
-                                        size(track_w, px(TRACK_HEIGHT)),
-                                    );
-                                    let travel = (track_w - px(THUMB_REST)).max(px(1.));
-                                    let end = track_left + px(THUMB_INSET) + travel * ratio;
-                                    let fill_w = (end - track_left + px(TRACK_RADIUS))
-                                        .clamp(px(TRACK_HEIGHT), track_w);
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|t, e: &MouseUpEvent, _, cx| {
+                            t.finish_effort_drag(e.position.x, cx)
+                        }),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(|t, e: &MouseUpEvent, _, cx| {
+                            t.finish_effort_drag(e.position.x, cx)
+                        }),
+                    )
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, w, _| {
+                                track.set(Some(bounds));
+                                let track_top =
+                                    bounds.top() + px((SLIDER_HEIGHT - TRACK_HEIGHT) / 2.);
+                                let track_left = bounds.left() + px(TRACK_PAD_X);
+                                let track_w = (bounds.size.width - px(TRACK_PAD_X * 2.))
+                                    .max(px(THUMB_REST));
+                                let track_bounds = Bounds::new(
+                                    point(track_left, track_top),
+                                    size(track_w, px(TRACK_HEIGHT)),
+                                );
+                                let travel = (track_w - px(THUMB_REST)).max(px(1.));
+                                let end = track_left + px(THUMB_INSET) + travel * ratio;
+                                let fill_w = (end - track_left + px(TRACK_RADIUS))
+                                    .clamp(px(TRACK_HEIGHT), track_w);
 
-                                    let track_bg = rgba(if light { 0x00000014 } else { 0xffffff1a });
-                                    let track_bd = rgba(if light { 0x0000001c } else { 0xffffff22 });
-                                    w.paint_quad(gpui::quad(
-                                        track_bounds,
-                                        px(TRACK_RADIUS),
-                                        track_bg,
-                                        px(0.5),
-                                        track_bd,
-                                        gpui::BorderStyle::Solid,
-                                    ));
+                                let track_bg = rgba(if light { 0x00000014 } else { 0xffffff1a });
+                                let track_bd = rgba(if light { 0x0000001c } else { 0xffffff22 });
+                                w.paint_quad(gpui::quad(
+                                    track_bounds,
+                                    px(TRACK_RADIUS),
+                                    track_bg,
+                                    px(0.5),
+                                    track_bd,
+                                    gpui::BorderStyle::Solid,
+                                ));
 
-                                    let fill_bounds = Bounds::new(
-                                        track_bounds.origin,
-                                        size(fill_w, px(TRACK_HEIGHT)),
+                                let fill_bounds = Bounds::new(
+                                    track_bounds.origin,
+                                    size(
+                                        if has_persistent && persistent_selected {
+                                            track_w
+                                        } else {
+                                            fill_w
+                                        },
+                                        px(TRACK_HEIGHT),
+                                    ),
+                                );
+                                let fill_bg = if has_persistent && persistent_selected {
+                                    linear_gradient(
+                                        90.,
+                                        linear_color_stop(rgb(0x281e78), 0.),
+                                        linear_color_stop(rgb(0x6f3cc0), 1.),
+                                    )
+                                } else if ultra_blend > 0.01 {
+                                    let right_col = animation::lerp_rgb(
+                                        BLUE_FILL,
+                                        PURPLE_ULTRA,
+                                        ultra_blend,
                                     );
-                                    let fill_bg = if ultra_blend > 0.01 {
-                                        let right_col = animation::lerp_rgb(
-                                            BLUE_FILL,
-                                            PURPLE_ULTRA,
-                                            ultra_blend,
+                                    linear_gradient(
+                                        90.,
+                                        linear_color_stop(rgb(BLUE_FILL), 0.),
+                                        linear_color_stop(right_col, 1.),
+                                    )
+                                } else {
+                                    rgb(BLUE_FILL).into()
+                                };
+                                w.paint_quad(
+                                    gpui::fill(fill_bounds, fill_bg)
+                                        .corner_radii(px(TRACK_RADIUS)),
+                                );
+
+                                let star_strength = if has_persistent && persistent_selected {
+                                    1.0
+                                } else {
+                                    ultra_blend
+                                };
+                                if star_strength > 0.01 {
+                                    const STARS: [(f32, f32, f32, f32); 14] = [
+                                        (0.07, 0.72, 2.0, 0.2),
+                                        (0.11, 0.76, 2.6, 1.3),
+                                        (0.17, 0.62, 2.2, 2.4),
+                                        (0.24, 0.36, 2.0, 0.8),
+                                        (0.31, 0.44, 2.5, 3.1),
+                                        (0.41, 0.66, 2.1, 1.9),
+                                        (0.49, 0.34, 2.4, 4.2),
+                                        (0.52, 0.38, 2.0, 0.5),
+                                        (0.57, 0.56, 2.3, 2.7),
+                                        (0.66, 0.62, 2.1, 3.8),
+                                        (0.75, 0.44, 3.0, 1.1),
+                                        (0.84, 0.30, 2.2, 4.7),
+                                        (0.90, 0.68, 2.0, 2.1),
+                                        (0.95, 0.36, 2.4, 0.9),
+                                    ];
+                                    let max_x = f32::from(end) - THUMB_INSET - 4.;
+                                    let left_x = f32::from(track_bounds.left()) + 6.;
+                                    let span = (f32::from(track_bounds.size.width) - 24.).max(1.);
+                                    for (base_x, base_y, sz, seed) in STARS {
+                                        let drift =
+                                            ((base_x - anim_phase * 0.035).rem_euclid(1.0)) * span;
+                                        let sx = left_x + drift;
+                                        if sx > max_x {
+                                            continue;
+                                        }
+                                        let sy = f32::from(track_top)
+                                            + 3.
+                                            + base_y * (TRACK_HEIGHT - 6.)
+                                            + (anim_phase * 1.4 + seed).sin() * 1.2;
+                                        let pulse = 0.55
+                                            + 0.45 * (anim_phase * 2.1 + seed * 1.7).sin();
+                                        let alpha = (pulse * star_strength).clamp(0., 1.);
+                                        let halo_a = ((alpha * 0.35 * 255.) as u32) & 0xff;
+                                        let core_a = ((alpha * 0.88 * 255.) as u32) & 0xff;
+                                        let halo_sz = sz + 2.6;
+                                        w.paint_quad(
+                                            gpui::fill(
+                                                Bounds::new(
+                                                    point(
+                                                        px(sx - halo_sz / 2.),
+                                                        px(sy - halo_sz / 2.),
+                                                    ),
+                                                    size(px(halo_sz), px(halo_sz)),
+                                                ),
+                                                rgba(0xffffff00 | halo_a),
+                                            )
+                                            .corner_radii(px(halo_sz / 2.)),
                                         );
-                                        linear_gradient(
-                                            90.,
-                                            linear_color_stop(rgb(BLUE_FILL), 0.),
-                                            linear_color_stop(right_col, 1.),
-                                        )
-                                    } else {
-                                        rgb(BLUE_FILL).into()
-                                    };
-                                    w.paint_quad(
-                                        gpui::fill(fill_bounds, fill_bg)
-                                            .corner_radii(px(TRACK_RADIUS)),
-                                    );
-
-                                    if ultra_blend > 0.01 {
-                                        const STARS: [(f32, f32, f32, f32); 14] = [
-                                            (0.07, 0.72, 2.0, 0.2),
-                                            (0.11, 0.76, 2.6, 1.3),
-                                            (0.17, 0.62, 2.2, 2.4),
-                                            (0.24, 0.36, 2.0, 0.8),
-                                            (0.31, 0.44, 2.5, 3.1),
-                                            (0.41, 0.66, 2.1, 1.9),
-                                            (0.49, 0.34, 2.4, 4.2),
-                                            (0.52, 0.38, 2.0, 0.5),
-                                            (0.57, 0.56, 2.3, 2.7),
-                                            (0.66, 0.62, 2.1, 3.8),
-                                            (0.75, 0.44, 3.0, 1.1),
-                                            (0.84, 0.30, 2.2, 4.7),
-                                            (0.90, 0.68, 2.0, 2.1),
-                                            (0.95, 0.36, 2.4, 0.9),
-                                        ];
-                                        let max_x = f32::from(end) - THUMB_INSET - 4.;
-                                        let left_x = f32::from(track_bounds.left()) + 6.;
-                                        let span = (f32::from(track_bounds.size.width) - 24.).max(1.);
-                                        for (base_x, base_y, sz, seed) in STARS {
-                                            let drift =
-                                                ((base_x - anim_phase * 0.035).rem_euclid(1.0))
-                                                    * span;
-                                            let sx = left_x + drift;
-                                            if sx > max_x {
-                                                continue;
-                                            }
-                                            let sy = f32::from(track_top)
-                                                + 3.
-                                                + base_y * (TRACK_HEIGHT - 6.)
-                                                + (anim_phase * 1.4 + seed).sin() * 1.2;
-                                            let pulse = 0.55
-                                                + 0.45 * (anim_phase * 2.1 + seed * 1.7).sin();
-                                            let alpha = (pulse * ultra_blend).clamp(0., 1.);
-                                            let halo_a = ((alpha * 0.35 * 255.) as u32) & 0xff;
-                                            let core_a = ((alpha * 0.88 * 255.) as u32) & 0xff;
-                                            let halo_sz = sz + 2.6;
-                                            w.paint_quad(
-                                                gpui::fill(
-                                                    Bounds::new(
-                                                        point(
-                                                            px(sx - halo_sz / 2.),
-                                                            px(sy - halo_sz / 2.),
-                                                        ),
-                                                        size(px(halo_sz), px(halo_sz)),
-                                                    ),
-                                                    rgba(0xffffff00 | halo_a),
-                                                )
-                                                .corner_radii(px(halo_sz / 2.)),
-                                            );
-                                            w.paint_quad(
-                                                gpui::fill(
-                                                    Bounds::new(
-                                                        point(px(sx - sz / 2.), px(sy - sz / 2.)),
-                                                        size(px(sz), px(sz)),
-                                                    ),
-                                                    rgba(0xffffff00 | core_a),
-                                                )
-                                                .corner_radii(px(sz / 2.)),
-                                            );
-                                        }
+                                        w.paint_quad(
+                                            gpui::fill(
+                                                Bounds::new(
+                                                    point(px(sx - sz / 2.), px(sy - sz / 2.)),
+                                                    size(px(sz), px(sz)),
+                                                ),
+                                                rgba(0xffffff00 | core_a),
+                                            )
+                                            .corner_radii(px(sz / 2.)),
+                                        );
                                     }
+                                }
 
-                                    let tick_vis = (1. - ultra_blend).clamp(0., 1.);
-                                    if tick_vis > 0.02 {
-                                        for i in 0..count {
-                                            let dot_ratio =
-                                                i as f32 / count.saturating_sub(1).max(1) as f32;
-                                            let pos = track_left + px(THUMB_INSET) + travel * dot_ratio;
-                                            if (f32::from(pos) - f32::from(end)).abs() < THUMB_INSET - 2. {
-                                                continue;
-                                            }
-                                            let filled = dot_ratio <= ratio + 0.01;
-                                            let base_rgb = if filled || !light { 0xffffff00 } else { 0x00000000 };
-                                            let a = (((if filled { 0.48 } else { 0.32 }) * tick_vis
-                                                * 255.)
-                                                as u32)
-                                                & 0xff;
-                                            w.paint_quad(
-                                                gpui::fill(
-                                                    Bounds::new(
-                                                        point(
-                                                            pos - px(2.),
-                                                            bounds.center().y - px(2.),
-                                                        ),
-                                                        size(px(4.), px(4.)),
-                                                    ),
-                                                    rgba(base_rgb | a),
-                                                )
-                                                .corner_radii(px(2.)),
-                                            );
+                                let tick_vis = if has_persistent && persistent_selected {
+                                    0.
+                                } else {
+                                    (1. - ultra_blend).clamp(0., 1.)
+                                };
+                                if tick_vis > 0.02 {
+                                    for i in 0..count {
+                                        let dot_ratio =
+                                            i as f32 / count.saturating_sub(1).max(1) as f32;
+                                        let pos = track_left + px(THUMB_INSET) + travel * dot_ratio;
+                                        if (f32::from(pos) - f32::from(end)).abs() < THUMB_INSET - 2.
+                                        {
+                                            continue;
                                         }
+                                        let filled = dot_ratio <= ratio + 0.01;
+                                        let base_rgb = if filled || !light {
+                                            0xffffff00
+                                        } else {
+                                            0x00000000
+                                        };
+                                        let a = (((if filled { 0.48 } else { 0.32 })
+                                            * tick_vis
+                                            * 255.) as u32)
+                                            & 0xff;
+                                        w.paint_quad(
+                                            gpui::fill(
+                                                Bounds::new(
+                                                    point(
+                                                        pos - px(2.),
+                                                        bounds.center().y - px(2.),
+                                                    ),
+                                                    size(px(4.), px(4.)),
+                                                ),
+                                                rgba(base_rgb | a),
+                                            )
+                                            .corner_radii(px(2.)),
+                                        );
                                     }
+                                }
 
+                                if !(has_persistent && persistent_selected) {
                                     let thumb_d = THUMB_REST * thumb_scale;
                                     let thumb_r = thumb_d / 2.;
                                     let thumb_bounds = Bounds::new(
@@ -836,11 +902,73 @@ impl Desktop {
                                         rgba(0x00000033),
                                         gpui::BorderStyle::Solid,
                                     ));
-                                },
-                    )
-                    .size_full(),
-                ),
-            );
+                                }
+                            },
+                        )
+                        .size_full(),
+                    );
+                if has_persistent {
+                    let toggle_target = if persistent_selected {
+                        fallback_effort
+                    } else {
+                        "persistent".to_owned()
+                    };
+                    let inf_color = if persistent_selected {
+                        0x6b21a8
+                    } else {
+                        0x52525b
+                    };
+                    let inf_btn = tile("reasoning-persistent-toggle", cx, move |t, _, _| {
+                        t.session.choose_effort(toggle_target.clone());
+                        t.menu = Some(Menu::Reasoning);
+                    })
+                    .size(px(THUMB_REST))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .rounded(px(THUMB_REST / 2.))
+                    .bg(rgb(0xffffff))
+                    .border_1()
+                    .border_color(rgba(0x00000033))
+                    .cursor_pointer()
+                    .aria_label(tr("Persistent"))
+                    .tooltip(|w, cx| Tooltip::new(tr("Persistent")).build(w, cx))
+                    .child(icon("infinity", 15., inf_color));
+                    let slider_row = if persistent_selected {
+                        div()
+                            .relative()
+                            .w_full()
+                            .mt(px(if ultra_selected { 6. } else { 10. }))
+                            .h(px(SLIDER_HEIGHT))
+                            .flex()
+                            .items_center()
+                            .child(slider_el)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .right(px(TRACK_PAD_X))
+                                    .top(px((SLIDER_HEIGHT - THUMB_REST) / 2.))
+                                    .child(inf_btn),
+                            )
+                    } else {
+                        row()
+                            .w_full()
+                            .mt(px(if ultra_selected { 6. } else { 10. }))
+                            .items_center()
+                            .gap(px(6.))
+                            .child(slider_el)
+                            .child(inf_btn)
+                    };
+                    pane = pane.child(slider_row);
+                } else {
+                    pane = pane.child(
+                        div()
+                            .w_full()
+                            .mt(px(if ultra_selected { 6. } else { 10. }))
+                            .flex()
+                            .items_center()
+                            .child(slider_el),
+                    );
+                }
             }
             Some(pane.into_any_element())
         } else {

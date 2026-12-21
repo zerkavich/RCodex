@@ -728,23 +728,22 @@ impl Desktop {
                     .font_family(self.prefs().fonts.mono())
                     .text_size(px(13. * code))
                     .line_height(px(19.5 * code))
-                    .child({
-                        let hex_row = typography::hex_swatch_row(
-                            "out-hex",
-                            id_ix,
-                            lines.as_ref(),
-                            z,
-                            self.prefs().light,
-                            c.fg,
-                            self.prefs().fonts.mono(),
-                        );
+                    .child(
                         div()
                             .min_w(px(columns as f32 * (self.code_width(cx) * 1.036) * z))
                             .whitespace_nowrap()
                             .flex_shrink_0()
-                            .child(gpui_base::SelectableText::new(("output-text", id_ix), lines))
-                            .children(hex_row)
-                    });
+                            .child(typography::inline_hex_text(
+                                "output-text",
+                                id_ix,
+                                lines.as_ref(),
+                                Vec::new(),
+                                z,
+                                self.prefs().light,
+                                c.fg,
+                                self.prefs().fonts.mono(),
+                            )),
+                    );
                 let output = col()
                     .relative()
                     .w_full()

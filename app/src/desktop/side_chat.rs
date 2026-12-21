@@ -387,7 +387,7 @@ impl Desktop {
                             .max_w(px(body * 0.74))
                             .child(typography::user_message_with_swatches(
                                 ("side-user", i),
-                                i,
+                                i.wrapping_add(1_000_000),
                                 &m.text,
                                 self.prefs().zoom,
                                 self.prefs().light,
