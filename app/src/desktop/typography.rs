@@ -260,6 +260,64 @@ pub(super) fn inline_hex_text(
             text_ix += 1;
         } else {
             let mut segs: Vec<AnyElement> = Vec::new();
+            let push_plain_words = |segs: &mut Vec<AnyElement>,
+                                    text_ix: &mut usize,
+                                    slice: &str,
+                                    base_offset: usize| {
+                let mut pos = 0usize;
+                while pos < slice.len() {
+                    if let Some(ws_len) = slice[pos..].chars().take_while(|c| c.is_whitespace()).map(char::len_utf8).reduce(|a, b| a + b) {
+                        pos += ws_len;
+                        continue;
+                    }
+                    let word_len = slice[pos..]
+                        .chars()
+                        .take_while(|c| !c.is_whitespace())
+                        .map(char::len_utf8)
+                        .sum::<usize>();
+                    let w_start = pos;
+                    let w_end = pos + word_len;
+                    let word = &slice[w_start..w_end];
+                    let abs_start = base_offset + w_start;
+                    let abs_end = base_offset + w_end;
+                    let local_spans: Vec<_> = mention_spans
+                        .iter()
+                        .filter_map(|s| {
+                            let a = s.start.max(abs_start);
+                            let b = s.end.min(abs_end);
+                            (a < b).then_some((a - abs_start)..(b - abs_start))
+                        })
+                        .collect();
+                    if local_spans.is_empty() {
+                        segs.push(
+                            div()
+                                .text_color(rgb(fg))
+                                .child(word.to_owned())
+                                .into_any_element(),
+                        );
+                    } else {
+                        segs.push(
+                            SelectableText::new(
+                                (id_prefix, seed.wrapping_mul(1009).wrapping_add(*text_ix)),
+                                word.to_owned(),
+                            )
+                            .highlights(local_spans.into_iter().map(|span| {
+                                (
+                                    span,
+                                    HighlightStyle {
+                                        color: Some(rgb(0x71e878).into()),
+                                        font_weight: Some(FontWeight::SEMIBOLD),
+                                        ..Default::default()
+                                    },
+                                )
+                            }))
+                            .into_any_element(),
+                        );
+                        *text_ix += 1;
+                    }
+                    pos = w_end;
+                }
+            };
             let mut cursor = line_start;
             for (range, rgba_val) in line_matches {
                 // Skip surrounding backticks if the HEX match was standalone `#hex` inside backticks.
@@ -274,104 +332,56 @@ pub(super) fn inline_hex_text(
                     after_start += 1;
                 }
                 if cursor < seg_end {
-                    let slice = &source[cursor..seg_end];
-                    let local_spans: Vec<_> = mention_spans
-                        .iter()
-                        .filter_map(|s| {
-                            let a = s.start.max(cursor);
-                            let b = s.end.min(seg_end);
-                            (a < b).then_some((a - cursor)..(b - cursor))
-                        })
-                        .collect();
-                    if local_spans.is_empty() {
-                        segs.push(
-                            div()
-                                .text_color(rgb(fg))
-                                .child(slice.to_owned())
-                                .into_any_element(),
-                        );
+                    push_plain_words(&mut segs, &mut text_ix, &source[cursor..seg_end], cursor);
+                }
+                // Attach immediately following punctuation (e.g. `,`, `.`, `)`) to the chip so it never wraps alone.
+                let mut punct_end = after_start;
+                while punct_end < eff_end {
+                    let b = source.as_bytes()[punct_end];
+                    if matches!(b, b',' | b'.' | b';' | b':' | b'!' | b'?' | b')' | b']' | b'}') {
+                        punct_end += 1;
                     } else {
-                        segs.push(
-                            SelectableText::new(
-                                (id_prefix, seed.wrapping_mul(1009).wrapping_add(text_ix)),
-                                slice.to_owned(),
-                            )
-                            .highlights(local_spans.into_iter().map(|span| {
-                                (
-                                    span,
-                                    HighlightStyle {
-                                        color: Some(rgb(0x71e878).into()),
-                                        font_weight: Some(FontWeight::SEMIBOLD),
-                                        ..Default::default()
-                                    },
-                                )
-                            }))
-                            .into_any_element(),
-                        );
-                        text_ix += 1;
+                        break;
                     }
                 }
                 let token = &source[range];
-                segs.push(
-                    hex_swatch_chip(
-                        (id_prefix, seed.wrapping_mul(4099).wrapping_add(chip_ix)),
-                        SharedString::from(token.to_owned()),
-                        rgba_val,
-                        zoom,
-                        light,
-                        fg,
-                        mono.clone(),
-                    )
-                    .into_any_element(),
+                let chip = hex_swatch_chip(
+                    (id_prefix, seed.wrapping_mul(4099).wrapping_add(chip_ix)),
+                    SharedString::from(token.to_owned()),
+                    rgba_val,
+                    zoom,
+                    light,
+                    fg,
+                    mono.clone(),
                 );
                 chip_ix += 1;
-                cursor = after_start;
-            }
-            if cursor < eff_end {
-                let slice = &source[cursor..eff_end];
-                let local_spans: Vec<_> = mention_spans
-                    .iter()
-                    .filter_map(|s| {
-                        let a = s.start.max(cursor);
-                        let b = s.end.min(eff_end);
-                        (a < b).then_some((a - cursor)..(b - cursor))
-                    })
-                    .collect();
-                if local_spans.is_empty() {
+                if punct_end > after_start {
+                    let punct = source[after_start..punct_end].to_owned();
                     segs.push(
-                        div()
-                            .text_color(rgb(fg))
-                            .child(slice.to_owned())
+                        row()
+                            .items_center()
+                            .flex_shrink_0()
+                            .child(chip)
+                            .child(div().text_color(rgb(fg)).child(punct))
                             .into_any_element(),
                     );
                 } else {
-                    segs.push(
-                        SelectableText::new(
-                            (id_prefix, seed.wrapping_mul(1009).wrapping_add(text_ix)),
-                            slice.to_owned(),
-                        )
-                        .highlights(local_spans.into_iter().map(|span| {
-                            (
-                                span,
-                                HighlightStyle {
-                                    color: Some(rgb(0x71e878).into()),
-                                    font_weight: Some(FontWeight::SEMIBOLD),
-                                    ..Default::default()
-                                },
-                            )
-                        }))
-                        .into_any_element(),
-                    );
-                    text_ix += 1;
+                    segs.push(chip.into_any_element());
                 }
+                cursor = punct_end;
+            }
+            if cursor < eff_end {
+                push_plain_words(&mut segs, &mut text_ix, &source[cursor..eff_end], cursor);
             }
             line_els.push(
                 div()
-                    .w_full()
+                    .min_w_0()
+                    .max_w_full()
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_y(px(2.))
+                    .gap_x(px(4. * zoom))
+                    .gap_y(px(2. * zoom))
                     .children(segs)
                     .into_any_element(),
             );
@@ -380,7 +390,7 @@ pub(super) fn inline_hex_text(
         line_start = line_end + 1;
     }
 
-    col().w_full().children(line_els)
+    col().min_w_0().max_w_full().children(line_els)
 }
 
 fn is_windows_path_token(token: &str) -> bool {

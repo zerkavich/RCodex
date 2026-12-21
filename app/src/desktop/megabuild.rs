@@ -160,44 +160,29 @@ impl Desktop {
         };
         let vw = f32::from(w.viewport_size().width);
         let vh = f32::from(w.viewport_size().height);
+        let width = (vw - 16.).clamp(236., 296.);
         let (cw, ch) = self
             .hud
             .drag_size
+            .map(|(_, h)| (width, h))
             .or_else(|| {
                 self.hud
                     .card_bounds
                     .get()
-                    .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
+                    .map(|b| (width, f32::from(b.size.height)))
             })
-            .unwrap_or((296., 180.));
+            .unwrap_or((width, 180.));
         let max_x = (vw - cw - 8.).max(8.);
         let max_y = (vh - ch - 8.).max(8.);
         let nx = (f32::from(pos.x) - gx).clamp(8., max_x).round();
         let ny = (f32::from(pos.y) - gy).clamp(8., max_y).round();
-        let ref_pos = self.hud.drag_next_pos.or(self.hud.pinned_pos);
-        if ref_pos == Some((nx, ny)) {
+        if self.hud.pinned_pos == Some((nx, ny)) {
             return;
         }
-        if !self.hud.drag_frame_pending {
-            self.hud.pinned_pos = Some((nx, ny));
-            self.hud.drag_next_pos = None;
-            self.hud.drag_frame_pending = true;
-            let weak = cx.entity().downgrade();
-            w.on_next_frame(move |_, cx| {
-                let _ = weak.update(cx, |this, cx| {
-                    this.hud.drag_frame_pending = false;
-                    if let Some(next) = this.hud.drag_next_pos.take()
-                        && this.hud.pinned_pos != Some(next)
-                    {
-                        this.hud.pinned_pos = Some(next);
-                        cx.notify();
-                    }
-                });
-            });
-            cx.notify();
-        } else {
-            self.hud.drag_next_pos = Some((nx, ny));
-        }
+        self.hud.pinned_pos = Some((nx, ny));
+        self.hud.drag_next_pos = None;
+        self.hud.drag_frame_pending = false;
+        cx.notify();
     }
     pub(super) fn hud_drag_end(&mut self, cx: &mut Cx) {
         let mut changed = self.hud.drag_grab.take().is_some();
@@ -400,8 +385,10 @@ impl Desktop {
                     .flex_grow(segment.share as f32)
                     .rounded(px(4.))
                     .bg(rgb(color))
-                    .hover(move |s| s.bg(rgb(color + 0x202020)))
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .when(!self.hud.is_dragging(), |s| {
+                        s.hover(move |h| h.bg(rgb(color + 0x202020)))
+                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    })
                     .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
                         if t.hud.is_dragging() {
                             return;
@@ -428,7 +415,7 @@ impl Desktop {
             .border_1()
             .border_color(c.pop_border_rgba())
             .bg(c.pop_bg())
-            .backdrop_blur(px(8.))
+            .when(!dragging, |s| s.backdrop_blur(px(8.)))
             .text_color(rgb(c.fg))
             .text_size(px(11.5))
             .line_height(px(15.))
@@ -644,7 +631,7 @@ impl Desktop {
         if let Some((px_x, px_y)) = self.hud.pinned.then_some(self.hud.pinned_pos).flatten() {
             let vw = f32::from(w.viewport_size().width);
             let vh = f32::from(w.viewport_size().height);
-            let (cw, ch) = self
+            let (_, ch) = self
                 .hud
                 .drag_size
                 .or_else(|| {
@@ -654,14 +641,12 @@ impl Desktop {
                         .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
                 })
                 .unwrap_or((width, 180.));
-            let x = px_x.clamp(8., (vw - cw - 8.).max(8.));
+            let x = px_x.clamp(8., (vw - width - 8.).max(8.));
             let y = px_y.clamp(8., (vh - ch - 8.).max(8.));
             return Some(deferred(
-                div()
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(width))
+                anchored()
+                    .anchor(Anchor::TopLeft)
+                    .position(point(px(x), px(y)))
                     .child(panel),
             ));
         }

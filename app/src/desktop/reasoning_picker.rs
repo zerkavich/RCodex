@@ -465,6 +465,23 @@ impl Desktop {
             .model()
             .filter(|m| !m.efforts.is_empty())
             .map_or(0., |model| {
+                let active = self.chat().info.effort.as_str();
+                let standard_efforts: Vec<&String> = model
+                    .efforts
+                    .iter()
+                    .filter(|e| !is_persistent_effort(e))
+                    .collect();
+                if standard_efforts.len() < model.efforts.len() {
+                    if is_persistent_effort(active) {
+                        return 1.0;
+                    }
+                    let count = standard_efforts.len().max(1);
+                    let index = standard_efforts
+                        .iter()
+                        .position(|e| e.as_str() == active)
+                        .unwrap_or(count - 1);
+                    return index as f32 / count.saturating_sub(1).max(1) as f32;
+                }
                 let count = model.efforts.len();
                 let index = self.effort_step(model).min(count - 1);
                 index as f32 / count.saturating_sub(1).max(1) as f32
@@ -642,17 +659,7 @@ impl Desktop {
                 } else {
                     model.efforts.len()
                 };
-                let ratio = if has_persistent && persistent_selected {
-                    1.0
-                } else if has_persistent {
-                    let std_idx = standard_efforts
-                        .iter()
-                        .position(|e| e.as_str() == selected)
-                        .unwrap_or(count.saturating_sub(1));
-                    std_idx as f32 / count.saturating_sub(1).max(1) as f32
-                } else {
-                    self.motion.effort_ratio
-                };
+                let ratio = self.motion.effort_ratio;
                 let fallback_effort = if !is_persistent_effort(&model.default_effort)
                     && !model.default_effort.is_empty()
                 {
@@ -669,11 +676,19 @@ impl Desktop {
                     1.
                 };
                 let anim_phase = self.motion.effort_anim_phase;
+                let persist_t = if has_persistent {
+                    ultra_blend.clamp(0., 1.)
+                } else {
+                    0.
+                };
                 let slider_el = div()
                     .id("reasoning-slider")
                     .relative()
                     .flex_1()
                     .h(px(SLIDER_HEIGHT))
+                    .when(has_persistent, |s| {
+                        s.mr(px((THUMB_REST + 6.) * (1. - persist_t)))
+                    })
                     .cursor_pointer()
                     .aria_label(tr("Reasoning effort"))
                     .on_hover(cx.listener(|t, inside: &bool, _, cx| {
@@ -743,32 +758,34 @@ impl Desktop {
                                     gpui::BorderStyle::Solid,
                                 ));
 
+                                let fill_w_px = if has_persistent {
+                                    fill_w + (track_w - fill_w) * persist_t
+                                } else {
+                                    fill_w
+                                };
                                 let fill_bounds = Bounds::new(
                                     track_bounds.origin,
-                                    size(
-                                        if has_persistent && persistent_selected {
-                                            track_w
-                                        } else {
-                                            fill_w
-                                        },
-                                        px(TRACK_HEIGHT),
-                                    ),
+                                    size(fill_w_px, px(TRACK_HEIGHT)),
                                 );
-                                let fill_bg = if has_persistent && persistent_selected {
-                                    linear_gradient(
-                                        90.,
-                                        linear_color_stop(rgb(0x281e78), 0.),
-                                        linear_color_stop(rgb(0x6f3cc0), 1.),
-                                    )
-                                } else if ultra_blend > 0.01 {
+                                let fill_bg = if ultra_blend > 0.01 {
+                                    let left_col = if has_persistent {
+                                        animation::lerp_rgb(BLUE_FILL, 0x281e78, ultra_blend)
+                                    } else {
+                                        rgb(BLUE_FILL)
+                                    };
+                                    let right_target = if has_persistent {
+                                        0x6f3cc0
+                                    } else {
+                                        PURPLE_ULTRA
+                                    };
                                     let right_col = animation::lerp_rgb(
                                         BLUE_FILL,
-                                        PURPLE_ULTRA,
+                                        right_target,
                                         ultra_blend,
                                     );
                                     linear_gradient(
                                         90.,
-                                        linear_color_stop(rgb(BLUE_FILL), 0.),
+                                        linear_color_stop(left_col, 0.),
                                         linear_color_stop(right_col, 1.),
                                     )
                                 } else {
@@ -779,11 +796,7 @@ impl Desktop {
                                         .corner_radii(px(TRACK_RADIUS)),
                                 );
 
-                                let star_strength = if has_persistent && persistent_selected {
-                                    1.0
-                                } else {
-                                    ultra_blend
-                                };
+                                let star_strength = ultra_blend;
                                 if star_strength > 0.01 {
                                     const STARS: [(f32, f32, f32, f32); 14] = [
                                         (0.07, 0.72, 2.0, 0.2),
@@ -847,11 +860,7 @@ impl Desktop {
                                     }
                                 }
 
-                                let tick_vis = if has_persistent && persistent_selected {
-                                    0.
-                                } else {
-                                    (1. - ultra_blend).clamp(0., 1.)
-                                };
+                                let tick_vis = (1. - ultra_blend).clamp(0., 1.);
                                 if tick_vis > 0.02 {
                                     for i in 0..count {
                                         let dot_ratio =
@@ -887,19 +896,26 @@ impl Desktop {
                                     }
                                 }
 
-                                if !(has_persistent && persistent_selected) {
+                                let thumb_vis = if has_persistent {
+                                    (1. - persist_t).clamp(0., 1.)
+                                } else {
+                                    1.
+                                };
+                                if thumb_vis > 0.02 {
                                     let thumb_d = THUMB_REST * thumb_scale;
                                     let thumb_r = thumb_d / 2.;
                                     let thumb_bounds = Bounds::new(
                                         point(end - px(thumb_r), bounds.center().y - px(thumb_r)),
                                         size(px(thumb_d), px(thumb_d)),
                                     );
+                                    let fill_a = ((thumb_vis * 255.) as u32) & 0xff;
+                                    let bd_a = ((thumb_vis * 51.) as u32) & 0xff;
                                     w.paint_quad(gpui::quad(
                                         thumb_bounds,
                                         px(thumb_r),
-                                        rgb(0xffffff),
+                                        rgba(0xffffff00 | fill_a),
                                         px(0.5),
-                                        rgba(0x00000033),
+                                        rgba(0x00000000 | bd_a),
                                         gpui::BorderStyle::Solid,
                                     ));
                                 }
@@ -913,11 +929,10 @@ impl Desktop {
                     } else {
                         "persistent".to_owned()
                     };
-                    let inf_color = if persistent_selected {
-                        0x6b21a8
-                    } else {
-                        0x52525b
-                    };
+                    let inf_c = animation::lerp_rgb(0x52525b, 0x6b21a8, persist_t);
+                    let inf_color = (((inf_c.r * 255.).round() as u32) << 16)
+                        | (((inf_c.g * 255.).round() as u32) << 8)
+                        | ((inf_c.b * 255.).round() as u32);
                     let inf_btn = tile("reasoning-persistent-toggle", cx, move |t, _, _| {
                         t.session.choose_effort(toggle_target.clone());
                         t.menu = Some(Menu::Reasoning);
@@ -933,31 +948,21 @@ impl Desktop {
                     .aria_label(tr("Persistent"))
                     .tooltip(|w, cx| Tooltip::new(tr("Persistent")).build(w, cx))
                     .child(icon("infinity", 15., inf_color));
-                    let slider_row = if persistent_selected {
-                        div()
-                            .relative()
-                            .w_full()
-                            .mt(px(if ultra_selected { 6. } else { 10. }))
-                            .h(px(SLIDER_HEIGHT))
-                            .flex()
-                            .items_center()
-                            .child(slider_el)
-                            .child(
-                                div()
-                                    .absolute()
-                                    .right(px(TRACK_PAD_X))
-                                    .top(px((SLIDER_HEIGHT - THUMB_REST) / 2.))
-                                    .child(inf_btn),
-                            )
-                    } else {
-                        row()
-                            .w_full()
-                            .mt(px(if ultra_selected { 6. } else { 10. }))
-                            .items_center()
-                            .gap(px(6.))
-                            .child(slider_el)
-                            .child(inf_btn)
-                    };
+                    let slider_row = div()
+                        .relative()
+                        .w_full()
+                        .mt(px(if ultra_selected { 6. } else { 10. }))
+                        .h(px(SLIDER_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .child(slider_el)
+                        .child(
+                            div()
+                                .absolute()
+                                .right(px(TRACK_PAD_X * persist_t))
+                                .top(px((SLIDER_HEIGHT - THUMB_REST) / 2.))
+                                .child(inf_btn),
+                        );
                     pane = pane.child(slider_row);
                 } else {
                     pane = pane.child(
