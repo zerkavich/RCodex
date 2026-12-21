@@ -1536,6 +1536,21 @@ impl Desktop {
     fn at_end(&self) -> bool {
         f32::from(self.chat_scroll.max_offset().y + self.chat_scroll.offset().y) < 45.
     }
+    pub(super) fn sync_placeholder(&mut self, w: &mut Win, cx: &mut Cx) {
+        let placeholder = if !self.chat().draft.skills.is_empty() {
+            ""
+        } else if self.session.is_new() && !self.chat().busy() {
+            tr("Поручите что угодно")
+        } else {
+            tr("Работайте с Codex")
+        };
+        if placeholder != self.editor_placeholder {
+            self.editor_placeholder = placeholder;
+            self.editor.update(cx, |s, c| {
+                s.set_placeholder(placeholder, w, c);
+            });
+        }
+    }
     fn sync_editor(&mut self, w: &mut Win, cx: &mut Cx) {
         let placeholder = if !self.chat().draft.skills.is_empty() {
             ""
@@ -1557,11 +1572,8 @@ impl Desktop {
                 s.set_value(text, w, c);
                 s.set_selected_range(end..end, c)
             })
-        } else if placeholder != self.editor_placeholder {
-            self.editor_placeholder = placeholder;
-            self.editor.update(cx, |s, c| {
-                s.set_placeholder(placeholder, w, c);
-            })
+        } else {
+            self.sync_placeholder(w, cx);
         }
         self.update_revision(w, cx);
         self.update_reply(w, cx);

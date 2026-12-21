@@ -1010,6 +1010,7 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, w: &mut Win, cx: &mut Cx) -> impl IntoElement {
         crate::i18n::set(self.prefs().ui_language);
+        self.sync_placeholder(w, cx);
         let c = self.colors();
         let width = f32::from(w.viewport_size().width);
         let height = f32::from(w.viewport_size().height);

@@ -524,7 +524,8 @@ mod win {
         };
         use windows::core::PCWSTR;
 
-        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let norm = super::normalize_win_path(path);
+        let wide: Vec<u16> = norm.encode_utf16().chain(std::iter::once(0)).collect();
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         }
@@ -546,7 +547,7 @@ mod win {
                 Some((&raw mut bm).cast()),
             )
         };
-        if got == 0 || bm.bmWidth <= 0 || bm.bmHeight <= 0 {
+        if got == 0 || bm.bmWidth < 48 || bm.bmHeight < 48 {
             unsafe {
                 let _ = DeleteObject(HGDIOBJ(hbmp.0));
             }
@@ -713,33 +714,111 @@ pub(super) fn capture_window(hwnd: isize, name: &str) -> Option<PathBuf> {
     }
 }
 
-/// Cached real Windows Shell thumbnail for attached files (`.pptx`, `.pdf`, `.docx`, etc.).
-pub(super) fn file_shell_thumbnail(path: &str, max_px: u32) -> Option<Arc<RenderImage>> {
-    type ThumbCache = Mutex<HashMap<String, Option<Arc<RenderImage>>>>;
-    static CACHE: LazyLock<ThumbCache> = LazyLock::new(Default::default);
-    {
-        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = cache.get(path) {
-            return existing.clone();
-        }
-    }
-    #[cfg(windows)]
-    let thumb = win::shell_thumbnail(path, max_px);
-    #[cfg(not(windows))]
-    let thumb = {
-        let _ = max_px;
-        None
-    };
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    cache.insert(path.to_owned(), thumb.clone());
-    thumb
-}
-
 #[derive(Clone)]
-pub(super) enum OfficePreview {
+pub(super) enum FilePreview {
+    Pending,
     Image(Arc<RenderImage>),
     Slide { title: String, lines: Vec<String> },
+    Code(Vec<String>),
     None,
+}
+
+pub(super) enum PreviewLookup {
+    Ready(FilePreview),
+    NeedFetch,
+}
+
+static FILE_PREVIEW_CACHE: LazyLock<Mutex<HashMap<String, FilePreview>>> =
+    LazyLock::new(Default::default);
+
+pub(super) fn lookup_file_preview(path: &str) -> PreviewLookup {
+    let mut cache = FILE_PREVIEW_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = cache.get(path) {
+        return PreviewLookup::Ready(existing.clone());
+    }
+    cache.insert(path.to_owned(), FilePreview::Pending);
+    PreviewLookup::NeedFetch
+}
+
+pub(super) fn store_file_preview(path: &str, preview: FilePreview) {
+    let mut cache = FILE_PREVIEW_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.insert(path.to_owned(), preview);
+}
+
+pub(super) fn compute_file_preview_blocking(path: &str, max_px: u32) -> FilePreview {
+    let norm = normalize_win_path(path);
+    let ext = Path::new(&norm)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if ext == "pdf" {
+        #[cfg(windows)]
+        if let Some(thumb) = win::shell_thumbnail(&norm, max_px) {
+            return FilePreview::Image(thumb);
+        }
+        if let Some(thumb) = render_pdf_thumbnail_blocking(&norm, max_px) {
+            return FilePreview::Image(thumb);
+        }
+        return FilePreview::None;
+    }
+    if matches!(ext.as_str(), "pptx" | "docx" | "xlsx") {
+        #[cfg(windows)]
+        if let Some(thumb) = win::shell_thumbnail(&norm, max_px) {
+            return FilePreview::Image(thumb);
+        }
+        return load_office_preview(&norm);
+    }
+    if let Some(lines) = read_preview_lines(&norm) {
+        return FilePreview::Code(lines);
+    }
+    #[cfg(windows)]
+    if let Some(thumb) = win::shell_thumbnail(&norm, max_px) {
+        return FilePreview::Image(thumb);
+    }
+    #[cfg(not(windows))]
+    let _ = max_px;
+    FilePreview::None
+}
+
+fn normalize_win_path(path: &str) -> String {
+    let stripped = if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(rest) = path.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        path.to_owned()
+    };
+    #[cfg(windows)]
+    {
+        stripped.replace('/', "\\")
+    }
+    #[cfg(not(windows))]
+    {
+        stripped
+    }
+}
+
+fn system_tar_exe() -> &'static str {
+    #[cfg(windows)]
+    {
+        const SYS_TAR: &str = r"C:\Windows\System32\tar.exe";
+        if Path::new(SYS_TAR).exists() {
+            return SYS_TAR;
+        }
+    }
+    "tar.exe"
+}
+
+fn decode_xml_entities(raw: &str) -> String {
+    raw.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&#160;", " ")
+        .replace("&#10;", " ")
+        .replace("&#13;", " ")
 }
 
 fn extract_xml_text_nodes(xml: &str, tag: &str) -> Vec<String> {
@@ -749,6 +828,11 @@ fn extract_xml_text_nodes(xml: &str, tag: &str) -> Vec<String> {
     let mut rest = xml;
     while let Some(pos) = rest.find(&open) {
         let after_open = &rest[pos + open.len()..];
+        let next_ch = after_open.as_bytes().first().copied();
+        if !matches!(next_ch, Some(b'>' | b' ' | b'/' | b'\t' | b'\r' | b'\n')) {
+            rest = after_open;
+            continue;
+        }
         let Some(gt) = after_open.find('>') else {
             break;
         };
@@ -760,13 +844,8 @@ fn extract_xml_text_nodes(xml: &str, tag: &str) -> Vec<String> {
         let Some(end) = body.find(&close) else {
             break;
         };
-        let raw = body[..end]
-            .replace("&amp;", "&")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&apos;", "'");
-        let trimmed = raw.trim();
+        let decoded = decode_xml_entities(&body[..end]);
+        let trimmed = decoded.trim();
         if !trimmed.is_empty() {
             out.push(trimmed.to_owned());
         }
@@ -775,10 +854,112 @@ fn extract_xml_text_nodes(xml: &str, tag: &str) -> Vec<String> {
     out
 }
 
-fn decode_bgra_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+fn extract_xml_paragraphs(xml: &str, para_tag: &str, text_tag: &str) -> Vec<String> {
+    let p_open = format!("<{para_tag}");
+    let p_close = format!("</{para_tag}>");
+    let t_open = format!("<{text_tag}");
+    let t_close = format!("</{text_tag}>");
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(pos) = rest.find(&p_open) {
+        let after_open = &rest[pos + p_open.len()..];
+        let next_ch = after_open.as_bytes().first().copied();
+        if !matches!(next_ch, Some(b'>' | b' ' | b'/' | b'\t' | b'\r' | b'\n')) {
+            rest = after_open;
+            continue;
+        }
+        let Some(gt) = after_open.find('>') else {
+            break;
+        };
+        if after_open[..gt].ends_with('/') {
+            rest = &after_open[gt + 1..];
+            continue;
+        }
+        let body = &after_open[gt + 1..];
+        let Some(end) = body.find(&p_close) else {
+            break;
+        };
+        let para_xml = &body[..end];
+        let mut buf = String::new();
+        let mut inner = para_xml;
+        while let Some(tp) = inner.find(&t_open) {
+            let after_t = &inner[tp + t_open.len()..];
+            let tn = after_t.as_bytes().first().copied();
+            if !matches!(tn, Some(b'>' | b' ' | b'/' | b'\t' | b'\r' | b'\n')) {
+                inner = after_t;
+                continue;
+            }
+            let Some(tgt) = after_t.find('>') else {
+                break;
+            };
+            if after_t[..tgt].ends_with('/') {
+                inner = &after_t[tgt + 1..];
+                continue;
+            }
+            let tbody = &after_t[tgt + 1..];
+            let Some(tend) = tbody.find(&t_close) else {
+                break;
+            };
+            buf.push_str(&decode_xml_entities(&tbody[..tend]));
+            inner = &tbody[tend + t_close.len()..];
+        }
+        let clean = buf.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !clean.is_empty() {
+            out.push(clean);
+        }
+        rest = &body[end + p_close.len()..];
+    }
+    if out.is_empty() {
+        extract_xml_text_nodes(xml, text_tag)
+    } else {
+        out
+    }
+}
+
+fn extract_rels_image_targets(xml: &str, base_dir: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(pos) = rest.find("Target=\"") {
+        let after = &rest[pos + 8..];
+        let Some(end) = after.find('"') else {
+            break;
+        };
+        let raw = after[..end].replace('\\', "/");
+        rest = &after[end + 1..];
+        let resolved = if let Some(tail) = raw.strip_prefix("../") {
+            let parent = base_dir.rsplit_once('/').map_or("", |(p, _)| p);
+            if parent.is_empty() {
+                tail.to_owned()
+            } else {
+                format!("{parent}/{tail}")
+            }
+        } else if let Some(abs) = raw.strip_prefix('/') {
+            abs.to_owned()
+        } else if base_dir.is_empty() {
+            raw
+        } else {
+            format!("{base_dir}/{raw}")
+        };
+        let low = resolved.to_ascii_lowercase();
+        if low.ends_with(".png")
+            || low.ends_with(".jpg")
+            || low.ends_with(".jpeg")
+            || low.ends_with(".webp")
+        {
+            out.push(resolved);
+        }
+    }
+    out
+}
+
+fn decode_bgra_render_image_min(
+    bytes: &[u8],
+    min_w: u32,
+    min_h: u32,
+) -> Option<Arc<RenderImage>> {
     let rgba = image::load_from_memory(bytes).ok()?.into_rgba8();
     let (w, h) = rgba.dimensions();
-    if w == 0 || h == 0 {
+    if w < min_w || h < min_h {
         return None;
     }
     let mut bgra = image::RgbaImage::new(w, h);
@@ -793,7 +974,7 @@ fn run_tar_extract(archive: &str, args: &[&str]) -> Option<Vec<u8>> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let out = std::process::Command::new("tar.exe")
+        let out = std::process::Command::new(system_tar_exe())
             .args(args)
             .arg(archive)
             .creation_flags(CREATE_NO_WINDOW)
@@ -813,7 +994,7 @@ fn run_tar_extract_member(archive: &str, member: &str) -> Option<Vec<u8>> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let out = std::process::Command::new("tar.exe")
+        let out = std::process::Command::new(system_tar_exe())
             .args(["-xOf", archive, member])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
@@ -827,17 +1008,97 @@ fn run_tar_extract_member(archive: &str, member: &str) -> Option<Vec<u8>> {
     }
 }
 
-fn load_office_preview(path: &str) -> OfficePreview {
+fn render_pdf_thumbnail_blocking(path: &str, max_px: u32) -> Option<Arc<RenderImage>> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const PDF_PS_SCRIPT: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]
+$null = [Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType=WindowsRuntime]
+$null = [Windows.Data.Pdf.PdfPageRenderOptions, Windows.Data.Pdf, ContentType=WindowsRuntime]
+$null = [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType=WindowsRuntime]
+$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+$asTaskAction = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' })[0]
+function AwaitOp($op, $type) { $t = $asTaskGeneric.MakeGenericMethod($type).Invoke($null, @($op)); $t.GetAwaiter().GetResult() }
+function AwaitAct($act) { $t = $asTaskAction.Invoke($null, @($act)); $t.GetAwaiter().GetResult() }
+$file = AwaitOp ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:CODEX_PDF_SRC)) ([Windows.Storage.StorageFile])
+$doc = AwaitOp ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument])
+if ($doc.PageCount -lt 1) { [Environment]::Exit(2) }
+$page = $doc.GetPage(0)
+$opts = New-Object Windows.Data.Pdf.PdfPageRenderOptions
+$opts.DestinationWidth = [uint32]$env:CODEX_PDF_W
+$stream = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+AwaitAct ($page.RenderToStreamAsync($stream, $opts))
+$stream.Seek(0)
+$net = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream)
+$fs = [System.IO.File]::Create($env:CODEX_PDF_OUT)
+$net.CopyTo($fs)
+$fs.Flush()
+$fs.Dispose()
+[Environment]::Exit(0)
+"#;
+        let out_path = std::env::temp_dir()
+            .join(format!("codex-pdf-prev-{}.png", uuid::Uuid::new_v4().simple()));
+        let _ = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                PDF_PS_SCRIPT,
+            ])
+            .env("CODEX_PDF_SRC", path)
+            .env("CODEX_PDF_OUT", &out_path)
+            .env("CODEX_PDF_W", max_px.clamp(160, 400).to_string())
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        let bytes = std::fs::read(&out_path).ok();
+        let _ = std::fs::remove_file(&out_path);
+        bytes.and_then(|b| decode_bgra_render_image_min(&b, 32, 32))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, max_px);
+        None
+    }
+}
+
+fn find_first_slide_member(entries: &[String]) -> Option<&String> {
+    if let Some(exact) = entries
+        .iter()
+        .find(|e| e.eq_ignore_ascii_case("ppt/slides/slide1.xml"))
+    {
+        return Some(exact);
+    }
+    entries
+        .iter()
+        .filter_map(|e| {
+            let low = e.to_ascii_lowercase();
+            let rest = low.strip_prefix("ppt/slides/slide")?.strip_suffix(".xml")?;
+            let n = rest.parse::<u32>().ok()?;
+            Some((n, e))
+        })
+        .min_by_key(|(n, _)| *n)
+        .map(|(_, e)| e)
+}
+
+fn load_office_preview(path: &str) -> FilePreview {
     let ext = Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
     if !matches!(ext.as_str(), "pptx" | "docx" | "xlsx") {
-        return OfficePreview::None;
+        return FilePreview::None;
     }
     let Some(list_bytes) = run_tar_extract(path, &["-tf"]) else {
-        return OfficePreview::None;
+        return FilePreview::None;
     };
     let entries: Vec<String> = String::from_utf8_lossy(&list_bytes)
         .lines()
@@ -850,35 +1111,77 @@ fn load_office_preview(path: &str) -> OfficePreview {
         low.starts_with("docprops/thumbnail.")
             && (low.ends_with(".jpeg") || low.ends_with(".jpg") || low.ends_with(".png"))
     }) && let Some(bytes) = run_tar_extract_member(path, member)
-        && let Some(img) = decode_bgra_render_image(&bytes)
+        && let Some(img) = decode_bgra_render_image_min(&bytes, 32, 32)
     {
-        return OfficePreview::Image(img);
+        return FilePreview::Image(img);
     }
-    // 2) First embedded slide/document cover image (`ppt/media/image*` or `word/media/image*`)
-    if let Some(member) = entries.iter().find(|e| {
-        let low = e.to_ascii_lowercase();
-        (low.starts_with("ppt/media/") || low.starts_with("word/media/"))
-            && (low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg"))
-    }) && let Some(bytes) = run_tar_extract_member(path, member)
-        && let Some(img) = decode_bgra_render_image(&bytes)
+    // 2) For `.pptx`, prefer raster images explicitly linked from Slide 1 (`slide1.xml.rels`)
+    if ext == "pptx"
+        && let Some(rels_member) = entries
+            .iter()
+            .find(|e| e.eq_ignore_ascii_case("ppt/slides/_rels/slide1.xml.rels"))
+        && let Some(rels_bytes) = run_tar_extract_member(path, rels_member)
     {
-        return OfficePreview::Image(img);
+        let rels_xml = String::from_utf8_lossy(&rels_bytes);
+        for target in extract_rels_image_targets(&rels_xml, "ppt/slides") {
+            if let Some(member) = entries.iter().find(|e| e.eq_ignore_ascii_case(&target))
+                && let Some(bytes) = run_tar_extract_member(path, member)
+                && let Some(img) = decode_bgra_render_image_min(&bytes, 64, 48)
+            {
+                return FilePreview::Image(img);
+            }
+        }
     }
-    // 3) Real Slide 1 / Document Page 1 text from OOXML XML
-    let (xml_member, tag) = if ext == "pptx" {
-        ("ppt/slides/slide1.xml", "a:t")
-    } else if ext == "docx" {
-        ("word/document.xml", "w:t")
-    } else {
-        ("xl/sharedStrings.xml", "t")
-    };
-    if let Some(member) = entries
+    // 3) Embedded slide/document cover image (`ppt/media/image*` or `word/media/image*`), skipping tiny icons
+    let media_candidates: Vec<&String> = entries
         .iter()
-        .find(|e| e.eq_ignore_ascii_case(xml_member))
+        .filter(|e| {
+            let low = e.to_ascii_lowercase();
+            (low.starts_with("ppt/media/") || low.starts_with("word/media/"))
+                && (low.ends_with(".png")
+                    || low.ends_with(".jpg")
+                    || low.ends_with(".jpeg")
+                    || low.ends_with(".webp"))
+        })
+        .take(8)
+        .collect();
+    let mut small_fallback: Option<Arc<RenderImage>> = None;
+    for member in media_candidates {
+        if let Some(bytes) = run_tar_extract_member(path, member) {
+            if let Some(img) = decode_bgra_render_image_min(&bytes, 96, 64) {
+                return FilePreview::Image(img);
+            }
+            if small_fallback.is_none() {
+                small_fallback = decode_bgra_render_image_min(&bytes, 24, 24);
+            }
+        }
+    }
+    if let Some(img) = small_fallback {
+        return FilePreview::Image(img);
+    }
+    // 4) Real paragraph-grouped Slide 1 / Document Page 1 text from OOXML XML
+    let xml_member = if ext == "pptx" {
+        find_first_slide_member(&entries)
+    } else if ext == "docx" {
+        entries
+            .iter()
+            .find(|e| e.eq_ignore_ascii_case("word/document.xml"))
+    } else {
+        entries
+            .iter()
+            .find(|e| e.eq_ignore_ascii_case("xl/sharedStrings.xml"))
+    };
+    if let Some(member) = xml_member
         && let Some(bytes) = run_tar_extract_member(path, member)
     {
         let xml = String::from_utf8_lossy(&bytes);
-        let chunks = extract_xml_text_nodes(&xml, tag);
+        let chunks = if ext == "pptx" {
+            extract_xml_paragraphs(&xml, "a:p", "a:t")
+        } else if ext == "docx" {
+            extract_xml_paragraphs(&xml, "w:p", "w:t")
+        } else {
+            extract_xml_text_nodes(&xml, "t")
+        };
         if !chunks.is_empty() {
             let title = chunks[0].chars().take(48).collect();
             let lines = chunks
@@ -887,42 +1190,29 @@ fn load_office_preview(path: &str) -> OfficePreview {
                 .take(7)
                 .map(|s| s.chars().take(44).collect())
                 .collect();
-            return OfficePreview::Slide { title, lines };
+            return FilePreview::Slide { title, lines };
         }
     }
-    OfficePreview::None
+    FilePreview::None
 }
 
-/// Cached real OOXML preview (`.pptx` title-slide thumbnail / cover photo / slide 1 text,
-/// `.docx` cover/paragraphs, `.xlsx` sheet strings).
-pub(super) fn file_office_preview(path: &str) -> OfficePreview {
-    static CACHE: LazyLock<Mutex<HashMap<String, OfficePreview>>> = LazyLock::new(Default::default);
-    {
-        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = cache.get(path) {
-            return existing.clone();
-        }
-    }
-    let result = load_office_preview(path);
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    cache.insert(path.to_owned(), result.clone());
-    result
-}
-
-/// Cached miniature text/code preview lines for UTF-8 files (`.md`, `.cpp`, `.rs`, `.py`, etc.).
-pub(super) fn file_text_preview(path: &str) -> Option<Vec<String>> {
-    type TextCache = Mutex<HashMap<String, Option<Vec<String>>>>;
-    static CACHE: LazyLock<TextCache> = LazyLock::new(Default::default);
-    {
-        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(existing) = cache.get(path) {
-            return existing.clone();
-        }
-    }
-    let lines = read_preview_lines(path);
-    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    cache.insert(path.to_owned(), lines.clone());
-    lines
+fn dedent_preview_lines(raw_lines: &[String]) -> Vec<String> {
+    let min_indent = raw_lines
+        .iter()
+        .map(|l| l.bytes().take_while(|&b| b == b' ').count())
+        .min()
+        .unwrap_or(0);
+    raw_lines
+        .iter()
+        .map(|l| {
+            let trimmed = l.get(min_indent..).unwrap_or(l);
+            let mut s: String = trimmed.chars().take(54).collect();
+            if trimmed.chars().count() > 54 {
+                s.push('…');
+            }
+            s
+        })
+        .collect()
 }
 
 fn read_preview_lines(path: &str) -> Option<Vec<String>> {
@@ -944,32 +1234,31 @@ fn read_preview_lines(path: &str) -> Option<Vec<String>> {
         return None;
     }
     let f = std::fs::File::open(path).ok()?;
-    let mut buf = Vec::with_capacity(2048);
-    f.take(2048).read_to_end(&mut buf).ok()?;
+    let mut buf = Vec::with_capacity(3072);
+    f.take(3072).read_to_end(&mut buf).ok()?;
     if buf.contains(&0) {
         return None;
     }
     let text = String::from_utf8_lossy(&buf);
-    let out: Vec<String> = text
+    let expanded: Vec<String> = text
         .trim_start_matches('\u{feff}')
         .lines()
         .filter(|l| !l.trim().is_empty())
-        .take(10)
-        .map(|l| {
-            let trimmed = l.replace('\t', "  ");
-            let mut s: String = trimmed.chars().take(42).collect();
-            if trimmed.chars().count() > 42 {
-                s.push('…');
-            }
-            s
-        })
+        .take(13)
+        .map(|l| l.replace('\t', "  "))
         .collect();
-    (!out.is_empty()).then_some(out)
+    if expanded.is_empty() {
+        return None;
+    }
+    Some(dedent_preview_lines(&expanded))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_xml_text_nodes, friendly_app_name};
+    use super::{
+        dedent_preview_lines, extract_rels_image_targets, extract_xml_paragraphs,
+        friendly_app_name, normalize_win_path,
+    };
 
     #[test]
     fn maps_friendly_app_names_for_attach_menu() {
@@ -980,10 +1269,27 @@ mod tests {
         );
         assert_eq!(friendly_app_name("Code", "menus.rs - Visual Studio Code"), "Visual Studio Code");
         assert_eq!(friendly_app_name("customapp", "Window"), "Customapp");
-        let xml = r#"<p:sld><a:t>Динамика твёрдого тела</a:t><a:t>Лекция 8 &amp; задачи</a:t></p:sld>"#;
+    }
+
+    #[test]
+    fn groups_ooxml_paragraphs_and_resolves_slide_rels() {
+        let slide_xml = r#"<p:sld><a:p><a:r><a:t>§</a:t></a:r><a:r><a:t>4. </a:t></a:r><a:r><a:t>Числовая последовательность</a:t></a:r></a:p><a:p><a:r><a:t>Лекция 8 &amp; задачи</a:t></a:r></a:p></p:sld>"#;
         assert_eq!(
-            extract_xml_text_nodes(xml, "a:t"),
-            vec!["Динамика твёрдого тела", "Лекция 8 & задачи"]
+            extract_xml_paragraphs(slide_xml, "a:p", "a:t"),
+            vec!["§4. Числовая последовательность", "Лекция 8 & задачи"]
+        );
+        let rels_xml = r#"<Relationships><Relationship Id="rId1" Target="../slideLayouts/slideLayout1.xml"/><Relationship Id="rId2" Target="../media/image3.png"/></Relationships>"#;
+        assert_eq!(
+            extract_rels_image_targets(rels_xml, "ppt/slides"),
+            vec!["ppt/media/image3.png"]
+        );
+        assert_eq!(
+            normalize_win_path(r"\\?\C:\Users\Test\a.pptx"),
+            r"C:\Users\Test\a.pptx"
+        );
+        assert_eq!(
+            dedent_preview_lines(&["    fn main() {".into(), "      run();".into()]),
+            vec!["fn main() {", "  run();"]
         );
     }
 }

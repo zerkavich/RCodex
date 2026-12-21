@@ -315,6 +315,8 @@ fn fade_backdrop_overlay(fade_bg: u32) -> Div {
     div()
         .absolute()
         .inset_0()
+        .rounded_t(px(8.))
+        .overflow_hidden()
         .child(
             div()
                 .absolute()
@@ -1815,7 +1817,6 @@ impl Desktop {
         if !chat.draft.files.is_empty() {
             let fade_bg = c.compose;
             let page_bg = if light { 0xffffff } else { 0x161618 };
-            let page_bd = rgba(if light { 0x00000014 } else { 0xffffff14 });
             let mono_font = self.prefs().fonts.mono();
             let mut files = row()
                 .id("draft-files")
@@ -1858,7 +1859,7 @@ impl Desktop {
 
                 if let Some((app_name, app_icon)) = self.attached_appshots.get(raw_path) {
                     // Official Codex Appshot card (`function w` in webview.asar):
-                    // 192x102 screenshot fading softly to c.compose + unclipped 28px centered app icon + centered bold name
+                    // 192x100 screenshot with rounded top corners fading softly to c.compose + 28px centered app icon
                     let floating_icon = if let Some(rendered) = app_icon.clone() {
                         gpui::img(rendered)
                             .size(px(28.))
@@ -1894,12 +1895,13 @@ impl Desktop {
                                 div()
                                     .w(px(192.))
                                     .h(px(100.))
-                                    .rounded_t(px(7.))
+                                    .rounded_t(px(8.))
                                     .overflow_hidden()
                                     .bg(rgb(page_bg))
                                     .child(
                                         img(PathBuf::from(raw_path))
                                             .size_full()
+                                            .rounded_t(px(8.))
                                             .object_fit(ObjectFit::Cover),
                                     )
                                     .child(fade_backdrop_overlay(fade_bg)),
@@ -1968,12 +1970,13 @@ impl Desktop {
                                 div()
                                     .w(px(164.))
                                     .h(px(100.))
-                                    .rounded_t(px(7.))
+                                    .rounded_t(px(8.))
                                     .overflow_hidden()
                                     .bg(rgb(page_bg))
                                     .child(
                                         img(PathBuf::from(raw_path))
                                             .size_full()
+                                            .rounded_t(px(8.))
                                             .object_fit(ObjectFit::Cover),
                                     )
                                     .child(fade_backdrop_overlay(fade_bg)),
@@ -2001,116 +2004,136 @@ impl Desktop {
                     .child(remove_btn);
                     files = files.child(card);
                 } else {
-                    // Universal file preview card:
-                    // 1) Real Windows Shell thumbnail (.pdf/.pptx/.docx/etc.)
-                    // 2) Real OOXML embedded title-slide thumbnail / cover image / Slide 1 text (.pptx/.docx/.xlsx)
-                    // 3) Real syntax-tinted code/markdown mini-page (.cpp/.rs/.py/.md/.json/.toml/etc.)
-                    // 4) Sleek mini-document wireframe fallback
+                    // Universal async file preview card (zero UI blocking):
+                    // 1) Real PDF Page 1 render (WinRT PdfDocument) / Windows Shell thumbnail
+                    // 2) Real OOXML cover thumbnail / Slide 1 photo / paragraph-grouped Slide 1 text (.pptx/.docx/.xlsx)
+                    // 3) Real miniature syntax-tinted code/markdown page (.php/.cpp/.rs/.py/.md/.json/etc.)
+                    // 4) Clean mini-document wireframe while loading or for opaque binaries
                     let (badge_tag, badge_sym, fg_hex, bg_rgba) = file_badge_style(raw_path, light);
                     let ext_low = Path::new(raw_path)
                         .extension()
                         .and_then(|e| e.to_str())
                         .unwrap_or_default()
                         .to_ascii_lowercase();
-                    let shell_thumb = appshot::file_shell_thumbnail(raw_path, 256);
-                    let office_prev = if shell_thumb.is_none() {
-                        appshot::file_office_preview(raw_path)
-                    } else {
-                        appshot::OfficePreview::None
-                    };
-                    let text_lines = if shell_thumb.is_none()
-                        && matches!(office_prev, appshot::OfficePreview::None)
-                    {
-                        appshot::file_text_preview(raw_path)
-                    } else {
-                        None
-                    };
-                    let preview_body: AnyElement = if let Some(thumb) = shell_thumb {
-                        img(thumb)
-                            .size_full()
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element()
-                    } else if let appshot::OfficePreview::Image(thumb) = office_prev {
-                        img(thumb)
-                            .size_full()
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element()
-                    } else if let appshot::OfficePreview::Slide { title, lines } = office_prev {
-                        let mut slide = col()
-                            .size_full()
-                            .p(px(9.))
-                            .gap(px(4.))
-                            .overflow_hidden()
-                            .bg(rgb(page_bg))
-                            .child(
-                                div()
-                                    .w(px(28.))
-                                    .h(px(3.))
-                                    .rounded_full()
-                                    .bg(rgb(fg_hex)),
-                            )
-                            .child(
-                                div()
-                                    .w_full()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_size(px(10.))
-                                    .line_height(px(13.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(c.fg))
-                                    .child(title),
-                            );
-                        for ln in lines.into_iter().take(5) {
-                            slide = slide.child(
-                                div()
-                                    .w_full()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_size(px(8.5))
-                                    .line_height(px(11.))
-                                    .text_color(rgb(c.subtle))
-                                    .child(ln),
-                            );
+                    let preview = match appshot::lookup_file_preview(raw_path) {
+                        appshot::PreviewLookup::Ready(prev) => prev,
+                        appshot::PreviewLookup::NeedFetch => {
+                            let p = raw_path.clone();
+                            let weak = cx.weak_entity();
+                            cx.spawn(async move |_, cx| {
+                                let p_work = p.clone();
+                                let computed = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        appshot::compute_file_preview_blocking(&p_work, 320)
+                                    })
+                                    .await;
+                                appshot::store_file_preview(&p, computed);
+                                let _ = weak.update(cx, |_, cx| cx.notify());
+                            })
+                            .detach();
+                            appshot::FilePreview::Pending
                         }
-                        slide.into_any_element()
-                    } else if let Some(lines) = text_lines {
-                        let mut page = col()
+                    };
+                    let preview_body: AnyElement = match preview {
+                        appshot::FilePreview::Image(thumb) => img(thumb)
                             .size_full()
-                            .px(px(8.))
-                            .py(px(7.))
-                            .gap(px(1.5))
-                            .overflow_hidden()
-                            .bg(rgb(page_bg));
-                        for ln in lines {
-                            let (col_hex, weight) = syntax_line_color(&ln, &ext_low, light);
-                            page = page.child(
-                                div()
-                                    .w_full()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .font_family(mono_font.clone())
-                                    .text_size(px(8.5))
-                                    .line_height(px(10.5))
-                                    .font_weight(weight)
-                                    .text_color(rgb(col_hex))
-                                    .child(ln),
-                            );
+                            .rounded_t(px(8.))
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element(),
+                        appshot::FilePreview::Slide { title, lines } => {
+                            let mut slide = col()
+                                .size_full()
+                                .items_start()
+                                .text_left()
+                                .rounded_t(px(8.))
+                                .px(px(10.))
+                                .pt(px(10.))
+                                .pb(px(6.))
+                                .gap(px(3.5))
+                                .overflow_hidden()
+                                .bg(rgb(page_bg))
+                                .child(
+                                    div()
+                                        .w(px(24.))
+                                        .h(px(2.5))
+                                        .rounded_full()
+                                        .bg(rgb(fg_hex)),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_left()
+                                        .text_size(px(8.5))
+                                        .line_height(px(11.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(c.fg))
+                                        .child(title),
+                                );
+                            for ln in lines.into_iter().take(6) {
+                                slide = slide.child(
+                                    div()
+                                        .w_full()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_left()
+                                        .text_size(px(7.))
+                                        .line_height(px(9.2))
+                                        .text_color(rgb(c.subtle))
+                                        .child(ln),
+                                );
+                            }
+                            slide.into_any_element()
                         }
-                        page.into_any_element()
-                    } else {
-                        let line_col = rgba(if light { 0x00000014 } else { 0xffffff16 });
-                        let accent_col = rgba((fg_hex << 8) | 0x55);
-                        col()
-                            .size_full()
-                            .p(px(10.))
-                            .gap(px(5.))
-                            .bg(rgb(page_bg))
-                            .child(div().w(px(56.)).h(px(5.)).rounded_full().bg(accent_col))
-                            .child(div().w_full().h(px(4.)).rounded_full().bg(line_col))
-                            .child(div().w(px(118.)).h(px(4.)).rounded_full().bg(line_col))
-                            .child(div().w(px(94.)).h(px(4.)).rounded_full().bg(line_col))
-                            .child(div().w(px(124.)).h(px(4.)).rounded_full().bg(line_col))
-                            .into_any_element()
+                        appshot::FilePreview::Code(lines) => {
+                            let mut page = col()
+                                .size_full()
+                                .items_start()
+                                .text_left()
+                                .rounded_t(px(8.))
+                                .px(px(10.))
+                                .pt(px(9.))
+                                .pb(px(6.))
+                                .gap(px(1.))
+                                .overflow_hidden()
+                                .bg(rgb(page_bg));
+                            for ln in lines {
+                                let (col_hex, weight) = syntax_line_color(&ln, &ext_low, light);
+                                page = page.child(
+                                    div()
+                                        .w_full()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_left()
+                                        .font_family(mono_font.clone())
+                                        .text_size(px(6.2))
+                                        .line_height(px(8.))
+                                        .font_weight(weight)
+                                        .text_color(rgb(col_hex))
+                                        .child(ln),
+                                );
+                            }
+                            page.into_any_element()
+                        }
+                        appshot::FilePreview::Pending | appshot::FilePreview::None => {
+                            let line_col = rgba(if light { 0x00000014 } else { 0xffffff16 });
+                            let accent_col = rgba((fg_hex << 8) | 0x55);
+                            col()
+                                .size_full()
+                                .items_start()
+                                .rounded_t(px(8.))
+                                .p(px(10.))
+                                .gap(px(5.))
+                                .bg(rgb(page_bg))
+                                .child(div().w(px(52.)).h(px(4.5)).rounded_full().bg(accent_col))
+                                .child(div().w_full().h(px(3.5)).rounded_full().bg(line_col))
+                                .child(div().w(px(114.)).h(px(3.5)).rounded_full().bg(line_col))
+                                .child(div().w(px(90.)).h(px(3.5)).rounded_full().bg(line_col))
+                                .child(div().w(px(120.)).h(px(3.5)).rounded_full().bg(line_col))
+                                .into_any_element()
+                        }
                     };
                     let floating_badge = row()
                         .h(px(24.))
@@ -2153,12 +2176,8 @@ impl Desktop {
                                 div()
                                     .w(px(164.))
                                     .h(px(100.))
-                                    .rounded_t(px(7.))
+                                    .rounded_t(px(8.))
                                     .overflow_hidden()
-                                    .border_t_1()
-                                    .border_l_1()
-                                    .border_r_1()
-                                    .border_color(page_bd)
                                     .bg(rgb(page_bg))
                                     .child(preview_body)
                                     .child(fade_backdrop_overlay(fade_bg)),
