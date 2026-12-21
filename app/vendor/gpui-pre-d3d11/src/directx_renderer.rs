@@ -893,6 +893,7 @@ impl D3D11Renderer {
         }
 
         let mut i = start;
+        let mut last_blur_bits: u32 = 0;
         while i < end {
             if quads[i].background.pad == 0 {
                 let run_start = i;
@@ -909,11 +910,16 @@ impl D3D11Renderer {
                     run_start as u32,
                     (i - run_start) as u32,
                 )?;
+                last_blur_bits = 0;
                 continue;
             }
 
-            let radius_px = f32::from_bits(quads[i].background.pad).clamp(1.0, 48.0);
-            self.capture_and_blur_backdrop(radius_px)?;
+            let cur_bits = quads[i].background.pad;
+            if cur_bits != last_blur_bits {
+                let radius_px = f32::from_bits(cur_bits).clamp(1.0, 48.0);
+                self.capture_and_blur_backdrop(radius_px)?;
+                last_blur_bits = cur_bits;
+            }
             let devices = self.devices.as_ref().context("devices missing")?;
             let ctx = &devices.device_context;
             let bd_srv = self

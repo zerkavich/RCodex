@@ -490,8 +490,11 @@ impl Desktop {
         let slider_h = 66.
             + if has_slider { 44. } else { 0. }
             + if ultra_selected { 24. } else { 0. };
-        let list_rows_h = (self.session.models.len() as f32 * 32.).min(228.);
-        let list_h = (42. + list_rows_h).min(max_card_h);
+        let has_default_row = self.session.models.iter().any(|m| m.is_default);
+        let list_rows_h = (self.session.models.len() as f32 * 29.
+            + if has_default_row { 53. } else { 0. })
+        .min(266.);
+        let list_h = (40. + list_rows_h).min(max_card_h);
         let card_h = slider_h + (list_h - slider_h) * list_t;
 
         // Build slider panel layer
@@ -832,29 +835,64 @@ impl Desktop {
             None
         };
 
-        // Build model list panel layer
+        // Build model list panel layer (1:1 with official `model_selector.png` & `ModelListMotion-iyH7rX`)
         let list_layer = if list_t > 0.005 {
-            let scroll_h = (list_h - 42.).max(80.);
-            let models_scrollable = (self.session.models.len() as f32 * 32.) > scroll_h;
+            let default_idx = self.session.models.iter().position(|m| m.is_default);
+            let default_active = default_idx
+                .is_some_and(|idx| self.session.models[idx].id == self.chat().info.model);
+            let row_h = 29.;
+            let extra_rows = if default_idx.is_some() { 2. } else { 0. }; // "По умолчанию" + "Рекомендуемый набор моделей"
+            let total_list_h = self.session.models.len() as f32 * row_h + extra_rows * 28.;
+            let scroll_h = (list_h - 40.).max(80.);
+            let models_scrollable = total_list_h > scroll_h;
             let mut list_scroll = col()
                 .id("reasoning-models-scroll")
                 .w_full()
-                .when(models_scrollable, |s| s.h_full().pr(px(11.)))
+                .when(models_scrollable, |s| s.h_full().pr(px(10.)))
                 .when(!models_scrollable, |s| s.max_h(px(scroll_h)))
                 .overflow_y_scroll()
                 .track_scroll(&self.reasoning_picker.models_scroll)
-                .gap(px(2.));
+                .gap(px(1.));
+            if let Some(def_i) = default_idx {
+                list_scroll = list_scroll
+                    .child(
+                        tile("reasoning-model-default", cx, move |t, _, _| {
+                            t.select_picker_model(def_i)
+                        })
+                        .h(px(row_h))
+                        .flex_shrink_0()
+                        .px(px(8.))
+                        .text_size(px(13.5))
+                        .rounded(px(8.))
+                        .hover(move |s| s.bg(rgb(c.pop_hover)))
+                        .child(label(tr("По умолчанию")).flex_1().text_color(rgb(c.fg)))
+                        .when(default_active, |s| s.child(icon("check", 14., c.subtle))),
+                    )
+                    .child(
+                        div()
+                            .h(px(24.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .px(px(8.))
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(rgb(c.muted))
+                            .child(tr("Рекомендуемый набор моделей")),
+                    );
+            }
             for (index, model) in self.session.models.iter().enumerate() {
                 let is_active = model.id == self.chat().info.model;
                 list_scroll = list_scroll.child(
                     tile(("reasoning-model-choice", index), cx, move |t, _, _| {
                         t.select_picker_model(index)
                     })
-                    .h(px(30.))
+                    .h(px(row_h))
                     .flex_shrink_0()
                     .px(px(8.))
                     .gap(px(6.))
-                    .text_size(px(13.))
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight::NORMAL)
                     .rounded(px(8.))
                     .when(index == self.reasoning_picker.selected, |s| {
                         s.bg(rgb(c.pop_hover))
@@ -863,42 +901,39 @@ impl Desktop {
                     .child(
                         label(name(&model.label).to_owned())
                             .flex_1()
-                            .when(is_active, |s| s.font_weight(FontWeight::SEMIBOLD)),
+                            .text_color(rgb(c.fg)),
                     )
-                    .when(model.is_default && !is_active, |s| {
-                        s.child(
-                            label(tr("По умолчанию"))
-                                .flex_shrink_0()
-                                .text_size(px(11.))
-                                .text_color(rgb(c.muted)),
-                        )
-                    })
-                    .when(is_active, |s| s.child(icon("check", 14., BLUE_FILL))),
+                    .when(is_active, |s| s.child(icon("check", 14., c.subtle))),
                 );
             }
+            let show_fade = models_scrollable
+                && (self.reasoning_picker.models_scroll.max_offset().y
+                    + self.reasoning_picker.models_scroll.offset().y
+                    > px(4.)
+                    || self.reasoning_picker.models_scroll.max_offset().y <= px(0.5));
+            let fade_rgb = if light { 0xf9f9f9 } else { 0x2d2c2d };
             Some(
                 col()
                     .absolute()
                     .left_0()
                     .right_0()
                     .top(px(10. * (1. - list_t)))
-                    .opacity(((list_t - 0.12) / 0.88).clamp(0., 1.))
+                    .opacity(((list_t - 0.14) / 0.86).clamp(0., 1.))
                     .p(px(6.))
-                    .gap(px(2.))
+                    .gap(px(1.))
                     .child(
                         tile("reasoning-back", cx, |t, _, _| {
                             t.menu = Some(Menu::Reasoning)
                         })
-                        .gap(px(6.))
-                        .h(px(28.))
+                        .gap(px(4.))
+                        .h(px(26.))
                         .flex_shrink_0()
-                        .px(px(7.))
+                        .px(px(8.))
                         .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(c.subtle))
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(rgb(c.muted))
                         .rounded(px(8.))
                         .hover(move |s| s.bg(rgb(c.pop_hover)).text_color(rgb(c.fg)))
-                        .child(icon("chevron-left", 14., c.muted))
                         .child(tr("Выбрать модель")),
                     )
                     .child(
@@ -908,6 +943,24 @@ impl Desktop {
                             .when(models_scrollable, |s| s.h(px(scroll_h)))
                             .overflow_hidden()
                             .child(list_scroll)
+                            .when(show_fade, |s| {
+                                s.child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .bottom_0()
+                                        .h(px(24.))
+                                        .bg(gpui::linear_gradient(
+                                            180.,
+                                            gpui::linear_color_stop(rgba(fade_rgb << 8), 0.),
+                                            gpui::linear_color_stop(
+                                                rgba((fade_rgb << 8) | 0xdc),
+                                                1.,
+                                            ),
+                                        )),
+                                )
+                            })
                             .when(models_scrollable, |s| {
                                 s.child(typography::menu_scrollbar(
                                     &self.reasoning_picker.models_scroll,

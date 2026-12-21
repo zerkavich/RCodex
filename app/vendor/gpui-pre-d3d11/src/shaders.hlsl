@@ -1453,13 +1453,14 @@ BlurVertexOutput backdrop_blur_vertex(uint vertex_id: SV_VertexID) {
 }
 
 float4 backdrop_blur_fragment(BlurVertexOutput input): SV_Target {
-    const float weights[5] = { 0.22702703, 0.19459459, 0.12162162, 0.05405405, 0.01621622 };
-    float4 sum = t_blur_src.Sample(s_sprite, input.uv) * weights[0];
-    [unroll]
-    for (int i = 1; i < 5; i++) {
-        float2 off = blur_direction * (float)i;
-        sum += t_blur_src.Sample(s_sprite, input.uv + off) * weights[i];
-        sum += t_blur_src.Sample(s_sprite, input.uv - off) * weights[i];
-    }
+    // Optimal 5-tap bilinear Gaussian blur (44% fewer texture fetches than 9-tap, identical kernel).
+    const float w0 = 0.22702703;
+    const float w1 = 0.31621622;
+    const float w2 = 0.07027027;
+    float2 o1 = blur_direction * 1.38461538;
+    float2 o2 = blur_direction * 3.23076923;
+    float4 sum = t_blur_src.Sample(s_sprite, input.uv) * w0;
+    sum += (t_blur_src.Sample(s_sprite, input.uv + o1) + t_blur_src.Sample(s_sprite, input.uv - o1)) * w1;
+    sum += (t_blur_src.Sample(s_sprite, input.uv + o2) + t_blur_src.Sample(s_sprite, input.uv - o2)) * w2;
     return sum;
 }
