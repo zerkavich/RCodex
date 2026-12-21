@@ -117,6 +117,10 @@ fn readable_mentions(source: &str) -> (String, Vec<Range<usize>>) {
     (text, ranges)
 }
 
+pub(super) fn plain_display_text(source: &str) -> String {
+    readable_mentions(source).0
+}
+
 pub(super) fn user_message(id: impl Into<ElementId>, source: &str) -> SelectableText {
     let (text, spans) = readable_mentions(source);
     SelectableText::new(id, text).highlights(spans.into_iter().map(|span| {

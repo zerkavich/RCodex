@@ -1227,9 +1227,12 @@ impl Desktop {
                             .is_some_and(|hit| hit.id == m.id));
                 let long = excerpt.is_some();
                 let bubble_bg = if long { c.raised } else { self.prefs().accent };
-                let open_p = self.motion.ui_disclosure_progress(&motion_key, expanded);
-                let animating = long && !self.motion.reduced && self.motion.ui_disclosure_moving(&motion_key);
-                let text_el = if animating {
+                let bubble_anim = if long && !self.motion.reduced {
+                    self.motion.user_bubble_anim(&motion_key)
+                } else {
+                    None
+                };
+                let text_el = if bubble_anim.is_some() {
                     div().child(typography::user_message(("user-text", id_ix), &txt))
                 } else if let Some(part) = excerpt.filter(|_| !expanded) {
                     div().child(typography::user_message(
@@ -1239,57 +1242,99 @@ impl Desktop {
                 } else {
                     div().child(typography::user_message(("user-text", id_ix), &txt))
                 };
-                let fade_alpha = (1. - open_p).clamp(0., 1.);
                 let text_wrap = if long {
-                    let top_mid = ((fade_alpha * 0.45) * 255.).round().clamp(0., 255.) as u32;
-                    let bot_a = (fade_alpha * 255.).round().clamp(0., 255.) as u32;
-                    let mut wrap = div().relative().child(text_el);
-                    if animating {
+                    let top_mid = ((0.45) * 255.0_f32).round().clamp(0., 255.) as u32;
+                    let fade_overlay = col()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(px(34.))
+                        .child(
+                            div().w_full().h(px(18.)).bg(linear_gradient(
+                                180.,
+                                linear_color_stop(rgba(bubble_bg << 8), 0.),
+                                linear_color_stop(rgba((bubble_bg << 8) | top_mid), 1.),
+                            )),
+                        )
+                        .child(
+                            div().w_full().h(px(16.)).bg(linear_gradient(
+                                180.,
+                                linear_color_stop(rgba((bubble_bg << 8) | top_mid), 0.),
+                                linear_color_stop(rgba((bubble_bg << 8) | 0xff), 1.),
+                            )),
+                        );
+                    if let Some((seq, target_open)) = bubble_anim {
                         let line_h = 22.75 * z;
-                        let collapsed_h = revise::MAX_LINES as f32 * line_h;
-                        let full_lines = revise::wrapped_line_count(
-                            &txt,
-                            width * 0.70 - 32.,
+                        let wrap_w = width * 0.70 - 32.;
+                        let font_family = self.prefs().fonts.body();
+                        let collapsed_text = excerpt
+                            .map(|p| typography::plain_display_text(&format!("{p}…")))
+                            .unwrap_or_default();
+                        let collapsed_lines = revise::wrapped_line_count(
+                            &collapsed_text,
+                            wrap_w,
                             14. * z,
-                            self.prefs().fonts.body(),
+                            font_family.clone(),
                             w,
                         );
+                        let full_text = typography::plain_display_text(&txt);
+                        let full_lines = revise::wrapped_line_count(
+                            &full_text,
+                            wrap_w,
+                            14. * z,
+                            font_family,
+                            w,
+                        );
+                        let collapsed_h = collapsed_lines as f32 * line_h;
                         let full_h = (full_lines as f32 * line_h).max(collapsed_h);
-                        let cur_h = collapsed_h + (full_h - collapsed_h) * open_p.clamp(0., 1.);
-                        wrap = wrap.h(px(cur_h)).overflow_hidden();
+                        let (from_h, to_h) = if target_open {
+                            (collapsed_h, full_h)
+                        } else {
+                            (full_h, collapsed_h)
+                        };
+                        let fade_id =
+                            SharedString::from(format!("user-fade/{motion_key}/{seq}"));
+                        let box_id =
+                            SharedString::from(format!("user-box/{motion_key}/{seq}"));
+                        let anim_fade = fade_overlay
+                            .with_animation(
+                                fade_id,
+                                Animation::new(Duration::from_millis(240))
+                                    .with_easing(|t| 1. - (1. - t).powi(3)),
+                                move |el, delta| {
+                                    el.opacity(if target_open {
+                                        (1. - delta).clamp(0., 1.)
+                                    } else {
+                                        delta.clamp(0., 1.)
+                                    })
+                                },
+                            )
+                            .into_any_element();
+                        div()
+                            .relative()
+                            .flex_shrink_0()
+                            .child(text_el)
+                            .child(anim_fade)
+                            .with_animation(
+                                box_id,
+                                Animation::new(Duration::from_millis(240))
+                                    .with_easing(|t| 1. - (1. - t).powi(3)),
+                                move |el, delta| {
+                                    let h = from_h + (to_h - from_h) * delta;
+                                    el.h(px(h)).overflow_hidden()
+                                },
+                            )
+                            .into_any_element()
+                    } else {
+                        div()
+                            .relative()
+                            .child(text_el)
+                            .when(!expanded, |s| s.child(fade_overlay))
+                            .into_any_element()
                     }
-                    wrap.when(fade_alpha > 0.01, |s| {
-                        s.child(
-                            col()
-                                .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom_0()
-                                .h(px(34.))
-                                .child(
-                                    div().w_full().h(px(18.)).bg(linear_gradient(
-                                        180.,
-                                        linear_color_stop(rgba(bubble_bg << 8), 0.),
-                                        linear_color_stop(
-                                            rgba((bubble_bg << 8) | top_mid),
-                                            1.,
-                                        ),
-                                    )),
-                                )
-                                .child(
-                                    div().w_full().h(px(16.)).bg(linear_gradient(
-                                        180.,
-                                        linear_color_stop(
-                                            rgba((bubble_bg << 8) | top_mid),
-                                            0.,
-                                        ),
-                                        linear_color_stop(rgba((bubble_bg << 8) | bot_a), 1.),
-                                    )),
-                                ),
-                        )
-                    })
                 } else {
-                    text_el
+                    text_el.into_any_element()
                 };
                 let mut shown = col().gap(px(7.)).child(text_wrap);
                 if excerpt.is_some() {
@@ -1302,7 +1347,7 @@ impl Desktop {
                             } else {
                                 expanded_set.insert(key.clone());
                             }
-                            t.motion.toggle_ui_disclosure(&motion_key, was_open);
+                            t.motion.toggle_user_bubble(&motion_key, was_open);
                         })
                         .self_start()
                         .text_size(px(13. * z))

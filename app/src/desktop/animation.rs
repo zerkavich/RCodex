@@ -253,6 +253,7 @@ pub(super) struct Motion {
     pub(super) drawer_open: bool,
     pub(super) disclosures: HashMap<String, (Track, f32)>,
     pub(super) ui_disclosures: HashMap<String, (Track, f32, bool)>,
+    pub(super) user_bubbles: HashMap<String, (u64, Instant, bool)>,
     pub(super) hovers: HashMap<SharedString, (Track, f32, bool)>,
     pub(super) chat_wheel: SmoothScroll,
     pub(super) side_wheel: SmoothScroll,
@@ -357,6 +358,18 @@ impl Motion {
         self.ui_disclosures
             .get(key)
             .is_some_and(|item| item.0.moving())
+    }
+    pub(super) fn toggle_user_bubble(&mut self, key: &str, was_open: bool) {
+        let next_gen = self
+            .user_bubbles
+            .get(key)
+            .map_or(1, |(g, _, _)| g.saturating_add(1));
+        self.user_bubbles
+            .insert(key.to_owned(), (next_gen, Instant::now(), !was_open));
+    }
+    pub(super) fn user_bubble_anim(&self, key: &str) -> Option<(u64, bool)> {
+        let &(seq, started, target_open) = self.user_bubbles.get(key)?;
+        (started.elapsed() < Duration::from_millis(260)).then_some((seq, target_open))
     }
     pub(super) fn set_hover(&mut self, key: SharedString, inside: bool) {
         if inside {
@@ -604,6 +617,8 @@ impl Desktop {
             *value = track.set(now, *target as u8 as f32, motion::Curve::Snappy(150), reduced);
             track.moving()
         });
+        fx.user_bubbles
+            .retain(|_, (_, started, _)| !reduced && now.saturating_duration_since(*started) < Duration::from_millis(280));
         fx.hovers.retain(|_, (track, value, active)| {
             *value = track.set(now, *active as u8 as f32, motion::Curve::EaseOut(75), reduced);
             track.moving() || *active
@@ -652,6 +667,7 @@ impl Desktop {
             || ultra_sparkles_active
             || !fx.disclosures.is_empty()
             || !fx.ui_disclosures.is_empty()
+            || !fx.user_bubbles.is_empty()
             || hovers_moving
             || wheel_moving
             || self.meter.moving()
