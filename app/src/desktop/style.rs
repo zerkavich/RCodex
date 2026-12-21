@@ -50,11 +50,33 @@ impl Colors {
     }
     /// Hairline border around the rounded main chat surface and right panel
     /// (`[data-app-shell-surface-backing]:after` `--color-border`).
-    pub fn surface_border(self) -> Rgba {
+    pub(super) fn surface_border(self) -> Rgba {
         rgba(if self.bg == 0xffffff {
             0x0d0d0d1a
         } else {
-            0xffffff1a
+            0xffffff1f
+        })
+    }
+    /// Translucent popover background matching `webview.asar`
+    /// (`bg-surface-elevated-secondary/90`).
+    pub(super) fn pop_bg(self) -> Rgba {
+        rgba((self.pop << 8) | 0xe6)
+    }
+    /// Translucent `+`/`@`/`$` menu background (`--color-surface-elevated-secondary/90`).
+    pub(super) fn pop_add_bg(self) -> Rgba {
+        rgba(if self.bg == 0xffffff {
+            0xffffffe6
+        } else {
+            0x2e2d2ee6
+        })
+    }
+    /// Hairline popover ring matching `webview.asar`
+    /// (`--color-border-overlay` / `--color-border`: light `--alpha-10`, dark `--alpha-12`).
+    pub(super) fn pop_border_rgba(self) -> Rgba {
+        rgba(if self.bg == 0xffffff {
+            0x0d0d0d1a
+        } else {
+            0xffffff1f
         })
     }
     pub fn new(light: bool) -> Self {
@@ -1175,6 +1197,14 @@ impl Render for Desktop {
             }))
             .when(self.drag.is_some(), |s| s.cursor(CursorStyle::ResizeLeftRight))
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {
+                if this.hud.is_dragging() {
+                    if e.pressed_button == Some(MouseButton::Left) {
+                        this.hud_drag_move(e.position, w, cx);
+                    } else {
+                        this.hud_drag_end(cx);
+                    }
+                    return;
+                }
                 if this.reasoning_picker.is_dragging() {
                     if e.pressed_button == Some(MouseButton::Left) {
                         this.drag_effort(e.position.x, cx);
@@ -1239,6 +1269,10 @@ impl Render for Desktop {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseUpEvent, w, cx| {
+                    if this.hud.is_dragging() {
+                        this.hud_drag_end(cx);
+                        return;
+                    }
                     if this.reasoning_picker.is_dragging() {
                         this.finish_effort_drag(e.position.x, cx);
                         return;
@@ -1346,7 +1380,7 @@ impl Render for Desktop {
                 .flatten()
         });
         if let Some(m) = visible_menu {
-            if matches!(m, Menu::Add | Menu::ComposerAccess) {
+            if matches!(m, Menu::Add | Menu::ComposerAccess | Menu::ConfirmFull) {
                 root = root.children(self.anchored_composer_menu(m, width, height, cx));
             } else if matches!(m, Menu::Reasoning | Menu::ReasoningModels) {
                 root = root.children(self.reasoning_view(m, w, cx));

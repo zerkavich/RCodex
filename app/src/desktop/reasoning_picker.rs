@@ -473,7 +473,7 @@ impl Desktop {
         let list_t = self.motion.reasoning_list_t.clamp(0., 1.);
         let light = self.prefs().light;
         let c = self.colors();
-        let card_border = rgba(if light { 0x00000018 } else { 0xffffff1c });
+        let card_border = c.pop_border_rgba();
 
         let effort = locked.map_or(self.chat().info.effort.as_str(), |(_, effort)| effort);
         let selected = model
@@ -524,7 +524,7 @@ impl Desktop {
                 16.,
                 Some(24.),
                 FontWeight::SEMIBOLD,
-                Some(168.),
+                None,
                 false,
             );
             let model_label = row()
@@ -931,7 +931,7 @@ impl Desktop {
             .overflow_hidden()
             .when(self.menu.is_some(), |card| card.occlude())
             .rounded(px(18.))
-            .bg(rgb(c.pop))
+            .bg(c.pop_bg())
             .border_1()
             .border_color(card_border)
             .text_color(rgb(c.fg))

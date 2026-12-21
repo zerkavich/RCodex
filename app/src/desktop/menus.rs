@@ -2089,7 +2089,7 @@ impl Desktop {
             }
         }
         let max_h = if let Some(anchor) = add.or_else(|| {
-            (menu == Menu::ComposerAccess)
+            matches!(menu, Menu::ComposerAccess | Menu::ConfirmFull)
                 .then(|| self.composer_access_bounds.get())
                 .flatten()
         }) {
@@ -2111,22 +2111,15 @@ impl Desktop {
         let add_bg = if light { 0xffffff } else { 0x2e2d2e };
         let add_inner_h = (max_h - 14.).max(40.);
         let add_scrollable = is_add && total > max_h + 1.;
-        let pop_border = if is_add {
-            if light {
-                rgba(0x00000018)
-            } else {
-                rgb(0x3f3e3f)
-            }
-        } else {
-            rgb(c.pop_border)
-        };
+        let pop_border = c.pop_border_rgba();
+        let anchored_composer = matches!(menu, Menu::Add | Menu::ComposerAccess | Menu::ConfirmFull);
         let mut popup = col()
             .id("popup-menu")
             .opacity(enter)
-            .when(matches!(menu, Menu::Add | Menu::ComposerAccess), |popup| {
+            .when(anchored_composer, |popup| {
                 popup.relative().top(px(5. * (1. - enter)))
             })
-            .when(!matches!(menu, Menu::Add | Menu::ComposerAccess), |popup| {
+            .when(!anchored_composer, |popup| {
                 popup.absolute().left(px(x)).top(px(y + dy * (1. - enter)))
             })
             .w(px(menu_w))
@@ -2142,7 +2135,7 @@ impl Desktop {
             .rounded(px(if is_add { 16. } else { 14. }))
             .border_1()
             .border_color(pop_border)
-            .bg(rgb(if is_add { add_bg } else { c.pop }))
+            .bg(if is_add { c.pop_add_bg() } else { c.pop_bg() })
             .shadow_lg()
             .text_size(px(13.4))
             .text_color(rgb(c.fg))
@@ -2153,7 +2146,7 @@ impl Desktop {
                 }
                 let trigger = match menu {
                     Menu::Add => t.composer_add_bounds.get(),
-                    Menu::ComposerAccess => t.composer_access_bounds.get(),
+                    Menu::ComposerAccess | Menu::ConfirmFull => t.composer_access_bounds.get(),
                     _ => None,
                 };
                 if trigger.is_some_and(|bounds| bounds.contains(&event.position)) {

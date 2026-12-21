@@ -837,6 +837,7 @@ pub(super) enum FilePreview {
     Image(Arc<RenderImage>),
     Slide { title: String, lines: Vec<String> },
     Code(Vec<String>),
+    Empty,
     None,
 }
 
@@ -849,17 +850,19 @@ static FILE_PREVIEW_CACHE: LazyLock<Mutex<HashMap<String, FilePreview>>> =
     LazyLock::new(Default::default);
 
 pub(super) fn lookup_file_preview(path: &str) -> PreviewLookup {
+    let key = normalize_win_path(path);
     let mut cache = FILE_PREVIEW_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(existing) = cache.get(path) {
+    if let Some(existing) = cache.get(&key) {
         return PreviewLookup::Ready(existing.clone());
     }
-    cache.insert(path.to_owned(), FilePreview::Pending);
+    cache.insert(key, FilePreview::Pending);
     PreviewLookup::NeedFetch
 }
 
 pub(super) fn store_file_preview(path: &str, preview: FilePreview) {
+    let key = normalize_win_path(path);
     let mut cache = FILE_PREVIEW_CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    cache.insert(path.to_owned(), preview);
+    cache.insert(key, preview);
 }
 
 /// Renders a BGRA `RenderImage` with subtle progressive soft blur (crisp top -> softly blurred bottom)
@@ -1002,8 +1005,10 @@ pub(super) fn compute_file_preview_blocking(path: &str, max_px: u32) -> FilePrev
         }
         return load_office_preview(&norm);
     }
-    if let Some(lines) = read_preview_lines(&norm) {
-        return FilePreview::Code(lines);
+    match read_preview_lines(&norm) {
+        TextPreview::Lines(lines) => return FilePreview::Code(lines),
+        TextPreview::Empty => return FilePreview::Empty,
+        TextPreview::Skip => {}
     }
     #[cfg(windows)]
     if let Some(thumb) = win::shell_thumbnail(&norm, max_px) {
@@ -1469,6 +1474,30 @@ fn decode_text_preview_bytes(buf: &[u8]) -> Option<String> {
         return Some(String::from_utf16_lossy(&units));
     }
     if buf.contains(&0) {
+        // Heuristic for BOM-less UTF-16LE/BE source files (e.g. Windows scripts/headers).
+        if buf.len() >= 4 && buf.len().is_multiple_of(2) {
+            let even_nuls = buf.iter().step_by(2).filter(|&&b| b == 0).count();
+            let odd_nuls = buf.iter().skip(1).step_by(2).filter(|&&b| b == 0).count();
+            let half = buf.len() / 2;
+            if odd_nuls * 5 > half * 2 && even_nuls * 10 < half {
+                let units: Vec<u16> = buf
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes(*c))
+                    .collect();
+                return Some(String::from_utf16_lossy(&units));
+            }
+            if even_nuls * 5 > half * 2 && odd_nuls * 10 < half {
+                let units: Vec<u16> = buf
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_be_bytes(*c))
+                    .collect();
+                return Some(String::from_utf16_lossy(&units));
+            }
+        }
         return None;
     }
     if let Ok(utf8) = std::str::from_utf8(buf) {
@@ -1501,10 +1530,18 @@ fn decode_text_preview_bytes(buf: &[u8]) -> Option<String> {
     Some(out)
 }
 
-fn read_preview_lines(path: &str) -> Option<Vec<String>> {
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() || meta.len() == 0 || meta.len() > 8 * 1024 * 1024 {
-        return None;
+enum TextPreview {
+    Lines(Vec<String>),
+    Empty,
+    Skip,
+}
+
+fn read_preview_lines(path: &str) -> TextPreview {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return TextPreview::Skip;
+    };
+    if !meta.is_file() || meta.len() > 8 * 1024 * 1024 {
+        return TextPreview::Skip;
     }
     let ext = Path::new(path)
         .extension()
@@ -1515,14 +1552,23 @@ fn read_preview_lines(path: &str) -> Option<Vec<String>> {
         ext.as_str(),
         "pdf" | "pptx" | "ppt" | "docx" | "doc" | "xlsx" | "xls" | "zip" | "7z" | "rar" | "gz"
             | "tar" | "exe" | "dll" | "bin" | "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
-            | "mp3" | "mp4" | "wav" | "ogg"
+            | "mp3" | "mp4" | "mkv" | "mov" | "avi" | "webm" | "wav" | "ogg"
     ) {
-        return None;
+        return TextPreview::Skip;
     }
-    let f = std::fs::File::open(path).ok()?;
-    let mut buf = Vec::with_capacity(3072);
-    f.take(3072).read_to_end(&mut buf).ok()?;
-    let text = decode_text_preview_bytes(&buf)?;
+    if meta.len() == 0 {
+        return TextPreview::Empty;
+    }
+    let Ok(f) = std::fs::File::open(path) else {
+        return TextPreview::Skip;
+    };
+    let mut buf = Vec::with_capacity(4096);
+    if f.take(4096).read_to_end(&mut buf).is_err() {
+        return TextPreview::Skip;
+    }
+    let Some(text) = decode_text_preview_bytes(&buf) else {
+        return TextPreview::Skip;
+    };
     let expanded: Vec<String> = text
         .trim_start_matches('\u{feff}')
         .lines()
@@ -1531,9 +1577,9 @@ fn read_preview_lines(path: &str) -> Option<Vec<String>> {
         .map(|l| l.replace('\t', "  "))
         .collect();
     if expanded.is_empty() {
-        return None;
+        return TextPreview::Empty;
     }
-    Some(dedent_preview_lines(&expanded))
+    TextPreview::Lines(dedent_preview_lines(&expanded))
 }
 
 #[cfg(test)]

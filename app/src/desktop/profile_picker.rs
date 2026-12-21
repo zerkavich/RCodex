@@ -61,23 +61,38 @@ impl Desktop {
         let profile = self.session.profile();
         let anchor = self.profile_picker.anchor.clone();
         let c = self.colors();
+        let fill = if self.prefs().light { c.hover } else { 0x474647 };
+        let open = self.profile_picker.open();
         tile("connection-profile", cx, |t, _, cx| t.toggle_profile_menu(cx))
-        .relative()
-        .flex_shrink_0()
-        .min_w(px(22.))
-        .h(px(24.))
-        .px(px(5.))
-        .gap(px(4.))
-        .rounded(px(7.))
-        .hover(move |s| s.bg(rgb(c.hover)))
-        .aria_label(format!("{} · {}", tr("Профили"), profile.label()))
-        .aria_expanded(self.profile_picker.open())
-        .child(icon("settings", 12., c.muted))
-        .when(width >= 490., |s| {
-            s.child(label(profile.label().to_owned()).max_w(px(74.)).truncate().text_size(px(13. * self.prefs().zoom)).text_color(rgb(c.muted)))
-        })
-        .child(canvas(|_, _, _| (), move |bounds, _, _, _| anchor.set(Some(bounds)))
-            .absolute().top_0().left_0().size_full())
+            .relative()
+            .flex_shrink_0()
+            .min_w(px(28.))
+            .h(px(28.))
+            .px(px(7.2))
+            .gap(px(5.))
+            .rounded_full()
+            .when(open, |s| s.bg(rgb(fill)))
+            .hover(move |s| s.bg(rgb(fill)))
+            .aria_label(format!("{} · {}", tr("Профили"), profile.label()))
+            .aria_expanded(open)
+            .child(icon("settings", 14., if open { c.fg } else { c.muted }))
+            .when(width >= 490., |s| {
+                s.child(
+                    label(profile.label().to_owned())
+                        .max_w(px(84.))
+                        .truncate()
+                        .text_size(px(13. * self.prefs().zoom))
+                        .text_color(rgb(if open { c.fg } else { c.muted })),
+                )
+                .child(icon("chevron-down", 11., c.muted))
+            })
+            .child(
+                canvas(|_, _, _| (), move |bounds, _, _, _| anchor.set(Some(bounds)))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
     }
 
     pub(super) fn profile_menu(&self, cx: &mut Cx) -> Option<impl IntoElement> {
@@ -90,7 +105,6 @@ impl Desktop {
         let c = self.colors();
         let active = self.session.profile();
         let hover = if self.prefs().light { c.hover } else { c.pop_hover };
-        let border = if self.prefs().light { c.border } else { c.pop_border };
         let profile_list = col().id("connection-profiles-list").overflow_y_scroll()
             .max_h(px((f32::from(anchor.top()) - 100.).clamp(65., 220.)))
             .children(picker.profiles.iter().enumerate().map(|(index, profile)| {
@@ -112,8 +126,8 @@ impl Desktop {
             .opacity(enter)
             .when(picker.open(), |s| s.occlude())
             .w(px(203.)).p(px(5.))
-            .gap(px(4.)).rounded(px(14.)).border_1().border_color(rgb(border))
-            .bg(rgb(c.pop)).shadow_lg().text_size(px(13.))
+            .gap(px(4.)).rounded(px(16.)).border_1().border_color(c.pop_border_rgba())
+            .bg(c.pop_bg()).shadow_lg().text_size(px(13.))
             .on_mouse_down_out(cx.listener(|t, event: &MouseDownEvent, _, cx| {
                 if !t.profile_picker.open() {
                     return;

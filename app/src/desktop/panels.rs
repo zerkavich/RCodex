@@ -595,6 +595,7 @@ impl Desktop {
             .w(px(width))
             .h_full()
             .flex_shrink_0()
+            .relative()
             .border_l_1()
             .border_t_1()
             .border_color(c.surface_border())

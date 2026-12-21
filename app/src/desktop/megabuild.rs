@@ -10,7 +10,10 @@ const HOME: &str = r"D:\.codex";
 pub(super) struct Hud {
     reader: HudReader,
     anchor: Rc<Cell<Option<Bounds<Pixels>>>>,
+    card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     pinned: bool,
+    pinned_pos: Option<(f32, f32)>,
+    drag_grab: Option<(f32, f32)>,
     hover: [bool; 2],
     close: Option<Task<()>>,
     model_hover: Option<String>,
@@ -30,7 +33,10 @@ impl Hud {
                 (proxy, proxy_pid().is_file())
             }),
             anchor: Default::default(),
+            card_bounds: Default::default(),
             pinned: false,
+            pinned_pos: None,
+            drag_grab: None,
             hover: [false; 2],
             close: None,
             model_hover: None,
@@ -42,6 +48,9 @@ impl Hud {
     }
     pub(super) fn open(&self) -> bool {
         self.pinned || self.hover.iter().any(|v| *v) || self.close.is_some()
+    }
+    pub(super) fn is_dragging(&self) -> bool {
+        self.drag_grab.is_some()
     }
     pub(super) fn modal_open(&self) -> bool {
         self.solver.is_some()
@@ -75,6 +84,33 @@ impl Desktop {
     pub(super) fn hud_pin(&mut self, cx: &mut Cx) {
         self.hud.close = None;
         self.hud.pinned = !self.hud.pinned;
+        if !self.hud.pinned {
+            self.hud.pinned_pos = None;
+            self.hud.drag_grab = None;
+        }
+        cx.notify();
+    }
+    pub(super) fn hud_drag_move(&mut self, pos: Point<Pixels>, w: &Win, cx: &mut Cx) {
+        let Some((gx, gy)) = self.hud.drag_grab else {
+            return;
+        };
+        let vw = f32::from(w.viewport_size().width);
+        let vh = f32::from(w.viewport_size().height);
+        let (cw, ch) = self
+            .hud
+            .card_bounds
+            .get()
+            .map(|b| (f32::from(b.size.width), f32::from(b.size.height)))
+            .unwrap_or((284., 180.));
+        let max_x = (vw - cw - 8.).max(8.);
+        let max_y = (vh - ch - 8.).max(8.);
+        let nx = (f32::from(pos.x) - gx).clamp(8., max_x);
+        let ny = (f32::from(pos.y) - gy).clamp(8., max_y);
+        self.hud.pinned_pos = Some((nx, ny));
+        cx.notify();
+    }
+    pub(super) fn hud_drag_end(&mut self, cx: &mut Cx) {
+        self.hud.drag_grab = None;
         cx.notify();
     }
     pub(super) fn dismiss_hud_solver(&mut self, w: &mut Win, cx: &mut Cx) {
@@ -214,22 +250,54 @@ impl Desktop {
                         cx.notify();
                     }))
             }));
+        let card_bounds = self.hud.card_bounds.clone();
+        let pinned = self.hud.pinned;
+        let dragging = self.hud.drag_grab.is_some();
         let panel = col()
             .id("megabuild-hud-card")
+            .relative()
             .w(px(width))
             .max_h(px(max_height))
             .overflow_y_scroll()
             .occlude()
             .p(px(10.))
             .gap(px(7.))
-            .rounded(px(10.))
+            .rounded(px(12.))
             .border_1()
-            .border_color(rgb(c.pop_border))
-            .bg(rgb(c.pop))
+            .border_color(c.pop_border_rgba())
+            .bg(c.pop_bg())
             .text_color(rgb(c.fg))
             .text_size(px(11.5))
             .line_height(px(15.))
             .shadow_lg()
+            .when(pinned, |s| {
+                s.cursor(if dragging {
+                    CursorStyle::ClosedHand
+                } else {
+                    CursorStyle::OpenHand
+                })
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|t, e: &MouseDownEvent, _, cx| {
+                        if t.hud.pinned
+                            && let Some(b) = t.hud.card_bounds.get()
+                        {
+                            let gx = f32::from(e.position.x - b.left());
+                            let gy = f32::from(e.position.y - b.top());
+                            t.hud.drag_grab = Some((gx, gy));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }),
+                )
+            })
+            .child(
+                canvas(|_, _, _| (), move |b, _, _, _| card_bounds.set(Some(b)))
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
             .on_hover(cx.listener(|t, inside: &bool, _, cx| t.hud_hover(1, *inside, cx)))
             .child(
                 col()
@@ -243,7 +311,19 @@ impl Desktop {
                                 used / 1000,
                                 limit / 1000
                             ))
-                            .when(self.hud.pinned, |s| s.child(icon("pin", 11., c.muted))),
+                            .when(pinned, |s| {
+                                s.child(
+                                    tile("hud-unpin", cx, |t, _, cx| t.hud_pin(cx))
+                                        .size(px(18.))
+                                        .justify_center()
+                                        .rounded(px(4.))
+                                        .hover(|h| h.bg(rgba(0xffffff1a)))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .child(icon("pin", 11., c.muted)),
+                                )
+                            }),
                     )
                     .child(bar(used as f64 / limit as f64, color, &ticks))
                     .child(
@@ -306,7 +386,7 @@ impl Desktop {
                     .child(chart)
                     .child(label(info).text_size(px(10.5)).text_color(muted)),
             );
-        let panel = if self.motion.reduced {
+        let panel = if self.motion.reduced || self.hud.pinned_pos.is_some() {
             panel.into_any_element()
         } else {
             panel
@@ -318,6 +398,21 @@ impl Desktop {
                 )
                 .into_any_element()
         };
+        if let Some((px_x, px_y)) = self.hud.pinned.then_some(self.hud.pinned_pos).flatten() {
+            let vw = f32::from(w.viewport_size().width);
+            let vh = f32::from(w.viewport_size().height);
+            let ch = self
+                .hud
+                .card_bounds
+                .get()
+                .map(|b| f32::from(b.size.height))
+                .unwrap_or(180.);
+            let x = px_x.clamp(8., (vw - width - 8.).max(8.));
+            let y = px_y.clamp(8., (vh - ch - 8.).max(8.));
+            return Some(deferred(
+                div().absolute().left(px(x)).top(px(y)).child(panel),
+            ));
+        }
         Some(deferred(
             anchored()
                 .anchor(Anchor::BottomCenter)
@@ -417,8 +512,8 @@ impl Desktop {
                         .gap(px(10.))
                         .rounded(px(12.))
                         .border_1()
-                        .border_color(rgb(c.pop_border))
-                        .bg(rgb(c.pop))
+                        .border_color(c.pop_border_rgba())
+                        .bg(c.pop_bg())
                         .text_color(rgb(c.fg))
                         .child(
                             div()

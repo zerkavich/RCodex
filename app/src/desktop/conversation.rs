@@ -1752,32 +1752,72 @@ fn file_accent_color(path: &str, light: bool) -> u32 {
 /// Borderless, background-free polychrome language/Office or official Codex vector file icon.
 fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement {
     let dev_px = (26. * scale.max(1.)).round().clamp(26., 96.) as u32;
-    if Path::new(path).is_dir() {
+    let p = Path::new(path);
+    if p.is_dir() {
         return icon("codex-folder", 24., if light { 0xd97706 } else { 0xf59e0b })
             .into_any_element();
     }
-    let ext = Path::new(path)
+    let name_low = p
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let ext = p
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let polychrome = match ext.as_str() {
-        "pdf" => Some(crate::assets::FileIconKind::Pdf),
-        "pptx" | "ppt" => Some(crate::assets::FileIconKind::Pptx),
-        "docx" | "doc" => Some(crate::assets::FileIconKind::Docx),
-        "xlsx" | "xls" => Some(crate::assets::FileIconKind::Xlsx),
-        "py" | "pyw" | "ipynb" => Some(crate::assets::FileIconKind::Python),
-        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => Some(crate::assets::FileIconKind::Cpp),
-        "c" | "h" => Some(crate::assets::FileIconKind::C),
-        "rs" => Some(crate::assets::FileIconKind::Rust),
-        "js" | "jsx" | "mjs" | "cjs" => Some(crate::assets::FileIconKind::Js),
-        "ts" | "tsx" | "mts" | "cts" => Some(crate::assets::FileIconKind::Ts),
-        "html" | "htm" => Some(crate::assets::FileIconKind::Html),
-        "css" | "scss" | "sass" | "less" => Some(crate::assets::FileIconKind::Css),
-        "php" => Some(crate::assets::FileIconKind::Php),
-        "json" | "jsonl" => Some(crate::assets::FileIconKind::Json),
-        "md" | "markdown" | "mdx" => Some(crate::assets::FileIconKind::Markdown),
-        _ => None,
+    let polychrome = if matches!(
+        name_low.as_str(),
+        ".gitignore" | ".gitattributes" | ".gitmodules" | ".gitconfig"
+    ) {
+        Some(crate::assets::FileIconKind::Git)
+    } else if name_low == ".env" || name_low.starts_with(".env.") {
+        Some(crate::assets::FileIconKind::Config)
+    } else {
+        match ext.as_str() {
+            "pdf" => Some(crate::assets::FileIconKind::Pdf),
+            "pptx" | "ppt" => Some(crate::assets::FileIconKind::Pptx),
+            "docx" | "doc" => Some(crate::assets::FileIconKind::Docx),
+            "xlsx" | "xls" => Some(crate::assets::FileIconKind::Xlsx),
+            "py" | "pyw" | "ipynb" => Some(crate::assets::FileIconKind::Python),
+            "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => Some(crate::assets::FileIconKind::Cpp),
+            "c" | "h" => Some(crate::assets::FileIconKind::C),
+            "rs" => Some(crate::assets::FileIconKind::Rust),
+            "js" | "mjs" | "cjs" => Some(crate::assets::FileIconKind::Js),
+            "ts" | "mts" | "cts" => Some(crate::assets::FileIconKind::Ts),
+            "jsx" | "tsx" => Some(crate::assets::FileIconKind::React),
+            "html" | "htm" => Some(crate::assets::FileIconKind::Html),
+            "css" | "scss" | "sass" | "less" => Some(crate::assets::FileIconKind::Css),
+            "php" => Some(crate::assets::FileIconKind::Php),
+            "json" | "jsonl" => Some(crate::assets::FileIconKind::Json),
+            "md" | "markdown" | "mdx" => Some(crate::assets::FileIconKind::Markdown),
+            "sh" | "bash" | "zsh" | "fish" => Some(crate::assets::FileIconKind::Shell),
+            "ps1" | "psm1" | "psd1" | "bat" | "cmd" => Some(crate::assets::FileIconKind::PowerShell),
+            "yaml" | "yml" => Some(crate::assets::FileIconKind::Yaml),
+            "toml" | "ini" | "cfg" | "conf" | "env" => Some(crate::assets::FileIconKind::Config),
+            "xml" | "plist" | "xaml" => Some(crate::assets::FileIconKind::Xml),
+            "gitignore" | "gitattributes" | "gitmodules" => Some(crate::assets::FileIconKind::Git),
+            "lock" => Some(crate::assets::FileIconKind::Lock),
+            "go" => Some(crate::assets::FileIconKind::Go),
+            "java" => Some(crate::assets::FileIconKind::Java),
+            "kt" | "kts" => Some(crate::assets::FileIconKind::Kotlin),
+            "cs" => Some(crate::assets::FileIconKind::CSharp),
+            "rb" => Some(crate::assets::FileIconKind::Ruby),
+            "swift" => Some(crate::assets::FileIconKind::Swift),
+            "sql" | "sqlite" | "db" => Some(crate::assets::FileIconKind::Sql),
+            "vue" => Some(crate::assets::FileIconKind::Vue),
+            "svelte" => Some(crate::assets::FileIconKind::Svelte),
+            "svg" => Some(crate::assets::FileIconKind::Svg),
+            "csv" | "tsv" => Some(crate::assets::FileIconKind::Csv),
+            "mp4" | "mkv" | "mov" | "webm" | "avi" => Some(crate::assets::FileIconKind::Video),
+            "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "bz2" => {
+                Some(crate::assets::FileIconKind::Archive)
+            }
+            "exe" | "dll" | "msi" | "sys" => Some(crate::assets::FileIconKind::Exe),
+            "txt" | "log" | "rtf" | "odt" | "tex" => Some(crate::assets::FileIconKind::Text),
+            _ => None,
+        }
     };
     if let Some(kind) = polychrome {
         return gpui::img(crate::assets::file_icon_image(kind, dev_px))
@@ -1787,25 +1827,20 @@ fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement {
     }
     let accent = file_accent_color(path, light);
     let sym = match ext.as_str() {
-        "xml" | "svg" | "go" | "cs" | "java" | "kt" | "swift" | "sh" | "ps1" | "toml" | "yaml"
-        | "yml" | "ini" | "env" => "codex-file-code",
-        "txt" | "rtf" | "odt" | "log" | "tex" => "codex-file-document",
-        "csv" => "codex-file-spreadsheet",
-        "zip" | "7z" | "rar" | "tar" | "gz" => "codex-file-zip",
         "mp3" | "wav" | "ogg" | "flac" | "m4a" => "codex-file-audio",
         _ => "codex-file-generic",
     };
     icon(sym, 24., accent).into_any_element()
 }
 
-fn file_ext_pill(path: &str, hover_a: f32, light: bool, c: Colors) -> Option<Div> {
+fn file_ext_pill(path: &str, hover_a: f32, c: Colors) -> Option<Div> {
     if Path::new(path).is_dir() {
         return None;
     }
     let ext = Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
-        .filter(|e| !e.is_empty() && e.len() <= 5)?;
+        .filter(|e| !e.is_empty() && e.len() <= 6)?;
     let vis = (1. - hover_a).clamp(0., 1.);
     if vis <= 0.02 {
         return None;
@@ -1814,19 +1849,13 @@ fn file_ext_pill(path: &str, hover_a: f32, light: bool, c: Colors) -> Option<Div
         div()
             .absolute()
             .top(px(5.))
-            .right(px(5.))
-            .px(px(4.5))
-            .py(px(1.5))
-            .rounded(px(4.))
+            .right(px(6.))
             .opacity(vis)
-            .bg(rgba(if light { 0xffffffcc } else { 0x111114b8 }))
-            .border_1()
-            .border_color(rgba(if light { 0x00000018 } else { 0xffffff1c }))
-            .text_size(px(8.5))
-            .line_height(px(10.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(rgb(c.subtle))
-            .child(ext.to_ascii_uppercase()),
+            .text_size(px(10.))
+            .line_height(px(12.))
+            .font_weight(FontWeight::NORMAL)
+            .text_color(rgb(c.muted))
+            .child(format!(".{}", ext.to_ascii_lowercase())),
     )
 }
 
@@ -1878,6 +1907,7 @@ impl Desktop {
                 .pb(px(12.));
             for (i, raw_path) in chat.draft.files.iter().enumerate() {
                 let path = raw_path.clone();
+                let menu_path = raw_path.clone();
                 let remove = raw_path.clone();
                 let hkey = SharedString::from(format!("att-card-{i}"));
                 let hcb = hkey.clone();
@@ -1959,6 +1989,16 @@ impl Desktop {
                     let card = tile(("attachment", i), cx, move |t, w, cx| {
                         t.show_gallery(vec![picture::Picture::Local(path.clone())], 0, w, cx)
                     })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |t, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            t.click_xy = (e.position.x.into(), e.position.y.into());
+                            t.target = menu_path.clone();
+                            t.popup(Menu::Attachment);
+                            cx.notify();
+                        }),
+                    )
                     .flex_col()
                     .items_center()
                     .flex_shrink_0()
@@ -2054,11 +2094,21 @@ impl Desktop {
                             .into_any_element()
                     };
                     let ext_pill = (!is_sketch)
-                        .then(|| file_ext_pill(raw_path, hover_a, light, c))
+                        .then(|| file_ext_pill(raw_path, hover_a, c))
                         .flatten();
                     let card = tile(("attachment", i), cx, move |t, w, cx| {
                         t.show_gallery(vec![picture::Picture::Local(path.clone())], 0, w, cx)
                     })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |t, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            t.click_xy = (e.position.x.into(), e.position.y.into());
+                            t.target = menu_path.clone();
+                            t.popup(Menu::Attachment);
+                            cx.notify();
+                        }),
+                    )
                     .flex_col()
                     .items_center()
                     .flex_shrink_0()
@@ -2219,7 +2269,7 @@ impl Desktop {
                             }
                             page.into_any_element()
                         }
-                        appshot::FilePreview::Pending | appshot::FilePreview::None => {
+                        appshot::FilePreview::Pending => {
                             let line_col = rgba(if light { 0x00000014 } else { 0xffffff16 });
                             let accent_col = rgba((fg_hex << 8) | 0x55);
                             col()
@@ -2236,13 +2286,35 @@ impl Desktop {
                                 .child(div().w(px(120.)).h(px(3.5)).rounded_full().bg(line_col))
                                 .into_any_element()
                         }
+                        appshot::FilePreview::Empty | appshot::FilePreview::None => col()
+                            .size_full()
+                            .items_center()
+                            .justify_center()
+                            .rounded_t(px(8.))
+                            .p(px(10.))
+                            .bg(rgb(page_bg))
+                            .child(
+                                label(tr("Пустой файл"))
+                                    .text_size(px(10.))
+                                    .text_color(rgb(c.dim)),
+                            )
+                            .into_any_element(),
                     };
                     let floating_badge = file_card_icon(raw_path, light, scale);
-                    let ext_pill = file_ext_pill(raw_path, hover_a, light, c);
-                    let card = tile(("attachment", i), cx, move |t, _, _| {
-                        t.target = path.clone();
-                        t.popup(Menu::Attachment)
+                    let ext_pill = file_ext_pill(raw_path, hover_a, c);
+                    let card = tile(("attachment", i), cx, move |t, w, cx| {
+                        t.open_files(Some(PathBuf::from(path.clone())), w, cx)
                     })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |t, e: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            t.click_xy = (e.position.x.into(), e.position.y.into());
+                            t.target = menu_path.clone();
+                            t.popup(Menu::Attachment);
+                            cx.notify();
+                        }),
+                    )
                     .flex_col()
                     .items_center()
                     .flex_shrink_0()
