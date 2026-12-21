@@ -38,32 +38,6 @@ fn format_message_meta(timestamp: Option<i64>, tokens: Option<u64>) -> String {
     parts.join(" · ")
 }
 
-fn parse_hex_color(raw: &str) -> Option<u32> {
-    let hex = raw.trim().strip_prefix('#')?;
-    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return None;
-    }
-    let val = u32::from_str_radix(hex, 16).ok()?;
-    match hex.len() {
-        3 => {
-            let r = ((val >> 8) & 0xf) * 0x11;
-            let g = ((val >> 4) & 0xf) * 0x11;
-            let b = (val & 0xf) * 0x11;
-            Some((r << 24) | (g << 16) | (b << 8) | 0xff)
-        }
-        4 => {
-            let r = ((val >> 12) & 0xf) * 0x11;
-            let g = ((val >> 8) & 0xf) * 0x11;
-            let b = ((val >> 4) & 0xf) * 0x11;
-            let a = (val & 0xf) * 0x11;
-            Some((r << 24) | (g << 16) | (b << 8) | a)
-        }
-        6 => Some((val << 8) | 0xff),
-        8 => Some(val),
-        _ => None,
-    }
-}
-
 pub(super) struct HexColorSwatches {
     zoom: f32,
     light: bool,
@@ -99,7 +73,7 @@ impl MarkdownPlugin for HexColorSwatches {
         let markdown_ast::Node::InlineCode(code) = node else {
             return None;
         };
-        let rgba = parse_hex_color(&code.value)?;
+        let rgba = typography::parse_hex_color(&code.value)?;
         Some(
             MarkdownNode::new(self.name().to_owned(), HexColorSwatch { rgba })
                 .text(code.value.clone()),
@@ -115,32 +89,16 @@ impl MarkdownPlugin for HexColorSwatches {
     ) -> Option<InlineElement> {
         let swatch = node.data::<HexColorSwatch>()?;
         let text = SharedString::from(node.as_text().to_owned());
-        let z = self.zoom;
-        Some(InlineElement::new(
-            row()
-                .items_center()
-                .gap(px(5. * z))
-                .child(
-                    div()
-                        .px(px(6.))
-                        .py(px(1.))
-                        .rounded(px(6.))
-                        .bg(rgba(if self.light { 0x0000000d } else { 0xffffff17 }))
-                        .font_family(self.mono.clone())
-                        .text_size(px(12.9 * z))
-                        .text_color(rgb(self.fg))
-                        .child(text),
-                )
-                .child(
-                    div()
-                        .size(px(13. * z))
-                        .flex_shrink_0()
-                        .rounded(px(3.5))
-                        .bg(rgba(swatch.rgba))
-                        .border_1()
-                        .border_color(rgba(if self.light { 0x00000024 } else { 0xffffff28 })),
-                ),
-        ))
+        let id = SharedString::from(format!("md-hex-{}-{:08x}", text, swatch.rgba));
+        Some(InlineElement::new(typography::hex_swatch_chip(
+            id,
+            text,
+            swatch.rgba,
+            self.zoom,
+            self.light,
+            self.fg,
+            self.mono.clone(),
+        )))
     }
 }
 
@@ -1232,15 +1190,37 @@ impl Desktop {
                 } else {
                     None
                 };
+                let user_fg = if long { c.fg } else { 0xf5faf6 };
                 let text_el = if bubble_anim.is_some() {
-                    div().child(typography::user_message(("user-text", id_ix), &txt))
-                } else if let Some(part) = excerpt.filter(|_| !expanded) {
-                    div().child(typography::user_message(
+                    typography::user_message_with_swatches(
                         ("user-text", id_ix),
+                        id_ix,
+                        &txt,
+                        z,
+                        self.prefs().light,
+                        user_fg,
+                        self.prefs().fonts.mono(),
+                    )
+                } else if let Some(part) = excerpt.filter(|_| !expanded) {
+                    typography::user_message_with_swatches(
+                        ("user-text", id_ix),
+                        id_ix,
                         &format!("{part}…"),
-                    ))
+                        z,
+                        self.prefs().light,
+                        user_fg,
+                        self.prefs().fonts.mono(),
+                    )
                 } else {
-                    div().child(typography::user_message(("user-text", id_ix), &txt))
+                    typography::user_message_with_swatches(
+                        ("user-text", id_ix),
+                        id_ix,
+                        &txt,
+                        z,
+                        self.prefs().light,
+                        user_fg,
+                        self.prefs().fonts.mono(),
+                    )
                 };
                 let text_wrap = if long {
                     let top_mid = ((0.45) * 255.0_f32).round().clamp(0., 255.) as u32;
@@ -3110,24 +3090,5 @@ impl Desktop {
             wrap = wrap.child(suggestions)
         }
         wrap
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_hex_color;
-
-    #[test]
-    fn hex_color_parser_handles_css_hex_variants_and_rejects_non_colors() {
-        assert_eq!(parse_hex_color("#3B82F6"), Some(0x3b82f6ff));
-        assert_eq!(parse_hex_color("#fff"), Some(0xffffffff));
-        assert_eq!(parse_hex_color("#0f88"), Some(0x00ff8888));
-        assert_eq!(parse_hex_color("#181818a6"), Some(0x181818a6));
-        assert_eq!(parse_hex_color(" #191819 "), Some(0x191819ff));
-        assert_eq!(parse_hex_color("#12"), None);
-        assert_eq!(parse_hex_color("#12345"), None);
-        assert_eq!(parse_hex_color("#GGGGGG"), None);
-        assert_eq!(parse_hex_color("3B82F6"), None);
-        assert_eq!(parse_hex_color("#3B82F6 extra"), None);
     }
 }

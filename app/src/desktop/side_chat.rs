@@ -385,7 +385,15 @@ impl Desktop {
                             .px(px(16.))
                             .py(px(10.))
                             .max_w(px(body * 0.74))
-                            .child(typography::user_message(("side-user", i), &m.text)),
+                            .child(typography::user_message_with_swatches(
+                                ("side-user", i),
+                                i,
+                                &m.text,
+                                self.prefs().zoom,
+                                self.prefs().light,
+                                0xf5faf6,
+                                self.prefs().fonts.mono(),
+                            )),
                     )
                 }
                 Role::Agent | Role::Plan => {

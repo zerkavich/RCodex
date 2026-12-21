@@ -1,7 +1,230 @@
 //! Render rich mention labels while preserving the exact source for copying and editing.
 use super::*;
 use gpui_base::SelectableText;
-use std::ops::Range;
+use std::{
+    ops::Range,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+static LAST_HEX_COPY: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+const HEX_COPY_FEEDBACK: Duration = Duration::from_millis(1400);
+
+pub(super) fn parse_hex_color(raw: &str) -> Option<u32> {
+    let hex = raw.trim().strip_prefix('#')?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let val = u32::from_str_radix(hex, 16).ok()?;
+    match hex.len() {
+        3 => {
+            let r = ((val >> 8) & 0xf) * 0x11;
+            let g = ((val >> 4) & 0xf) * 0x11;
+            let b = (val & 0xf) * 0x11;
+            Some((r << 24) | (g << 16) | (b << 8) | 0xff)
+        }
+        4 => {
+            let r = ((val >> 12) & 0xf) * 0x11;
+            let g = ((val >> 8) & 0xf) * 0x11;
+            let b = ((val >> 4) & 0xf) * 0x11;
+            let a = (val & 0xf) * 0x11;
+            Some((r << 24) | (g << 16) | (b << 8) | a)
+        }
+        6 => Some((val << 8) | 0xff),
+        8 => Some(val),
+        _ => None,
+    }
+}
+
+fn is_hex_copy_recent(hex: &str) -> bool {
+    let Ok(guard) = LAST_HEX_COPY.lock() else {
+        return false;
+    };
+    guard
+        .as_ref()
+        .is_some_and(|(last, at)| last.eq_ignore_ascii_case(hex) && at.elapsed() < HEX_COPY_FEEDBACK)
+}
+
+fn record_hex_copy(hex: String, cx: &mut App) {
+    if let Ok(mut guard) = LAST_HEX_COPY.lock() {
+        *guard = Some((hex.clone(), Instant::now()));
+    }
+    clipboard(hex, cx);
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(HEX_COPY_FEEDBACK).await;
+        let _ = cx.update(|cx| cx.refresh_windows());
+    })
+    .detach();
+}
+
+/// Find standalone CSS HEX colors (`#RGB`, `#RGBA`, `#RRGGBB`, `#RRGGBBAA`) in plain text
+/// while rejecting Windows paths, URL fragments/anchors, and code tokens containing other text.
+pub(super) fn find_hex_colors(source: &str) -> Vec<(Range<usize>, u32)> {
+    let bytes = source.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            if let Some(rel_end) = source[i + 1..].find('`') {
+                let inner = &source[i + 1..i + 1 + rel_end];
+                let trimmed = inner.trim();
+                if let Some(rgba_val) = parse_hex_color(trimmed) {
+                    let lead = inner.len() - inner.trim_start().len();
+                    let start = i + 1 + lead;
+                    out.push((start..start + trimmed.len(), rgba_val));
+                }
+                i += 1 + rel_end + 1;
+                continue;
+            }
+        }
+        if bytes[i] != b'#' {
+            i += 1;
+            continue;
+        }
+        let prev = if i > 0 { Some(bytes[i - 1]) } else { None };
+        let ok_prev = prev.is_none_or(|b| {
+            b.is_ascii_whitespace()
+                || matches!(b, b'(' | b'[' | b'{' | b'"' | b'\'' | b',' | b';' | b'=' | b'<' | b'>')
+        });
+        if !ok_prev {
+            i += 1;
+            continue;
+        }
+        let mut end = i + 1;
+        while end < bytes.len() && bytes[end].is_ascii_hexdigit() {
+            end += 1;
+        }
+        let len = end - (i + 1);
+        let next = bytes.get(end).copied();
+        let ok_next = next.is_none_or(|b| {
+            b.is_ascii_whitespace()
+                || matches!(
+                    b,
+                    b')' | b']' | b'}' | b'"' | b'\'' | b',' | b'.' | b';' | b':' | b'!' | b'?' | b'>'
+                )
+        });
+        if matches!(len, 3 | 4 | 6 | 8) && ok_next {
+            let token = &source[i..end];
+            if let Some(rgba_val) = parse_hex_color(token) {
+                out.push((i..end, rgba_val));
+            }
+        }
+        i = end.max(i + 1);
+    }
+    out
+}
+
+pub(super) fn hex_swatch_chip(
+    id: impl Into<ElementId>,
+    raw: SharedString,
+    rgba_val: u32,
+    zoom: f32,
+    light: bool,
+    fg: u32,
+    mono: SharedString,
+) -> Stateful<Div> {
+    let copied = is_hex_copy_recent(raw.as_ref());
+    let copy_val = raw.trim().to_owned();
+    let chip_bg = if copied {
+        if light { 0x16a34a1f } else { 0x4ade8024 }
+    } else if light {
+        0x0000000d
+    } else {
+        0xffffff17
+    };
+    let chip_hover = if light { 0x00000018 } else { 0xffffff24 };
+    let swatch_border = if light { 0x0000003d } else { 0xffffff52 };
+    let tip_text = if copied {
+        tr("Скопировано")
+    } else {
+        tr("Копировать HEX")
+    };
+    row()
+        .id(id)
+        .items_center()
+        .gap(px(5. * zoom))
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(px(6.))
+        .bg(rgba(chip_bg))
+        .border_1()
+        .border_color(rgba(if copied {
+            if light { 0x16a34a66 } else { 0x4ade8066 }
+        } else {
+            0x00000000
+        }))
+        .cursor_pointer()
+        .hover(move |s| s.bg(rgba(chip_hover)))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            record_hex_copy(copy_val.clone(), cx);
+        })
+        .tooltip(move |w, cx| Tooltip::new(tip_text).build(w, cx))
+        .child(
+            div()
+                .size(px(12.5 * zoom))
+                .flex_shrink_0()
+                .rounded(px(3.5))
+                .bg(rgba(rgba_val))
+                .border_1()
+                .border_color(rgba(swatch_border)),
+        )
+        .child(
+            div()
+                .font_family(mono)
+                .text_size(px(12.4 * zoom))
+                .text_color(rgb(fg))
+                .child(raw),
+        )
+        .when(copied, |s| s.child(icon("check", 11. * zoom, if light { 0x15803d } else { 0x86efac })))
+}
+
+pub(super) fn hex_swatch_row(
+    id_prefix: &'static str,
+    seed: usize,
+    source: &str,
+    zoom: f32,
+    light: bool,
+    fg: u32,
+    mono: SharedString,
+) -> Option<Div> {
+    let matches = find_hex_colors(source);
+    if matches.is_empty() {
+        return None;
+    }
+    let mut seen = Vec::<String>::new();
+    let mut chips = Vec::new();
+    for (idx, (range, rgba_val)) in matches.into_iter().enumerate() {
+        let token = &source[range];
+        if seen.iter().any(|s| s.eq_ignore_ascii_case(token)) {
+            continue;
+        }
+        seen.push(token.to_owned());
+        if seen.len() > 8 {
+            break;
+        }
+        chips.push(hex_swatch_chip(
+            (id_prefix, seed.wrapping_mul(31).wrapping_add(idx)),
+            SharedString::from(token.to_owned()),
+            rgba_val,
+            zoom,
+            light,
+            fg,
+            mono.clone(),
+        ));
+    }
+    (!chips.is_empty()).then(|| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(5. * zoom))
+            .pt(px(4.))
+            .children(chips)
+    })
+}
 
 fn is_windows_path_token(token: &str) -> bool {
     let bytes = token.as_bytes();
@@ -141,6 +364,31 @@ pub(super) fn user_message(id: impl Into<ElementId>, source: &str) -> Selectable
     }))
 }
 
+pub(super) fn user_message_with_swatches(
+    id: impl Into<ElementId>,
+    seed: usize,
+    source: &str,
+    zoom: f32,
+    light: bool,
+    fg: u32,
+    mono: SharedString,
+) -> Div {
+    let (text, spans) = readable_mentions(source);
+    let swatches = hex_swatch_row("user-hex", seed, &text, zoom, light, fg, mono);
+    col()
+        .child(SelectableText::new(id, text).highlights(spans.into_iter().map(|span| {
+            (
+                span,
+                HighlightStyle {
+                    color: Some(rgb(0x71e878).into()),
+                    font_weight: Some(FontWeight::SEMIBOLD),
+                    ..Default::default()
+                },
+            )
+        })))
+        .children(swatches)
+}
+
 pub(super) fn scrollbar(handle: &ScrollHandle, light: bool) -> impl IntoElement {
     let base = if light { 0x00000014 } else { 0xffffff18 };
     let hover = if light { 0x0000002e } else { 0xffffff33 };
@@ -171,7 +419,24 @@ pub(super) fn menu_scrollbar(handle: &ScrollHandle, light: bool) -> impl IntoEle
 
 #[cfg(test)]
 mod tests {
-    use super::readable_mentions;
+    use super::{find_hex_colors, parse_hex_color, readable_mentions};
+    #[test]
+    fn hex_color_parser_and_finder_handle_variants_and_skip_noise() {
+        assert_eq!(parse_hex_color("#3B82F6"), Some(0x3b82f6ff));
+        assert_eq!(parse_hex_color("#fff"), Some(0xffffffff));
+        assert_eq!(parse_hex_color("#0f88"), Some(0x00ff8888));
+        assert_eq!(parse_hex_color("#181818a6"), Some(0x181818a6));
+        assert_eq!(parse_hex_color(" #141416 "), Some(0x141416ff));
+        assert_eq!(parse_hex_color("#12"), None);
+        assert_eq!(parse_hex_color("#12345"), None);
+        assert_eq!(parse_hex_color("#GGGGGG"), None);
+        assert_eq!(parse_hex_color("3B82F6"), None);
+        assert_eq!(parse_hex_color("#3B82F6 extra"), None);
+
+        let src = r"bg #141416, fg `#fff`, alpha #181818a6, path D:\CodexRust\#fff, url https://x.dev/a#123456, code `let x = #abc;`";
+        let found: Vec<_> = find_hex_colors(src).into_iter().map(|(r, _)| &src[r]).collect();
+        assert_eq!(found, vec!["#141416", "#fff", "#181818a6"]);
+    }
     #[test]
     fn mentions_preserve_bytes_and_unrecognized_links() {
         let (display, spans) =

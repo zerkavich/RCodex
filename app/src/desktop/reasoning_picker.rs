@@ -528,30 +528,23 @@ impl Desktop {
                 })
                 .unwrap_or(0.)
                 .max(measure_effort_width(w, &family, &effort_label(selected), 16.))
-                .max(120.)
+                .clamp(96., 168.)
                 + 8.;
-            let effort_el = div()
-                .w(px(effort_slot_w.ceil()))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_start()
-                .overflow_hidden()
-                .child(blur_morph_label(
-                    effort_label(selected),
-                    header_effort_color,
-                    self.motion.effort_label_prev.clone(),
-                    prev_header_color,
-                    self.motion.effort_label_t,
-                    16.,
-                    Some(24.),
-                    FontWeight::SEMIBOLD,
-                    None,
-                    false,
-                ));
+            let effort_el = blur_morph_label(
+                effort_label(selected),
+                header_effort_color,
+                self.motion.effort_label_prev.clone(),
+                prev_header_color,
+                self.motion.effort_label_t,
+                16.,
+                Some(24.),
+                FontWeight::SEMIBOLD,
+                Some(effort_slot_w.ceil()),
+                false,
+            );
             let model_label = row()
                 .gap(px(3.))
-                .justify_start()
+                .justify_center()
                 .text_size(px(13.))
                 .line_height(px(18.))
                 .text_color(rgb(c.muted))
@@ -560,8 +553,8 @@ impl Desktop {
                     row.child(icon("chevron-right", 12., c.muted))
                 });
             let header_content = col()
-                .items_start()
-                .px(px(10.))
+                .items_center()
+                .px(px(8.))
                 .py(px(2.))
                 .gap(px(1.))
                 .rounded(px(8.))

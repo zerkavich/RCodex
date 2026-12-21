@@ -385,12 +385,22 @@ impl Desktop {
                 .bg(rgb(self.prefs().accent));
             for (i, reply) in m.replies.iter().enumerate() {
                 let tag = SharedString::from(format!("answer-{index}-{i}"));
+                let answer_hex = typography::hex_swatch_row(
+                    "ans-hex",
+                    index.wrapping_mul(17).wrapping_add(i),
+                    reply.answer.as_ref(),
+                    self.prefs().zoom,
+                    self.prefs().light,
+                    0xf5faf6,
+                    self.prefs().fonts.mono(),
+                );
                 group = group.child(
                     col()
                         .gap(px(4.))
                         .text_color(rgb(0xf5faf6))
                         .child(div().opacity(0.73).child(reply.question.clone()))
-                        .child(gpui_base::SelectableText::new(tag, reply.answer.clone())),
+                        .child(gpui_base::SelectableText::new(tag, reply.answer.clone()))
+                        .children(answer_hex),
                 )
             }
             let text = m

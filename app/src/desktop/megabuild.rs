@@ -16,6 +16,8 @@ pub(super) struct Hud {
     pinned: bool,
     pinned_pos: Option<(f32, f32)>,
     drag_grab: Option<(f32, f32)>,
+    drag_next_pos: Option<(f32, f32)>,
+    drag_frame_pending: bool,
     hover: [bool; 2],
     close: Option<Task<()>>,
     model_hover: Option<String>,
@@ -52,6 +54,8 @@ impl Hud {
             pinned: false,
             pinned_pos: None,
             drag_grab: None,
+            drag_next_pos: None,
+            drag_frame_pending: false,
             hover: [false; 2],
             close: None,
             model_hover: None,
@@ -128,10 +132,19 @@ impl Desktop {
         if !self.hud.pinned {
             self.hud.pinned_pos = None;
             self.hud.drag_grab = None;
+            self.hud.drag_next_pos = None;
+            self.hud.drag_frame_pending = false;
         }
         cx.notify();
     }
-    pub(super) fn hud_drag_move(&mut self, pos: Point<Pixels>, w: &Win, cx: &mut Cx) {
+    pub(super) fn hud_reset_pos(&mut self, cx: &mut Cx) {
+        self.hud.pinned_pos = None;
+        self.hud.drag_grab = None;
+        self.hud.drag_next_pos = None;
+        self.hud.drag_frame_pending = false;
+        cx.notify();
+    }
+    pub(super) fn hud_drag_move(&mut self, pos: Point<Pixels>, w: &mut Win, cx: &mut Cx) {
         let Some((gx, gy)) = self.hud.drag_grab else {
             return;
         };
@@ -147,12 +160,43 @@ impl Desktop {
         let max_y = (vh - ch - 8.).max(8.);
         let nx = (f32::from(pos.x) - gx).clamp(8., max_x);
         let ny = (f32::from(pos.y) - gy).clamp(8., max_y);
-        self.hud.pinned_pos = Some((nx, ny));
-        cx.notify();
+        let ref_pos = self.hud.drag_next_pos.or(self.hud.pinned_pos);
+        if let Some((ox, oy)) = ref_pos
+            && (nx - ox).abs() < 0.5
+            && (ny - oy).abs() < 0.5
+        {
+            return;
+        }
+        self.hud.drag_next_pos = Some((nx, ny));
+        if self.hud.drag_frame_pending {
+            return;
+        }
+        self.hud.drag_frame_pending = true;
+        let weak = cx.entity().downgrade();
+        w.on_next_frame(move |_, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                this.hud.drag_frame_pending = false;
+                if let Some(next) = this.hud.drag_next_pos.take()
+                    && this.hud.pinned_pos != Some(next)
+                {
+                    this.hud.pinned_pos = Some(next);
+                    cx.notify();
+                }
+            });
+        });
     }
     pub(super) fn hud_drag_end(&mut self, cx: &mut Cx) {
-        self.hud.drag_grab = None;
-        cx.notify();
+        let mut changed = self.hud.drag_grab.take().is_some();
+        self.hud.drag_frame_pending = false;
+        if let Some(next) = self.hud.drag_next_pos.take()
+            && self.hud.pinned_pos != Some(next)
+        {
+            self.hud.pinned_pos = Some(next);
+            changed = true;
+        }
+        if changed {
+            cx.notify();
+        }
     }
     pub(super) fn dismiss_hud_solver(&mut self, w: &mut Win, cx: &mut Cx) {
         self.hud.solver = None;
@@ -416,12 +460,27 @@ impl Desktop {
                                 } else {
                                     CursorStyle::OpenHand
                                 })
-                                .rounded(px(6.))
-                                .hover(|h| h.bg(rgba(0xffffff0f)))
-                                .px(px(4.))
-                                .mx(px(-4.))
-                                .py(px(2.))
-                                .mt(px(-2.))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|t, e: &MouseDownEvent, _, cx| {
+                                        if !t.hud.pinned {
+                                            return;
+                                        }
+                                        if e.click_count >= 2 {
+                                            cx.stop_propagation();
+                                            t.hud_reset_pos(cx);
+                                            return;
+                                        }
+                                        if let Some(b) = t.hud.card_bounds.get() {
+                                            let gx = f32::from(e.position.x - b.left());
+                                            let gy = f32::from(e.position.y - b.top());
+                                            t.hud.drag_grab = Some((gx, gy));
+                                            t.hud.drag_next_pos = None;
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        }
+                                    }),
+                                )
                             })
                             .child(
                                 row()
