@@ -49,6 +49,48 @@ fn sample(source: &str) -> &str {
     }
     source
 }
+/// Count wrapped visual lines of `source` (capped for large pastes) using the window's cached text shaper.
+pub(super) fn wrapped_line_count(
+    source: &str,
+    width: f32,
+    size: f32,
+    family: SharedString,
+    w: &Win,
+) -> usize {
+    if source.is_empty() {
+        return 0;
+    }
+    let mut end = source.len();
+    if source.len() > 24_000 {
+        end = 24_000;
+        while end > 0 && !source.is_char_boundary(end) {
+            end -= 1;
+        }
+    }
+    let slice = &source[..end];
+    let run = TextRun {
+        len: slice.len(),
+        font: font(family),
+        color: rgb(0xffffff).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let Ok(rows) = w.text_system().shape_text(
+        slice.to_owned().into(),
+        px(size),
+        &[run],
+        Some(px(width.max(30.))),
+        Some(400),
+    ) else {
+        return MAX_LINES;
+    };
+    rows.iter()
+        .map(|line| line.wrap_boundaries.len() + 1)
+        .sum::<usize>()
+        .max(1)
+}
+
 pub(super) fn excerpt<'a>(
     source: &'a str,
     width: f32,

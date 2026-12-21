@@ -353,6 +353,11 @@ impl Motion {
             .map(|item| item.1)
             .unwrap_or(if open { 1. } else { 0. })
     }
+    pub(super) fn ui_disclosure_moving(&self, key: &str) -> bool {
+        self.ui_disclosures
+            .get(key)
+            .is_some_and(|item| item.0.moving())
+    }
     pub(super) fn set_hover(&mut self, key: SharedString, inside: bool) {
         if inside {
             let entry = self.hovers.entry(key).or_insert_with(|| {
@@ -596,7 +601,7 @@ impl Desktop {
             track.moving()
         });
         fx.ui_disclosures.retain(|_, (track, value, target)| {
-            *value = track.set(now, *target as u8 as f32, motion::POPOVER, reduced);
+            *value = track.set(now, *target as u8 as f32, motion::Curve::Snappy(150), reduced);
             track.moving()
         });
         fx.hovers.retain(|_, (track, value, active)| {

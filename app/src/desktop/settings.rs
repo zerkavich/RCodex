@@ -985,16 +985,16 @@ impl Desktop {
                                 crate::hud::format_usd(images as f64 * img_rate)
                             )
                         });
-                        row()
+                        div()
                             .w_full()
-                            .justify_between()
-                            .gap(px(8.))
+                            .flex_shrink_0()
                             .child(
                                 label(format!(
                                     "{detail}{}",
                                     img_note.as_deref().unwrap_or("")
                                 ))
                                 .text_size(px(12.))
+                                .line_height(px(18.))
                                 .text_color(rgb(if sav.saved > 1e-9 {
                                     savings_green
                                 } else if sav.saved < -1e-9 {
@@ -1027,8 +1027,9 @@ impl Desktop {
                     content = content.child(
                         row()
                             .w_full()
+                            .flex_shrink_0()
                             .gap(px(6.))
-                            .pb(px(8.))
+                            .pb(px(10.))
                             .child(pill(
                                 "hud-mode-official",
                                 tr("Официальные цены"),
@@ -1061,17 +1062,20 @@ impl Desktop {
                     content = content.child(
                         col()
                             .w_full()
+                            .flex_shrink_0()
                             .gap(px(4.))
                             .px(px(12.))
-                            .py(px(8.))
-                            .mb(px(8.))
+                            .py(px(10.))
+                            .mb(px(10.))
                             .rounded(px(8.))
                             .border_1()
                             .border_color(rgb(c.border))
                             .bg(rgb(c.raised))
                             .child(
                                 label(tr("Сколько сэкономил"))
+                                    .flex_shrink_0()
                                     .text_size(px(11.5))
+                                    .line_height(px(16.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(c.fg)),
                             )
@@ -1082,9 +1086,10 @@ impl Desktop {
                     // Unified compact pricing table (`Модель | Ввод $ | Выход $ | Чтение кэша $ | Запись в кэш $`)
                     let header_row = row()
                         .w_full()
-                        .h(px(28.))
-                        .px(px(10.))
-                        .gap(px(6.))
+                        .flex_shrink_0()
+                        .h(px(30.))
+                        .px(px(12.))
+                        .gap(px(10.))
                         .bg(rgb(c.raised))
                         .border_b_1()
                         .border_color(rgb(c.border))
@@ -1092,18 +1097,18 @@ impl Desktop {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(c.muted))
                         .child(div().flex_1().min_w(px(140.)).child(tr("Модель")))
-                        .child(div().w(px(72.)).flex_shrink_0().text_right().child(tr("Ввод $")))
-                        .child(div().w(px(72.)).flex_shrink_0().text_right().child(tr("Выход $")))
+                        .child(div().w(px(76.)).flex_shrink_0().text_right().child(tr("Ввод $")))
+                        .child(div().w(px(76.)).flex_shrink_0().text_right().child(tr("Выход $")))
                         .child(
                             div()
-                                .w(px(90.))
+                                .w(px(100.))
                                 .flex_shrink_0()
                                 .text_right()
                                 .child(tr("Чтение кэша $")),
                         )
                         .child(
                             div()
-                                .w(px(92.))
+                                .w(px(102.))
                                 .flex_shrink_0()
                                 .text_right()
                                 .child(tr("Запись в кэш $")),
@@ -1125,9 +1130,10 @@ impl Desktop {
                             t.select_hud_pricing_model(&slug, w, cx)
                         })
                         .w_full()
-                        .h(px(27.))
-                        .px(px(10.))
-                        .gap(px(6.))
+                        .flex_shrink_0()
+                        .h(px(28.))
+                        .px(px(12.))
+                        .gap(px(10.))
                         .border_b_1()
                         .border_color(rgb(c.border))
                         .bg(rgb(bg))
@@ -1152,28 +1158,28 @@ impl Desktop {
                         )
                         .child(
                             div()
-                                .w(px(72.))
+                                .w(px(76.))
                                 .flex_shrink_0()
                                 .text_right()
                                 .child(fmt(rates.map(|r| r.input))),
                         )
                         .child(
                             div()
-                                .w(px(72.))
+                                .w(px(76.))
                                 .flex_shrink_0()
                                 .text_right()
                                 .child(fmt(rates.map(|r| r.output))),
                         )
                         .child(
                             div()
-                                .w(px(90.))
+                                .w(px(100.))
                                 .flex_shrink_0()
                                 .text_right()
                                 .child(fmt(rates.map(|r| r.cache_read))),
                         )
                         .child(
                             div()
-                                .w(px(92.))
+                                .w(px(102.))
                                 .flex_shrink_0()
                                 .text_right()
                                 .child(fmt(rates.map(|r| r.cache_write))),
@@ -1182,9 +1188,10 @@ impl Desktop {
 
                     let image_row = row()
                         .w_full()
-                        .h(px(27.))
-                        .px(px(10.))
-                        .gap(px(6.))
+                        .flex_shrink_0()
+                        .h(px(28.))
+                        .px(px(12.))
+                        .gap(px(10.))
                         .bg(rgb(c.raised))
                         .text_size(px(11.5))
                         .text_color(rgb(c.muted))
@@ -1206,6 +1213,7 @@ impl Desktop {
                     content = content.child(
                         col()
                             .w_full()
+                            .flex_shrink_0()
                             .rounded(px(8.))
                             .border_1()
                             .border_color(rgb(c.border))
@@ -1218,7 +1226,8 @@ impl Desktop {
                     content = content.child(
                         row()
                             .w_full()
-                            .pt(px(10.))
+                            .flex_shrink_0()
+                            .pt(px(12.))
                             .justify_between()
                             .child(
                                 label(format!(
@@ -1238,6 +1247,7 @@ impl Desktop {
                     content = content.child(
                         row()
                             .w_full()
+                            .flex_shrink_0()
                             .gap(px(8.))
                             .py(px(6.))
                             .child(
@@ -1300,10 +1310,11 @@ impl Desktop {
                     content = content.child(
                         row()
                             .w_full()
+                            .flex_shrink_0()
                             .justify_end()
                             .gap(px(6.))
                             .pt(px(4.))
-                            .pb(px(8.))
+                            .pb(px(12.))
                             .child(pill(
                                 "hud-pricing-apply",
                                 tr("Применить"),

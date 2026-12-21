@@ -1228,8 +1228,10 @@ impl Desktop {
                 let long = excerpt.is_some();
                 let bubble_bg = if long { c.raised } else { self.prefs().accent };
                 let open_p = self.motion.ui_disclosure_progress(&motion_key, expanded);
-                let moving = !self.motion.reduced && open_p > 0.001 && open_p < 0.999;
-                let text_el = if let Some(part) = excerpt.filter(|_| !expanded) {
+                let animating = long && !self.motion.reduced && self.motion.ui_disclosure_moving(&motion_key);
+                let text_el = if animating {
+                    div().child(typography::user_message(("user-text", id_ix), &txt))
+                } else if let Some(part) = excerpt.filter(|_| !expanded) {
                     div().child(typography::user_message(
                         ("user-text", id_ix),
                         &format!("{part}…"),
@@ -1237,57 +1239,55 @@ impl Desktop {
                 } else {
                     div().child(typography::user_message(("user-text", id_ix), &txt))
                 };
-                let text_el = if moving {
-                    let ease = if expanded { open_p } else { 1. - open_p };
-                    let dy = if expanded {
-                        (1. - open_p) * -4.
-                    } else {
-                        open_p * 4.
-                    };
-                    text_el
-                        .opacity(0.65 + 0.35 * ease)
-                        .relative()
-                        .top(px(dy))
-                } else {
-                    text_el
-                };
                 let fade_alpha = (1. - open_p).clamp(0., 1.);
                 let text_wrap = if long {
                     let top_mid = ((fade_alpha * 0.45) * 255.).round().clamp(0., 255.) as u32;
                     let bot_a = (fade_alpha * 255.).round().clamp(0., 255.) as u32;
-                    div()
-                        .relative()
-                        .child(text_el)
-                        .when(fade_alpha > 0.01, |s| {
-                            s.child(
-                                col()
-                                    .absolute()
-                                    .left_0()
-                                    .right_0()
-                                    .bottom_0()
-                                    .h(px(34.))
-                                    .child(
-                                        div().w_full().h(px(18.)).bg(linear_gradient(
-                                            180.,
-                                            linear_color_stop(rgba(bubble_bg << 8), 0.),
-                                            linear_color_stop(
-                                                rgba((bubble_bg << 8) | top_mid),
-                                                1.,
-                                            ),
-                                        )),
-                                    )
-                                    .child(
-                                        div().w_full().h(px(16.)).bg(linear_gradient(
-                                            180.,
-                                            linear_color_stop(
-                                                rgba((bubble_bg << 8) | top_mid),
-                                                0.,
-                                            ),
-                                            linear_color_stop(rgba((bubble_bg << 8) | bot_a), 1.),
-                                        )),
-                                    ),
-                            )
-                        })
+                    let mut wrap = div().relative().child(text_el);
+                    if animating {
+                        let line_h = 22.75 * z;
+                        let collapsed_h = revise::MAX_LINES as f32 * line_h;
+                        let full_lines = revise::wrapped_line_count(
+                            &txt,
+                            width * 0.70 - 32.,
+                            14. * z,
+                            self.prefs().fonts.body(),
+                            w,
+                        );
+                        let full_h = (full_lines as f32 * line_h).max(collapsed_h);
+                        let cur_h = collapsed_h + (full_h - collapsed_h) * open_p.clamp(0., 1.);
+                        wrap = wrap.h(px(cur_h)).overflow_hidden();
+                    }
+                    wrap.when(fade_alpha > 0.01, |s| {
+                        s.child(
+                            col()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(34.))
+                                .child(
+                                    div().w_full().h(px(18.)).bg(linear_gradient(
+                                        180.,
+                                        linear_color_stop(rgba(bubble_bg << 8), 0.),
+                                        linear_color_stop(
+                                            rgba((bubble_bg << 8) | top_mid),
+                                            1.,
+                                        ),
+                                    )),
+                                )
+                                .child(
+                                    div().w_full().h(px(16.)).bg(linear_gradient(
+                                        180.,
+                                        linear_color_stop(
+                                            rgba((bubble_bg << 8) | top_mid),
+                                            0.,
+                                        ),
+                                        linear_color_stop(rgba((bubble_bg << 8) | bot_a), 1.),
+                                    )),
+                                ),
+                        )
+                    })
                 } else {
                     text_el
                 };
