@@ -141,6 +141,16 @@ mod win {
             flags: u32,
         ) -> i32;
         fn DestroyIcon(hicon: isize) -> i32;
+        fn PrivateExtractIconsW(
+            file: *const u16,
+            icon_index: i32,
+            cx_icon: i32,
+            cy_icon: i32,
+            phicon: *mut isize,
+            piconid: *mut u32,
+            n_icons: u32,
+            flags: u32,
+        ) -> u32;
         fn PrintWindow(hwnd: isize, hdc: isize, flags: u32) -> i32;
         fn GetDC(hwnd: isize) -> isize;
         fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
@@ -325,8 +335,10 @@ mod win {
         0
     }
 
-    fn render_hicon_bgra(hicon: isize, size: u32) -> Option<image::RgbaImage> {
-        let size = size.clamp(16, 64) as i32;
+    /// Renders a Win32 HICON into straight RGBA (`[r, g, b, a]`) at `render_px` so it can be
+    /// cleanly supersampled via `assets::downscale_premultiplied_bgra`.
+    fn render_hicon_rgba(hicon: isize, size: u32) -> Option<image::RgbaImage> {
+        let size = size.clamp(16, 128) as i32;
         let draw_on = |fill_byte: u8| -> Option<Vec<u8>> {
             let screen = unsafe { GetDC(0) };
             let dc = unsafe { CreateCompatibleDC(screen) };
@@ -383,24 +395,22 @@ mod win {
         let has_alpha = black_px.iter().any(|px| px[3] > 0);
         let mut rgba = image::RgbaImage::new(size as u32, size as u32);
         if has_alpha {
-            // Convert premultiplied BGRA into straight RGBA so `downscale_premultiplied_bgra`
-            // or GPUI's straight BGRA pipeline stays halo-free.
+            // Convert premultiplied BGRA from GDI into straight RGBA.
             for (i, px) in black_px.iter().enumerate() {
                 let x = (i as u32) % (size as u32);
                 let y = (i as u32) / (size as u32);
                 let a = px[3];
-                let (b, g, r) = if a > 0 {
+                let (r, g, b) = if a > 0 {
                     let af = a as f32 / 255.0;
                     (
-                        ((px[0] as f32 / af).round().clamp(0.0, 255.0)) as u8,
-                        ((px[1] as f32 / af).round().clamp(0.0, 255.0)) as u8,
                         ((px[2] as f32 / af).round().clamp(0.0, 255.0)) as u8,
+                        ((px[1] as f32 / af).round().clamp(0.0, 255.0)) as u8,
+                        ((px[0] as f32 / af).round().clamp(0.0, 255.0)) as u8,
                     )
                 } else {
                     (0, 0, 0)
                 };
-                // Store straight BGRA directly for GPUI RenderImage.
-                rgba.put_pixel(x, y, image::Rgba([b, g, r, a]));
+                rgba.put_pixel(x, y, image::Rgba([r, g, b, a]));
             }
         } else {
             let white = draw_on(255)?;
@@ -413,7 +423,7 @@ mod win {
                 if a > 0 {
                     any_visible = true;
                 }
-                rgba.put_pixel(x, y, image::Rgba([pb[0], pb[1], pb[2], a]));
+                rgba.put_pixel(x, y, image::Rgba([pb[2], pb[1], pb[0], a]));
             }
             if !any_visible {
                 return None;
@@ -422,35 +432,96 @@ mod win {
         Some(rgba)
     }
 
-    fn extract_window_icon(hwnd: isize, exe_path: &str, device_px: u32) -> Option<Arc<RenderImage>> {
+    fn extract_exe_hicon(exe_path: &str, size: i32) -> Option<isize> {
+        if exe_path.is_empty() {
+            return None;
+        }
+        let wide: Vec<u16> = exe_path.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut hicon: isize = 0;
+        let mut icon_id: u32 = 0;
+        let n = unsafe {
+            PrivateExtractIconsW(
+                wide.as_ptr(),
+                0,
+                size,
+                size,
+                &raw mut hicon,
+                &raw mut icon_id,
+                1,
+                0,
+            )
+        };
+        if n > 0 && hicon != 0 {
+            Some(hicon)
+        } else {
+            None
+        }
+    }
+
+    fn extract_window_icon(
+        hwnd: isize,
+        exe_path: &str,
+        exe_stem: &str,
+        device_px: u32,
+    ) -> Option<Arc<RenderImage>> {
         const WM_GETICON: u32 = 0x007F;
         const SMTO_ABORTIFHUNG: u32 = 2;
-        const GCLP_HICONSM: i32 = -34;
         const GCLP_HICON: i32 = -14;
+        const GCLP_HICONSM: i32 = -34;
         const SHGFI_ICON: u32 = 0x0000_0100;
+        const SHGFI_LARGEICON: u32 = 0x0000_0000;
 
+        let is_explorer = exe_stem.eq_ignore_ascii_case("explorer");
         let mut hicon: isize = 0;
         let mut owned = false;
-        for kind in [2usize, 0, 1] {
-            let mut res: usize = 0;
-            let ok = unsafe {
-                SendMessageTimeoutW(hwnd, WM_GETICON, kind, 0, SMTO_ABORTIFHUNG, 40, &raw mut res)
-            };
-            if ok != 0 && res != 0 {
-                hicon = res as isize;
-                break;
+        let mut render_px: u32 = 64;
+
+        // 1) For non-Explorer apps, pull the crisp 128x128 / 64x64 native PNG icon directly
+        // from the executable resource so it is never upscaled from a 16x16 ICON_SMALL.
+        if !is_explorer {
+            for sz in [128i32, 64, 48] {
+                if let Some(h) = extract_exe_hicon(exe_path, sz) {
+                    hicon = h;
+                    owned = true;
+                    render_px = sz as u32;
+                    break;
+                }
             }
         }
+        // 2) For Explorer (which uses per-folder window icons) or fallback: request ICON_BIG (1) FIRST!
         if hicon == 0 {
-            let h = unsafe { GetClassLongPtrW(hwnd, GCLP_HICONSM) };
-            if h != 0 {
-                hicon = h as isize;
+            for kind in [1usize, 2, 0] {
+                let mut res: usize = 0;
+                let ok = unsafe {
+                    SendMessageTimeoutW(
+                        hwnd,
+                        WM_GETICON,
+                        kind,
+                        0,
+                        SMTO_ABORTIFHUNG,
+                        40,
+                        &raw mut res,
+                    )
+                };
+                if ok != 0 && res != 0 {
+                    hicon = res as isize;
+                    render_px = if kind == 1 { 64 } else { 32 };
+                    break;
+                }
             }
         }
         if hicon == 0 {
             let h = unsafe { GetClassLongPtrW(hwnd, GCLP_HICON) };
             if h != 0 {
                 hicon = h as isize;
+                render_px = 64;
+            }
+        }
+        if hicon == 0 {
+            let h = unsafe { GetClassLongPtrW(hwnd, GCLP_HICONSM) };
+            if h != 0 {
+                hicon = h as isize;
+                render_px = 32;
             }
         }
         if hicon == 0 && !exe_path.is_empty() {
@@ -468,18 +539,22 @@ mod win {
                     0,
                     &raw mut info,
                     std::mem::size_of::<ShFileInfoW>() as u32,
-                    SHGFI_ICON,
+                    SHGFI_ICON | SHGFI_LARGEICON,
                 )
             };
             if ok != 0 && info.hicon != 0 {
                 hicon = info.hicon;
                 owned = true;
+                render_px = 64;
             }
         }
         if hicon == 0 {
             return None;
         }
-        let img = render_hicon_bgra(hicon, device_px.clamp(16, 48));
+        let target_px = device_px.clamp(16, 96);
+        let master_px = render_px.max(target_px).clamp(32, 128);
+        let img = render_hicon_rgba(hicon, master_px)
+            .map(|rgba| crate::assets::downscale_premultiplied_bgra(&rgba, target_px));
         if owned {
             unsafe {
                 let _ = DestroyIcon(hicon);
@@ -498,9 +573,10 @@ mod win {
         }
         let (hwnd, title, exe_path, exe_stem) = state.found?;
         let name = friendly_app_name(&exe_stem, &title);
-        let icon = extract_window_icon(hwnd, &exe_path, device_px);
-        let large_px = (device_px.saturating_mul(3)).clamp(48, 64);
-        let large_icon = extract_window_icon(hwnd, &exe_path, large_px).or_else(|| icon.clone());
+        let icon = extract_window_icon(hwnd, &exe_path, &exe_stem, device_px);
+        let large_px = (device_px.saturating_mul(2)).clamp(56, 84);
+        let large_icon =
+            extract_window_icon(hwnd, &exe_path, &exe_stem, large_px).or_else(|| icon.clone());
         Some(AppshotTarget {
             hwnd,
             name,
@@ -670,11 +746,51 @@ mod win {
             }
         }
         let bgra = raw?;
-        let mut rgba = image::RgbaImage::new(w as u32, h as u32);
-        for (i, px) in bgra.as_chunks::<4>().0.iter().enumerate() {
-            let x = (i as u32) % (w as u32);
-            let y = (i as u32) / (w as u32);
-            rgba.put_pixel(x, y, image::Rgba([px[2], px[1], px[0], 255]));
+        // Crop out Windows 11 invisible DWM resize/shadow border + 2px outer window chrome rim
+        // so attached app screenshots never show a white/gray border frame.
+        const DWMWA_EXTENDED_FRAME_BOUNDS: u32 = 9;
+        let mut ext = Rect::default();
+        let has_ext = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                (&raw mut ext).cast::<c_void>(),
+                std::mem::size_of::<Rect>() as u32,
+            )
+        } == 0;
+        let (mut x0, mut y0, mut x1, mut y1) = if has_ext
+            && ext.right > ext.left
+            && ext.bottom > ext.top
+        {
+            (
+                (ext.left - rect.left).clamp(0, w - 1),
+                (ext.top - rect.top).clamp(0, h - 1),
+                (ext.right - rect.left).clamp(1, w),
+                (ext.bottom - rect.top).clamp(1, h),
+            )
+        } else {
+            (0, 0, w, h)
+        };
+        // Trim 2px DWM accent border on all edges when the captured frame is large enough.
+        if (x1 - x0) > 64 && (y1 - y0) > 48 {
+            x0 = (x0 + 2).min(x1 - 1);
+            y0 = (y0 + 2).min(y1 - 1);
+            x1 = (x1 - 2).max(x0 + 1);
+            y1 = (y1 - 2).max(y0 + 1);
+        }
+        let cw = (x1 - x0) as u32;
+        let ch = (y1 - y0) as u32;
+        let stride = w as usize;
+        let (pxs, _) = bgra.as_chunks::<4>();
+        let mut rgba = image::RgbaImage::new(cw, ch);
+        for dy in 0..ch {
+            let sy = (y0 as usize) + (dy as usize);
+            let row_off = sy * stride;
+            for dx in 0..cw {
+                let sx = (x0 as usize) + (dx as usize);
+                let px = pxs[row_off + sx];
+                rgba.put_pixel(dx, dy, image::Rgba([px[2], px[1], px[0], 255]));
+            }
         }
         let slug: String = name
             .chars()

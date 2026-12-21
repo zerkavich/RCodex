@@ -1720,72 +1720,71 @@ fn preview_caption(path: &str) -> Option<String> {
     None
 }
 
-fn file_badge_style(path: &str, light: bool) -> (Option<String>, &'static str, u32, u32) {
+fn file_accent_color(path: &str, light: bool) -> u32 {
     if Path::new(path).is_dir() {
-        return (
-            None,
-            "folder",
-            if light { 0xd97706 } else { 0xf59e0b },
-            if light { 0xf59e0b24 } else { 0xf59e0b28 },
-        );
+        return if light { 0xd97706 } else { 0xf59e0b };
     }
     let ext = Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let tag = (!ext.is_empty() && ext.len() <= 4).then(|| ext.to_ascii_uppercase());
     match ext.as_str() {
-        "pdf" => (
-            Some("PDF".into()),
-            "file-text",
-            if light { 0xdc2626 } else { 0xf87171 },
-            if light { 0xef444420 } else { 0xef444428 },
-        ),
-        "pptx" | "ppt" => (
-            tag,
-            "file-text",
-            if light { 0xc43e1c } else { 0xfb923c },
-            if light { 0xf9731620 } else { 0xf9731628 },
-        ),
-        "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "c" | "cpp" | "h" | "hpp" | "cs"
-        | "java" | "kt" | "swift" | "sh" | "ps1" => (
-            tag,
-            "file-code",
-            if light { 0x2563eb } else { 0x60a5fa },
-            if light { 0x3b82f620 } else { 0x3b82f626 },
-        ),
-        "json" | "toml" | "yaml" | "yml" | "xml" | "ini" | "env" => (
-            tag,
-            "braces",
-            if light { 0xd97706 } else { 0xfbbf24 },
-            if light { 0xf59e0b20 } else { 0xf59e0b26 },
-        ),
-        "md" | "txt" | "doc" | "docx" | "rtf" | "odt" => (
-            tag,
-            "file-text",
-            if light { 0x7c3aed } else { 0xa78bfa },
-            if light { 0x8b5cf620 } else { 0x8b5cf626 },
-        ),
-        "csv" | "xls" | "xlsx" => (
-            tag,
-            "table",
-            if light { 0x059669 } else { 0x34d399 },
-            if light { 0x10b98120 } else { 0x10b98126 },
-        ),
-        "zip" | "7z" | "rar" | "tar" | "gz" => (
-            tag,
-            "archive",
-            if light { 0xea580c } else { 0xfb923c },
-            if light { 0xf9731620 } else { 0xf9731626 },
-        ),
-        _ => (
-            tag,
-            "file-text",
-            if light { 0x52525b } else { 0xa1a1aa },
-            if light { 0x00000010 } else { 0xffffff14 },
-        ),
+        "pdf" => if light { 0xdc2626 } else { 0xff4343 },
+        "pptx" | "ppt" => if light { 0xc43e1c } else { 0xfb6a22 },
+        "html" | "htm" | "xml" | "svg" => if light { 0xea580c } else { 0xfb923c },
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "php" | "py" | "go" | "c" | "cpp" | "h" | "hpp"
+        | "cs" | "java" | "kt" | "swift" | "css" | "scss" | "sh" | "ps1" => {
+            if light { 0x0285ff } else { 0x38bdf8 }
+        }
+        "json" | "toml" | "yaml" | "yml" | "ini" | "env" => {
+            if light { 0xd97706 } else { 0xfbbf24 }
+        }
+        "docx" | "doc" | "md" | "markdown" | "txt" | "rtf" | "odt" | "log" | "tex" => 0x0285ff,
+        "csv" | "xls" | "xlsx" => if light { 0x059669 } else { 0x04b84c },
+        "zip" | "7z" | "rar" | "tar" | "gz" => if light { 0xea580c } else { 0xfb923c },
+        "mp4" | "mov" | "mkv" | "webm" | "avi" => if light { 0x7c3aed } else { 0xa855f7 },
+        _ => if light { 0x52525b } else { 0xa1a1aa },
     }
+}
+
+/// Official Codex borderless, background-free file icon (`26px` polychrome Office/PDF raster or
+/// `24px` official vector SVG matching `webview.asar`).
+fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement {
+    let dev_px = (26. * scale.max(1.)).round().clamp(26., 96.) as u32;
+    if Path::new(path).is_dir() {
+        return icon("codex-folder", 24., if light { 0xd97706 } else { 0xf59e0b })
+            .into_any_element();
+    }
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let polychrome = match ext.as_str() {
+        "pdf" => Some(crate::assets::FileIconKind::Pdf),
+        "pptx" | "ppt" => Some(crate::assets::FileIconKind::Pptx),
+        "docx" | "doc" => Some(crate::assets::FileIconKind::Docx),
+        "xlsx" | "xls" => Some(crate::assets::FileIconKind::Xlsx),
+        _ => None,
+    };
+    if let Some(kind) = polychrome {
+        return gpui::img(crate::assets::file_icon_image(kind, dev_px))
+            .size(px(26.))
+            .object_fit(ObjectFit::Contain)
+            .into_any_element();
+    }
+    let accent = file_accent_color(path, light);
+    let sym = match ext.as_str() {
+        "html" | "htm" | "xml" | "svg" | "rs" | "ts" | "tsx" | "js" | "jsx" | "php" | "py"
+        | "go" | "c" | "cpp" | "h" | "hpp" | "cs" | "java" | "kt" | "swift" | "css" | "scss"
+        | "sh" | "ps1" | "json" | "toml" | "yaml" | "yml" | "ini" | "env" => "codex-file-code",
+        "md" | "markdown" | "txt" | "rtf" | "odt" | "log" | "tex" => "codex-file-document",
+        "csv" => "codex-file-spreadsheet",
+        "zip" | "7z" | "rar" | "tar" | "gz" => "codex-file-zip",
+        _ => "codex-file-generic",
+    };
+    icon(sym, 24., accent).into_any_element()
 }
 
 impl Desktop {
@@ -1810,7 +1809,9 @@ impl Desktop {
             .pt(px(11.))
             .pb(px(6.))
             .px(px(8.))
+            .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .when(light, |s| s.shadow_sm());
 
         // 1:1 Official Codex fade-card attachment strip (Appshot, images, sketches, & universal file previews)
@@ -1825,6 +1826,8 @@ impl Desktop {
                 .items_end()
                 .gap(px(14.))
                 .overflow_x_scroll()
+                .track_scroll(&self.draft_files_scroll)
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .flex_shrink_0()
                 .pl(px(10.))
                 .pr(px(8.))
@@ -1897,7 +1900,7 @@ impl Desktop {
                                     .h(px(100.))
                                     .rounded_t(px(8.))
                                     .overflow_hidden()
-                                    .bg(rgb(page_bg))
+                                    .bg(rgb(fade_bg))
                                     .child(
                                         img(PathBuf::from(raw_path))
                                             .size_full()
@@ -1934,20 +1937,11 @@ impl Desktop {
                         .and_then(|s| s.to_str())
                         .is_some_and(|s| s.starts_with("codex-sketch-"));
                     let caption = preview_caption(raw_path).unwrap_or_else(|| file_name(raw_path));
-                    let badge_el = if is_sketch {
-                        row()
-                            .size(px(26.))
-                            .rounded(px(7.))
-                            .bg(rgba(0x14b88530))
-                            .justify_center()
-                            .child(icon("sketch-squiggle", 16., 0x14b885))
+                    let badge_el: AnyElement = if is_sketch {
+                        icon("sketch-squiggle", 24., 0x14b885).into_any_element()
                     } else {
-                        row()
-                            .size(px(26.))
-                            .rounded(px(7.))
-                            .bg(rgba(if light { 0x0000001c } else { 0xffffff24 }))
-                            .justify_center()
-                            .child(icon("image", 15., c.fg))
+                        icon("codex-file-image", 24., if light { 0xdb2777 } else { 0xf472b6 })
+                            .into_any_element()
                     };
                     let card = tile(("attachment", i), cx, move |t, w, cx| {
                         t.show_gallery(vec![picture::Picture::Local(path.clone())], 0, w, cx)
@@ -1972,7 +1966,7 @@ impl Desktop {
                                     .h(px(100.))
                                     .rounded_t(px(8.))
                                     .overflow_hidden()
-                                    .bg(rgb(page_bg))
+                                    .bg(rgb(fade_bg))
                                     .child(
                                         img(PathBuf::from(raw_path))
                                             .size_full()
@@ -2009,7 +2003,7 @@ impl Desktop {
                     // 2) Real OOXML cover thumbnail / Slide 1 photo / paragraph-grouped Slide 1 text (.pptx/.docx/.xlsx)
                     // 3) Real miniature syntax-tinted code/markdown page (.php/.cpp/.rs/.py/.md/.json/etc.)
                     // 4) Clean mini-document wireframe while loading or for opaque binaries
-                    let (badge_tag, badge_sym, fg_hex, bg_rgba) = file_badge_style(raw_path, light);
+                    let fg_hex = file_accent_color(raw_path, light);
                     let ext_low = Path::new(raw_path)
                         .extension()
                         .and_then(|e| e.to_str())
@@ -2135,25 +2129,7 @@ impl Desktop {
                                 .into_any_element()
                         }
                     };
-                    let floating_badge = row()
-                        .h(px(24.))
-                        .min_w(px(24.))
-                        .px(px(if badge_tag.is_some() { 6.5 } else { 0. }))
-                        .rounded(px(6.))
-                        .bg(rgba(bg_rgba))
-                        .border_1()
-                        .border_color(rgba((fg_hex << 8) | 0x50))
-                        .justify_center()
-                        .child(if let Some(tag) = badge_tag {
-                            div()
-                                .text_size(px(10.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(fg_hex))
-                                .child(tag)
-                                .into_any_element()
-                        } else {
-                            icon(badge_sym, 15., fg_hex).into_any_element()
-                        });
+                    let floating_badge = file_card_icon(raw_path, light, scale);
                     let card = tile(("attachment", i), cx, move |t, _, _| {
                         t.target = path.clone();
                         t.popup(Menu::Attachment)
@@ -2178,7 +2154,7 @@ impl Desktop {
                                     .h(px(100.))
                                     .rounded_t(px(8.))
                                     .overflow_hidden()
-                                    .bg(rgb(page_bg))
+                                    .bg(rgb(fade_bg))
                                     .child(preview_body)
                                     .child(fade_backdrop_overlay(fade_bg)),
                             )

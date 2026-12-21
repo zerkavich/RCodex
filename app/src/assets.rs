@@ -12,9 +12,9 @@ pub struct Icons;
 include!("emblems.rs");
 include!(concat!(env!("OUT_DIR"), "/emblems_data.rs"));
 
-/// Area-averaged premultiplied-alpha downscale from the 4x+ supersampled 96x96 master
+/// Area-averaged premultiplied-alpha downscale from a supersampled RGBA master
 /// to exact device pixels, outputting GPUI's straight BGRA pixel layout with zero edge halos.
-fn downscale_premultiplied_bgra(src: &image::RgbaImage, dst_px: u32) -> image::RgbaImage {
+pub(crate) fn downscale_premultiplied_bgra(src: &image::RgbaImage, dst_px: u32) -> image::RgbaImage {
     let dst_px = dst_px.max(1);
     let (sw, sh) = src.dimensions();
     let mut out = image::RgbaImage::new(dst_px, dst_px);
@@ -118,6 +118,39 @@ pub fn visualize_icon_image(device_px: u32) -> Arc<RenderImage> {
     let downscaled = downscale_premultiplied_bgra(&master, px);
     let rendered = Arc::new(RenderImage::new(vec![image::Frame::new(downscaled)]));
     cache.insert(px, rendered.clone());
+    rendered
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum FileIconKind {
+    Pdf,
+    Pptx,
+    Docx,
+    Xlsx,
+}
+
+/// Official Codex polychrome file icons (`FilePdf`, `FileMsPowerpoint`, `FileMsWord`, `FileMsExcel`)
+/// supersampled from 96x96 build-time masters.
+pub fn file_icon_image(kind: FileIconKind, device_px: u32) -> Arc<RenderImage> {
+    type FileIconCache = Mutex<HashMap<(FileIconKind, u32), Arc<RenderImage>>>;
+    let px = device_px.clamp(16, 96);
+    static CACHE: LazyLock<FileIconCache> = LazyLock::new(Default::default);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = cache.get(&(kind, px)) {
+        return existing.clone();
+    }
+    let bytes = match kind {
+        FileIconKind::Pdf => FILE_PDF_PNG,
+        FileIconKind::Pptx => FILE_PPTX_PNG,
+        FileIconKind::Docx => FILE_DOCX_PNG,
+        FileIconKind::Xlsx => FILE_XLSX_PNG,
+    };
+    let master = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .expect("embedded file icon png")
+        .into_rgba8();
+    let downscaled = downscale_premultiplied_bgra(&master, px);
+    let rendered = Arc::new(RenderImage::new(vec![image::Frame::new(downscaled)]));
+    cache.insert((kind, px), rendered.clone());
     rendered
 }
 
@@ -250,6 +283,34 @@ fn drawing(name: &str) -> Option<&'static str> {
         "skill-cube" => {
             r#"<path d="M12 2.8 4.2 7.3v9.4L12 21.2l7.8-4.5V7.3L12 2.8ZM4.2 7.3 12 11.8l7.8-4.5M12 11.8v9.4" stroke-width="1.55"/>"#
         }
+        // Official Codex FileDocument (`F4O9`)
+        "codex-file-document" => {
+            r#"<path fill="currentColor" stroke="none" d="M3.5 15.7002V8.29981C3.5 7.47632 3.49898 6.79843 3.54395 6.24805C3.58988 5.686 3.68827 5.16891 3.93555 4.6836L4.08985 4.40821C4.47414 3.7817 5.02513 3.2711 5.6836 2.93555L5.86719 2.84962C6.29892 2.66443 6.7562 2.58414 7.24805 2.54395C7.79843 2.49898 8.47632 2.50001 9.29981 2.50001H13.5117C14.1979 2.50001 14.7043 2.49341 15.1914 2.61036L15.4941 2.6963C15.7926 2.79335 16.0794 2.92547 16.3477 3.08985L16.5049 3.19239C16.8652 3.44372 17.1889 3.7748 17.6133 4.19923L18.8008 5.38673L19.1426 5.7295C19.4613 6.05339 19.7139 6.3322 19.9102 6.65235L20.0645 6.92676C20.207 7.20655 20.3162 7.50257 20.3897 7.8086L20.4277 7.99317C20.5048 8.42563 20.5 8.88807 20.5 9.48829V15.7002C20.5 16.5237 20.501 17.2016 20.4561 17.752C20.4159 18.2438 20.3356 18.7011 20.1504 19.1328L20.0645 19.3164C19.7289 19.9749 19.2183 20.5259 18.5918 20.9102L18.3164 21.0645C17.8311 21.3117 17.314 21.4101 16.752 21.4561C16.2016 21.501 15.5237 21.5 14.7002 21.5H9.29981C8.47632 21.5 7.79843 21.501 7.24805 21.4561C6.7562 21.4159 6.29892 21.3356 5.86719 21.1504L5.6836 21.0645C5.02513 20.7289 4.47414 20.2183 4.08985 19.5918L3.93555 19.3164C3.68827 18.8311 3.58988 18.314 3.54395 17.752C3.49898 17.2016 3.5 16.5237 3.5 15.7002ZM13 13C13.5523 13 14 13.4477 14 14C14 14.5523 13.5523 15 13 15H9C8.44772 15 8 14.5523 8 14C8 13.4477 8.44772 13 9 13H13ZM15 9.00001C15.5523 9.00001 16 9.44772 16 10C16 10.5523 15.5523 11 15 11H9C8.44772 11 8 10.5523 8 10C8 9.44772 8.44772 9.00001 9 9.00001H15ZM5.5 15.7002C5.5 16.5566 5.50035 17.1388 5.53711 17.5889C5.57293 18.0273 5.63809 18.2518 5.71778 18.4082L5.79492 18.5459C5.98707 18.8592 6.26256 19.1145 6.5918 19.2822L6.72461 19.3389C6.87418 19.3924 7.08253 19.4361 7.41113 19.4629C7.86117 19.4997 8.44342 19.5 9.29981 19.5H14.7002C15.5566 19.5 16.1388 19.4997 16.5889 19.4629C17.0273 19.4271 17.2518 19.3619 17.4082 19.2822L17.5459 19.2051C17.8592 19.0129 18.1145 18.7374 18.2822 18.4082L18.3389 18.2754C18.3924 18.1258 18.436 17.9175 18.4629 17.5889C18.4997 17.1388 18.5 16.5566 18.5 15.7002V9.48829C18.5 8.9025 18.496 8.62789 18.4736 8.44141L18.4443 8.2754C18.4076 8.12258 18.3534 7.9747 18.2822 7.83497L18.2051 7.69727C18.1231 7.56363 18.0144 7.43719 17.7324 7.14942L17.3867 6.80079L16.1992 5.61329C15.7849 5.19901 15.5881 5.00666 15.4404 4.89063L15.3027 4.79493C15.1686 4.71275 15.0252 4.64619 14.876 4.59766L14.7246 4.55567C14.5212 4.50684 14.2931 4.50001 13.5117 4.50001H9.29981C8.44342 4.50001 7.86117 4.50036 7.41113 4.53712C7.08253 4.56396 6.87418 4.60763 6.72461 4.66114L6.5918 4.71778C6.26256 4.88555 5.98707 5.14086 5.79492 5.45411L5.71778 5.5918C5.63809 5.7482 5.57293 5.97272 5.53711 6.41114C5.50035 6.86118 5.5 7.44342 5.5 8.29981V15.7002Z"/>"#
+        }
+        // Official Codex FileCode (`wl2r`)
+        "codex-file-code" => {
+            r#"<path fill="currentColor" stroke="none" d="M14.4472 7.10558C14.9412 7.35257 15.1414 7.95324 14.8944 8.44722L10.8944 16.4472C10.6474 16.9412 10.0468 17.1414 9.55279 16.8944C9.05881 16.6474 8.85858 16.0468 9.10557 15.5528L13.1056 7.55279C13.3526 7.05881 13.9532 6.85859 14.4472 7.10558ZM6.6 7.20001C7.04183 7.53138 7.13137 8.15818 6.8 8.60001L4.25 12L6.8 15.4C7.13137 15.8418 7.04183 16.4686 6.6 16.8C6.15817 17.1314 5.53137 17.0418 5.2 16.6L2.2 12.6C1.93333 12.2444 1.93333 11.7556 2.2 11.4L5.2 7.40001C5.53137 6.95818 6.15817 6.86863 6.6 7.20001ZM17.4 7.20001C17.8418 6.86863 18.4686 6.95818 18.8 7.40001L21.8 11.4C22.0667 11.7556 22.0667 12.2444 21.8 12.6L18.8 16.6C18.4686 17.0418 17.8418 17.1314 17.4 16.8C16.9582 16.4686 16.8686 15.8418 17.2 15.4L19.75 12L17.2 8.60001C16.8686 8.15818 16.9582 7.53138 17.4 7.20001Z"/>"#
+        }
+        // Official Codex FileSpreadsheet (`FuGf`)
+        "codex-file-spreadsheet" => {
+            r#"<path fill="currentColor" stroke="none" fill-rule="evenodd" clip-rule="evenodd" d="M6 5C5.44772 5 5 5.44772 5 6V9H9V5H6ZM6 3C4.34315 3 3 4.34315 3 6V18C3 19.6569 4.34315 21 6 21H18C19.6569 21 21 19.6569 21 18V6C21 4.34315 19.6569 3 18 3H6ZM11 5V9H19V6C19 5.44771 18.5523 5 18 5H11ZM19 11H11V19H18C18.5523 19 19 18.5523 19 18V11ZM9 19V11H5V18C5.5 18.5523 5.44772 19 6 19H9Z"/>"#
+        }
+        // Official Codex FileImage (`jqma`)
+        "codex-file-image" => {
+            r#"<path fill="currentColor" stroke="none" d="M9.83357 5C9.0972 5 8.50024 5.59695 8.50024 6.33333C8.50024 7.06971 9.0972 7.66667 9.83357 7.66667C10.57 7.66667 11.1669 7.06971 11.1669 6.33333C11.1669 5.59695 10.57 5 9.83357 5ZM6.50024 6.33333C6.50024 4.49238 7.99263 3 9.83357 3C11.6745 3 13.1669 4.49238 13.1669 6.33333C13.1669 8.17428 11.6745 9.66667 9.83357 9.66667C7.99263 9.66667 6.50024 8.17428 6.50024 6.33333ZM13.3793 11.4215C14.3771 9.89157 16.6253 9.91327 17.5933 11.4622L20.6857 16.41C21.9346 18.4081 20.4981 21 18.1417 21H5.78797C3.24001 21 1.85205 18.0244 3.4894 16.0722L6.21761 12.8193C7.13833 11.7215 8.79145 11.6206 9.83889 12.5982L11.3452 14.0041C11.4587 14.11 11.6403 14.0879 11.7252 13.9579L13.3793 11.4215ZM15.8973 12.5222C15.7037 12.2124 15.2541 12.208 15.0545 12.514L13.4004 15.0504C12.6369 16.221 11.0022 16.4197 9.98054 15.4662L8.47425 14.0603C8.26476 13.8648 7.93414 13.885 7.75 14.1045L5.02178 17.3574C4.476 18.0081 4.93866 19 5.78797 19H18.1417C18.9272 19 19.406 18.136 18.9897 17.47L15.8973 12.5222Z"/>"#
+        }
+        // Official Codex FileZip (`dsEC`)
+        "codex-file-zip" => {
+            r#"<path fill="currentColor" stroke="none" d="M8.99991 3C8.99991 2.44772 9.44762 2 9.99991 2H13.9999C14.5522 2 14.9999 2.44772 14.9999 3C14.9999 3.55228 14.5522 4 13.9999 4H9.99991C9.44762 4 8.99991 3.55228 8.99991 3ZM8.99991 7C8.99991 6.44772 9.44762 6 9.99991 6H13.9999C14.5522 6 14.9999 6.44772 14.9999 7C14.9999 7.55228 14.5522 8 13.9999 8H9.99991C9.44762 8 8.99991 7.55228 8.99991 7ZM8.99991 11C8.99991 10.4477 9.44762 10 9.99991 10H13.9999C14.5522 10 14.9999 10.4477 14.9999 11C14.9999 11.5523 14.5522 12 13.9999 12H9.99991C9.44762 12 8.99991 11.5523 8.99991 11ZM9.05123 14.6838C9.18734 14.2754 9.56948 14 9.99991 14H13.9999C14.4303 14 14.8125 14.2754 14.9486 14.6838L16.0711 18.0513C16.7186 19.9939 15.2727 22 13.2251 22H10.7748C8.72709 22 7.28118 19.9939 7.92871 18.0513L9.05123 14.6838ZM10.7207 16L9.82608 18.6838C9.61023 19.3313 10.0922 20 10.7748 20H13.2251C13.9076 20 14.3896 19.3313 14.1737 18.6838L13.2791 16H10.7207Z"/>"#
+        }
+        // Official Codex Folder (`moRt`, 20x20 -> 24x24)
+        "codex-folder" => {
+            r#"<g transform="scale(1.2)" fill="currentColor" stroke="none"><path fill-rule="evenodd" clip-rule="evenodd" d="M1.66669 5C1.66669 3.61929 2.78598 2.5 4.16669 2.5H7.643C8.30604 2.5 8.94192 2.76339 9.41077 3.23223L10.1011 3.92259C10.2574 4.07887 10.4694 4.16667 10.6904 4.16667H15.8334C17.2141 4.16667 18.3334 5.28595 18.3334 6.66667V15C18.3334 16.3807 17.2141 17.5 15.8334 17.5H4.16669C2.78598 17.5 1.66669 16.3807 1.66669 15V5ZM4.16669 4.16667C3.70645 4.16667 3.33335 4.53976 3.33335 5V8.33333H16.6667V6.66667C16.6667 6.20643 16.2936 5.83333 15.8334 5.83333H10.6904C10.0273 5.83333 9.39145 5.56994 8.92261 5.1011L8.23225 4.41074C8.07597 4.25446 7.86401 4.16667 7.643 4.16667H4.16669ZM16.6667 10H3.33335V15C3.33335 15.4602 3.70645 15.8333 4.16669 15.8333H15.8334C16.2936 15.8333 16.6667 15.4602 16.6667 15V10Z"/></g>"#
+        }
+        // Official Codex File (`e7MQ`)
+        "codex-file-generic" => {
+            r#"<path fill="currentColor" stroke="none" fill-rule="evenodd" clip-rule="evenodd" d="M7 2a3 3 0 0 0-3 3v14a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V8.828a3 3 0 0 0-.879-2.12l-3.828-3.83A3 3 0 0 0 13.172 2H7Zm5 2H7a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9h-3a3 3 0 0 1-3-3V4Zm5.586 4H15a1 1 0 0 1-1-1V4.414L17.586 8Z"/>"#
+        }
         _ => return None,
     })
 }
@@ -378,6 +439,15 @@ mod tests {
 
         let viz = super::visualize_icon_image(20);
         assert_eq!(viz.size(0), gpui::size(gpui::DevicePixels(20), gpui::DevicePixels(20)));
+        for kind in [
+            super::FileIconKind::Pdf,
+            super::FileIconKind::Pptx,
+            super::FileIconKind::Docx,
+            super::FileIconKind::Xlsx,
+        ] {
+            let fi = super::file_icon_image(kind, 26);
+            assert_eq!(fi.size(0), gpui::size(gpui::DevicePixels(26), gpui::DevicePixels(26)));
+        }
         assert!(super::raster_icon_image("Z:/nonexistent/plugin_icon.png", 20).is_none());
     }
 }
