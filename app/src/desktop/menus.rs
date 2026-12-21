@@ -2136,6 +2136,7 @@ impl Desktop {
             .border_1()
             .border_color(pop_border)
             .bg(if is_add { c.pop_add_bg() } else { c.pop_bg() })
+            .backdrop_blur(px(8.))
             .shadow_lg()
             .text_size(px(13.4))
             .text_color(rgb(c.fg))

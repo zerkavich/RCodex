@@ -55,3 +55,4 @@ strip = "debuginfo"
 [patch.crates-io]
 gpui-pre-macros = { path = "vendor/gpui-pre-macros" }
 gpui-pre = { path = 'vendor/gpui-pre' }
+gpui-pre-d3d11 = { path = "vendor/gpui-pre-d3d11" }

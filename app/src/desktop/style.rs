@@ -57,22 +57,22 @@ impl Colors {
             0xffffff1f
         })
     }
-    /// Translucent popover background calibrated to `webview.asar`
-    /// (`color-mix(in oklab, var(--color-surface-elevated-secondary) 90%, transparent)`)
-    /// matching sampled `#2d2c2d`/`#2e2d2e` over `#191819` chat in `model_selector.png` & `plus_menu.png`.
+    /// Exact `webview.asar` translucent popover surface:
+    /// `color-mix(in oklab, var(--color-surface-elevated-secondary) 90%, transparent)`
+    /// paired with live `.backdrop_blur(px(8.))` (`--blur-sm`).
     pub(super) fn pop_bg(self) -> Rgba {
         rgba(if self.bg == 0xffffff {
             0xf9f9f9e6
         } else {
-            0x323132d1
+            0x2d2c2de6
         })
     }
-    /// Translucent `+`/`@`/`$` menu background matching `plus_menu.png` (`#2e2d2e`).
+    /// Exact `webview.asar` `+`/`@`/`$` menu surface paired with live `.backdrop_blur(px(8.))`.
     pub(super) fn pop_add_bg(self) -> Rgba {
         rgba(if self.bg == 0xffffff {
             0xf9f9f9e6
         } else {
-            0x323132d6
+            0x2e2d2ee6
         })
     }
     /// Hairline popover ring matching `webview.asar`

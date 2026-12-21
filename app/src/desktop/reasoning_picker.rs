@@ -932,6 +932,7 @@ impl Desktop {
             .when(self.menu.is_some(), |card| card.occlude())
             .rounded(px(18.))
             .bg(c.pop_bg())
+            .backdrop_blur(px(8.))
             .border_1()
             .border_color(card_border)
             .text_color(rgb(c.fg))

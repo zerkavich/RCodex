@@ -301,6 +301,9 @@ pub struct Style {
     /// The opacity of this element
     pub opacity: Option<f32>,
 
+    /// Live backdrop blur radius applied behind this element's background (CSS `backdrop-filter: blur`).
+    pub backdrop_blur: Option<Pixels>,
+
     /// The grid columns of this element
     /// Roughly equivalent to the Tailwind `grid-cols-<number>`
     pub grid_cols: Option<GridTemplate>,
@@ -727,10 +730,17 @@ impl Style {
                 None => Hsla::default(),
             };
             border_color.a = 0.;
+            let mut bg = background_color.unwrap_or_default();
+            if let Some(blur) = self.backdrop_blur {
+                let scaled = f32::from(blur) * window.scale_factor();
+                if scaled > 0.01 {
+                    bg = bg.with_backdrop_blur(scaled);
+                }
+            }
             window.paint_quad(quad(
                 bounds,
                 corner_radii,
-                background_color.unwrap_or_default(),
+                bg,
                 Edges::default(),
                 border_color,
                 self.border_style,
@@ -809,6 +819,7 @@ impl Default for Style {
             text: TextStyleRefinement::default(),
             mouse_cursor: None,
             opacity: None,
+            backdrop_blur: None,
             grid_rows: None,
             grid_cols: None,
             grid_location: None,

@@ -70,6 +70,13 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Applies a live Gaussian backdrop blur behind this element's translucent background
+    /// (matching CSS `backdrop-filter: blur(<radius>)` on Windows D3D11).
+    fn backdrop_blur(mut self, radius: crate::Pixels) -> Self {
+        self.style().backdrop_blur = Some(radius);
+        self
+    }
+
     /// Sets the whitespace of the element to `normal`.
     /// [Docs](https://tailwindcss.com/docs/whitespace#normal)
     fn whitespace_normal(mut self) -> Self {

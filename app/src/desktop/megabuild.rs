@@ -266,6 +266,7 @@ impl Desktop {
             .border_1()
             .border_color(c.pop_border_rgba())
             .bg(c.pop_bg())
+            .backdrop_blur(px(8.))
             .text_color(rgb(c.fg))
             .text_size(px(11.5))
             .line_height(px(15.))

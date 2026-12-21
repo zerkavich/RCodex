@@ -782,8 +782,25 @@ pub struct Background {
     pub(crate) solid: Hsla,
     pub(crate) gradient_angle_or_pattern_height: f32,
     pub(crate) colors: [LinearColorStop; 2],
-    /// Padding for alignment for repr(C) layout.
-    pad: u32,
+    /// Encodes backdrop blur radius in scaled pixels when non-zero (0 = disabled).
+    pub pad: u32,
+}
+
+impl Background {
+    /// Returns a copy of this background carrying a live backdrop blur radius in scaled pixels.
+    pub fn with_backdrop_blur(mut self, scaled_radius_px: f32) -> Self {
+        self.pad = if scaled_radius_px > 0.01 {
+            scaled_radius_px.to_bits()
+        } else {
+            0
+        };
+        self
+    }
+
+    /// Returns the raw encoded backdrop blur radius bits (`f32::to_bits`, or `0` if disabled).
+    pub fn backdrop_blur_bits(self) -> u32 {
+        self.pad
+    }
 }
 
 impl std::fmt::Debug for Background {

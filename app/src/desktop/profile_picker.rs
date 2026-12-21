@@ -127,7 +127,7 @@ impl Desktop {
             .when(picker.open(), |s| s.occlude())
             .w(px(203.)).p(px(5.))
             .gap(px(4.)).rounded(px(16.)).border_1().border_color(c.pop_border_rgba())
-            .bg(c.pop_bg()).shadow_lg().text_size(px(13.))
+            .bg(c.pop_bg()).backdrop_blur(px(8.)).shadow_lg().text_size(px(13.))
             .on_mouse_down_out(cx.listener(|t, event: &MouseDownEvent, _, cx| {
                 if !t.profile_picker.open() {
                     return;
