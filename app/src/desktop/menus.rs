@@ -1170,7 +1170,7 @@ impl Desktop {
                     );
                     item!("folder-open", tr("Open folder"), "", |t, _, cx| {
                         let path = t.cwd();
-                        if Path::new(&path).is_dir() {
+                        if appshot::cached_is_dir(&path) {
                             cx.open_with_system(Path::new(&path))
                         }
                     });

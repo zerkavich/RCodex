@@ -307,12 +307,13 @@ impl Desktop {
         })
         .group(grp)
         .w_full()
+        .relative()
         .flex_shrink_0()
         .h(px(30. * z))
         .mb(px(1. * z))
         .rounded(px(10.))
         .pl(px(if indent { 32. } else { 8. }))
-        .pr(px(if is_hovered && can_manage { 5. } else { 11. }))
+        .pr(px(11.))
         .gap(px(5.))
         .when(selected, |s| {
             s.bg(c.chrome_selected()).text_color(rgb(c.fg))
@@ -354,8 +355,26 @@ impl Desktop {
                 tr("Pin chat")
             };
             let actions = row()
-                .flex_shrink_0()
+                .absolute()
+                .right(px(5.))
+                .top_0()
+                .bottom_0()
+                .items_center()
                 .gap(px(2.))
+                .pl(px(10.))
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(rgba(0x00000000), 0.),
+                    linear_color_stop(
+                        if selected {
+                            c.chrome_selected()
+                        } else {
+                            c.chrome_hover()
+                        },
+                        0.38,
+                    ),
+                ))
+                .rounded_r(px(10.))
                 .child(
                     tile(("thread-pin", index), cx, move |t, _, _| {
                         if t.session.prefs.pinned.contains(&pin_id) {

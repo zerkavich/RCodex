@@ -1722,7 +1722,7 @@ fn preview_caption(path: &str) -> Option<String> {
 }
 
 fn file_accent_color(path: &str, light: bool) -> u32 {
-    if Path::new(path).is_dir() {
+    if appshot::cached_is_dir(path) {
         return if light { 0xd97706 } else { 0xf59e0b };
     }
     let ext = Path::new(path)
@@ -1753,7 +1753,7 @@ fn file_accent_color(path: &str, light: bool) -> u32 {
 fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement {
     let dev_px = (26. * scale.max(1.)).round().clamp(26., 96.) as u32;
     let p = Path::new(path);
-    if p.is_dir() {
+    if appshot::cached_is_dir(path) {
         return icon("codex-folder", 24., if light { 0xd97706 } else { 0xf59e0b })
             .into_any_element();
     }
@@ -1834,7 +1834,7 @@ fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement {
 }
 
 fn file_ext_pill(path: &str, hover_a: f32, light: bool, c: Colors) -> Option<Div> {
-    if Path::new(path).is_dir() {
+    if appshot::cached_is_dir(path) {
         return None;
     }
     let ext = Path::new(path)

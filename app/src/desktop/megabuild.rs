@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    hud::{HudReader, Totals},
+    hud::{HudReader, PricingConfig, PricingMode, Totals},
     transport::{self, Profile},
 };
 use std::{cell::Cell, rc::Rc};
@@ -20,11 +20,15 @@ pub(super) struct Hud {
     solver: Option<&'static str>,
     task: Entity<InputState>,
     verify: Entity<InputState>,
+    pub(super) price_in: Entity<InputState>,
+    pub(super) price_cache: Entity<InputState>,
+    pub(super) price_out: Entity<InputState>,
     proxy_busy: bool,
 }
 
 impl Hud {
-    pub(super) fn new(w: &mut Win, cx: &mut Cx) -> Self {
+    pub(super) fn new(w: &mut Win, cx: &mut Cx, pricing: &PricingConfig) -> Self {
+        let fmt = |v: f64| format!("{v:.2}");
         Self {
             reader: HudReader::spawn(transport::codex_home(), || {
                 let proxy = transport::proxy_json("/stats", Duration::from_millis(200))
@@ -43,6 +47,21 @@ impl Hud {
             solver: None,
             task: cx.new(|cx| InputState::new(w, cx).placeholder(tr("Задача"))),
             verify: cx.new(|cx| InputState::new(w, cx).placeholder(tr("Команда проверки"))),
+            price_in: cx.new(|cx| {
+                let mut s = InputState::new(w, cx).placeholder("2.50");
+                s.set_value(fmt(pricing.input_per_1m), w, cx);
+                s
+            }),
+            price_cache: cx.new(|cx| {
+                let mut s = InputState::new(w, cx).placeholder("0.25");
+                s.set_value(fmt(pricing.cached_per_1m), w, cx);
+                s
+            }),
+            price_out: cx.new(|cx| {
+                let mut s = InputState::new(w, cx).placeholder("10.00");
+                s.set_value(fmt(pricing.output_per_1m), w, cx);
+                s
+            }),
             proxy_busy: false,
         }
     }
@@ -182,13 +201,27 @@ impl Desktop {
             [210. / 271., 247. / 271.]
         };
         let (day, session) = (&snap.today, &snap.session);
+        let pricing = self.prefs().hud_pricing;
+        let (day_cost, day_unpriced) = day.effective_cost(&pricing);
+        let (session_cost, _) = session.effective_cost(&pricing);
+        let active_rate = pricing.rates_for(&self.chat().info.model);
+        let tariff_label = match (pricing.mode, active_rate) {
+            (PricingMode::Official, Some((i, _, o))) => {
+                format!("{} · ${i:.2} / ${o:.2}", tr("Официальный"))
+            }
+            (PricingMode::Official, None) => tr("Официальный · —").to_owned(),
+            (PricingMode::Custom, Some((i, _, o))) => {
+                format!("{} · ${i:.2} / ${o:.2}", tr("Свой"))
+            }
+            (PricingMode::Custom, None) => tr("Свой").to_owned(),
+        };
         let online = self.session.proxy_connected();
-        let runway = if day.cost > 0. && day.unpriced == 0 {
-            format!("{:.0} {}", 20. / day.cost, tr("дн. на $20"))
+        let runway = if day_cost > 0. && day_unpriced == 0 {
+            format!("{:.0} {}", 20. / day_cost, tr("дн. на $20"))
         } else {
             format!("— {}", tr("дн. на $20"))
         };
-        let segments = model_segments(day);
+        let segments = model_segments(day, day_cost, &pricing);
         let focused = segments
             .iter()
             .find(|segment| self.hud.model_hover.as_deref() == Some(segment.name));
@@ -363,13 +396,14 @@ impl Desktop {
                         row()
                             .justify_between()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{} ${:.4}", tr("Сегодня"), day.cost))
-                            .child(format!("{} ${:.4}", tr("Сессия"), session.cost)),
+                            .child(format!("{} ${:.4}", tr("Сегодня"), day_cost))
+                            .child(format!("{} ${:.4}", tr("Сессия"), session_cost)),
                     )
                     .child(label(meta).text_color(muted).text_size(px(10.5)))
-                    .when(day.unpriced > 0, |s| {
+                    .child(label(tariff_label).text_color(muted).text_size(px(10.)))
+                    .when(day_unpriced > 0, |s| {
                         s.child(
-                            label(format!("{} · {}", tr("Без тарифа"), day.unpriced))
+                            label(format!("{} · {}", tr("Без тарифа"), day_unpriced))
                                 .text_color(rgb(0xf59e0b)),
                         )
                     })
@@ -432,6 +466,40 @@ impl Desktop {
         }
     }
 
+    pub(super) fn apply_hud_pricing(&mut self, cx: &mut Cx) {
+        let parse = |s: &str, fallback: f64| -> f64 {
+            let norm = s.trim().replace(',', ".");
+            norm.parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(fallback)
+        };
+        let cur = self.session.prefs.hud_pricing;
+        let next = PricingConfig {
+            mode: cur.mode,
+            input_per_1m: parse(&self.hud.price_in.read(cx).value(), cur.input_per_1m),
+            cached_per_1m: parse(&self.hud.price_cache.read(cx).value(), cur.cached_per_1m),
+            output_per_1m: parse(&self.hud.price_out.read(cx).value(), cur.output_per_1m),
+        };
+        self.session.prefs.hud_pricing = next;
+        self.session.save();
+        cx.notify();
+    }
+    pub(super) fn reset_hud_pricing(&mut self, w: &mut Win, cx: &mut Cx) {
+        let def = PricingConfig::default();
+        self.session.prefs.hud_pricing = def;
+        self.hud
+            .price_in
+            .update(cx, |s, c| s.set_value(format!("{:.2}", def.input_per_1m), w, c));
+        self.hud
+            .price_cache
+            .update(cx, |s, c| s.set_value(format!("{:.2}", def.cached_per_1m), w, c));
+        self.hud
+            .price_out
+            .update(cx, |s, c| s.set_value(format!("{:.2}", def.output_per_1m), w, c));
+        self.session.save();
+        cx.notify();
+    }
     pub(super) fn hud_proxy_state(&self) -> (bool, bool) {
         let snap = self.hud.reader.snapshot();
         let online = snap.proxy.is_some();
@@ -575,20 +643,27 @@ struct ModelSegment<'a> {
     share: f64,
 }
 
-fn model_segments(day: &Totals) -> Vec<ModelSegment<'_>> {
+fn model_segments<'a>(
+    day: &'a Totals,
+    day_cost: f64,
+    pricing: &PricingConfig,
+) -> Vec<ModelSegment<'a>> {
     let mut segments: Vec<_> = day
         .models
         .iter()
         .filter(|(_, model)| model.requests > 0)
-        .map(|(name, model)| ModelSegment {
-            name,
-            requests: model.requests,
-            cost: model.cost,
-            share: if day.cost > 0. {
-                model.cost
-            } else {
-                model.requests as f64
-            },
+        .map(|(name, model)| {
+            let cost = model.cost_with(name, pricing).unwrap_or(0.);
+            ModelSegment {
+                name,
+                requests: model.requests,
+                cost,
+                share: if day_cost > 0. {
+                    cost
+                } else {
+                    model.requests as f64
+                },
+            }
         })
         .collect();
     let total: f64 = segments.iter().map(|s| s.share).sum();
@@ -757,7 +832,13 @@ mod tests {
 
     #[test]
     fn segment_weights_follow_cost_or_request_count() {
-        use crate::hud::ModelTotals;
+        use crate::hud::{ModelTotals, PricingConfig, PricingMode};
+        let pricing = PricingConfig {
+            mode: PricingMode::Custom,
+            input_per_1m: 1.0,
+            cached_per_1m: 0.0,
+            output_per_1m: 0.0,
+        };
         let mut totals = Totals {
             cost: 0.8,
             models: [
@@ -766,6 +847,8 @@ mod tests {
                     ModelTotals {
                         requests: 1,
                         cost: 0.8,
+                        normal_uncached: 800_000,
+                        ..Default::default()
                     },
                 ),
                 (
@@ -773,6 +856,7 @@ mod tests {
                     ModelTotals {
                         requests: 3,
                         cost: 0.,
+                        ..Default::default()
                     },
                 ),
                 ("empty".into(), ModelTotals::default()),
@@ -780,15 +864,18 @@ mod tests {
             .into(),
             ..Default::default()
         };
-        let segments = model_segments(&totals);
+        let (day_cost, _) = totals.effective_cost(&pricing);
+        let segments = model_segments(&totals, day_cost, &pricing);
         assert_eq!(segments.len(), 2);
         assert_eq!((segments[0].name, segments[0].share), ("paid", 1.));
         assert_eq!(segments[1].share, 0.);
         totals.cost = 0.;
-        totals.models.get_mut("paid").unwrap().cost = 0.;
-        let segments = model_segments(&totals);
+        let paid = totals.models.get_mut("paid").unwrap();
+        paid.cost = 0.;
+        paid.normal_uncached = 0;
+        let segments = model_segments(&totals, 0., &pricing);
         assert_eq!((segments[0].name, segments[0].share), ("free", 0.75));
         assert_eq!(segments[1].share, 0.25);
-        assert!(model_segments(&Totals::default()).is_empty());
+        assert!(model_segments(&Totals::default(), 0., &pricing).is_empty());
     }
 }

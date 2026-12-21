@@ -51,10 +51,73 @@ impl Usage {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PricingMode {
+    #[default]
+    Official,
+    Custom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct PricingConfig {
+    pub mode: PricingMode,
+    pub input_per_1m: f64,
+    pub cached_per_1m: f64,
+    pub output_per_1m: f64,
+}
+
+impl Default for PricingConfig {
+    fn default() -> Self {
+        Self {
+            mode: PricingMode::Official,
+            input_per_1m: 2.50,
+            cached_per_1m: 0.25,
+            output_per_1m: 10.00,
+        }
+    }
+}
+
+impl PricingConfig {
+    pub fn rates_for(self, model: &str) -> Option<(f64, f64, f64)> {
+        match self.mode {
+            PricingMode::Official => official_rates(model),
+            PricingMode::Custom => {
+                let i = self.input_per_1m.max(0.0);
+                let c = self.cached_per_1m.max(0.0);
+                let o = self.output_per_1m.max(0.0);
+                (i.is_finite() && c.is_finite() && o.is_finite()).then_some((i, c, o))
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct ModelTotals {
     pub requests: u64,
     pub cost: f64,
+    pub normal_uncached: u64,
+    pub normal_cached: u64,
+    pub normal_output: u64,
+    pub long_uncached: u64,
+    pub long_cached: u64,
+    pub long_output: u64,
+}
+
+impl ModelTotals {
+    pub fn cost_with(&self, model: &str, cfg: &PricingConfig) -> Option<f64> {
+        let (input_rate, cache_rate, output_rate) = cfg.rates_for(model)?;
+        let normal = (self.normal_uncached as f64 * input_rate
+            + self.normal_cached as f64 * cache_rate
+            + self.normal_output as f64 * output_rate)
+            / 1_000_000.0;
+        let long = (self.long_uncached as f64 * input_rate * 2.0
+            + self.long_cached as f64 * cache_rate * 2.0
+            + self.long_output as f64 * output_rate * 1.5)
+            / 1_000_000.0;
+        Some(normal + long)
+    }
 }
 
 #[derive(Clone, Default, Debug)]
@@ -87,18 +150,44 @@ impl Totals {
             };
         let model_total = self.models.entry(bucket.to_owned()).or_default();
         model_total.requests = model_total.requests.saturating_add(1);
-        let Some((input_rate, cache_rate, output_rate)) = rates(model) else {
+        let uncached = usage.input.saturating_sub(cached);
+        let is_long = usage.input > INPUT_CUTOFF;
+        if is_long {
+            model_total.long_uncached = model_total.long_uncached.saturating_add(uncached);
+            model_total.long_cached = model_total.long_cached.saturating_add(cached);
+            model_total.long_output = model_total.long_output.saturating_add(usage.output);
+        } else {
+            model_total.normal_uncached = model_total.normal_uncached.saturating_add(uncached);
+            model_total.normal_cached = model_total.normal_cached.saturating_add(cached);
+            model_total.normal_output = model_total.normal_output.saturating_add(usage.output);
+        }
+        let Some((input_rate, cache_rate, output_rate)) = official_rates(model) else {
             self.unpriced = self.unpriced.saturating_add(1);
             return;
         };
-        let multiplier = if usage.input > INPUT_CUTOFF { 2.0 } else { 1.0 };
-        let uncached = usage.input.saturating_sub(cached);
+        let multiplier = if is_long { 2.0 } else { 1.0 };
         let cost = (uncached as f64 * input_rate + cached as f64 * cache_rate) / 1_000_000.0
             * multiplier
             + usage.output as f64 * output_rate / 1_000_000.0
-                * if usage.input > INPUT_CUTOFF { 1.5 } else { 1.0 };
+                * if is_long { 1.5 } else { 1.0 };
         self.cost += cost;
         model_total.cost += cost;
+    }
+
+    /// Recomputes total cost and unpriced request count for the active pricing configuration.
+    pub fn effective_cost(&self, cfg: &PricingConfig) -> (f64, u64) {
+        let mut total_cost = 0.0;
+        let mut unpriced = 0u64;
+        for (name, model) in &self.models {
+            if model.requests == 0 {
+                continue;
+            }
+            match model.cost_with(name, cfg) {
+                Some(c) => total_cost += c,
+                None => unpriced = unpriced.saturating_add(model.requests),
+            }
+        }
+        (total_cost, unpriced)
     }
 
     pub fn cache_rate(&self) -> f64 {
@@ -121,18 +210,67 @@ impl Totals {
             let target = self.models.entry(name.clone()).or_default();
             target.requests = target.requests.saturating_add(model.requests);
             target.cost += model.cost;
+            target.normal_uncached = target.normal_uncached.saturating_add(model.normal_uncached);
+            target.normal_cached = target.normal_cached.saturating_add(model.normal_cached);
+            target.normal_output = target.normal_output.saturating_add(model.normal_output);
+            target.long_uncached = target.long_uncached.saturating_add(model.long_uncached);
+            target.long_cached = target.long_cached.saturating_add(model.long_cached);
+            target.long_output = target.long_output.saturating_add(model.long_output);
         }
     }
 }
 
-fn rates(model: &str) -> Option<(f64, f64, f64)> {
-    match model {
-        "gpt-6-luna" => Some((0.0032, 0.00032, 0.016)),
-        "codex-auto-review" => Some((0.0064, 0.00064, 0.0384)),
-        "gpt-6.1-terra" => Some((0.032, 0.0032, 0.16)),
-        "gpt-6.1-sol" | "gpt-6.2-sol" => Some((0.064, 0.0064, 0.32)),
-        "gpt-6.3-astra" => Some((0.2048, 0.0205, 1.02)),
-        _ => None,
+/// Official OpenAI API rates (`$/1M` tokens: `(input, cached_input, output)`)
+/// with automatic family/slug matching for dated snapshots and custom aliases.
+pub fn official_rates(model: &str) -> Option<(f64, f64, f64)> {
+    let m = model.trim().to_ascii_lowercase();
+    if m.is_empty() || m == "(other)" {
+        return None;
+    }
+    // Exact Codex / OpenAI model slugs first
+    match m.as_str() {
+        "gpt-6-luna" | "gpt-5.6-luna" | "codex-mini-latest" => return Some((0.40, 0.04, 1.60)),
+        "codex-auto-review" => return Some((0.40, 0.10, 1.60)),
+        "gpt-6.1-terra" | "gpt-5.6-terra" => return Some((2.00, 0.50, 8.00)),
+        "gpt-6.1-sol" | "gpt-6.2-sol" | "gpt-6-sol" | "gpt-5.6-sol" => {
+            return Some((2.50, 0.25, 10.00));
+        }
+        "gpt-6.3-astra" | "gpt-6.2-astra" | "gpt-6-astra" => return Some((10.00, 1.00, 40.00)),
+        "gpt-5" => return Some((1.25, 0.125, 10.00)),
+        "gpt-5-mini" => return Some((0.25, 0.025, 2.00)),
+        "gpt-5-nano" => return Some((0.05, 0.005, 0.40)),
+        "gpt-4.1" => return Some((2.00, 0.50, 8.00)),
+        "gpt-4.1-mini" => return Some((0.40, 0.10, 1.60)),
+        "gpt-4.1-nano" => return Some((0.10, 0.025, 0.40)),
+        "gpt-4o" => return Some((2.50, 1.25, 10.00)),
+        "gpt-4o-mini" => return Some((0.15, 0.075, 0.60)),
+        "o3" => return Some((2.00, 0.50, 8.00)),
+        "o3-pro" => return Some((20.00, 5.00, 80.00)),
+        "o4-mini" => return Some((1.10, 0.275, 4.40)),
+        "o1" => return Some((15.00, 7.50, 60.00)),
+        _ => {}
+    }
+    // Family / dated snapshot / provider-prefixed alias matching
+    if m.contains("astra") || m.contains("o3-pro") {
+        Some((10.00, 1.00, 40.00))
+    } else if m.contains("gpt-5-nano") || m.contains("4.1-nano") {
+        Some((0.05, 0.005, 0.40))
+    } else if m.contains("gpt-5-mini") {
+        Some((0.25, 0.025, 2.00))
+    } else if m.contains("4o-mini") {
+        Some((0.15, 0.075, 0.60))
+    } else if m.contains("luna") || m.contains("4.1-mini") || m.contains("codex-mini") || m.contains("auto-review") {
+        Some((0.40, 0.04, 1.60))
+    } else if m.contains("o4-mini") {
+        Some((1.10, 0.275, 4.40))
+    } else if m.contains("terra") || m.contains("gpt-4.1") || m.starts_with("o3") {
+        Some((2.00, 0.50, 8.00))
+    } else if m.contains("sol") || m.contains("gpt-4o") || m.contains("gpt-5") || m.contains("codex") {
+        Some((2.50, 0.25, 10.00))
+    } else if m.starts_with("o1") {
+        Some((15.00, 7.50, 60.00))
+    } else {
+        None
     }
 }
 
@@ -773,8 +911,8 @@ mod tests {
         assert_eq!(snapshot.context_tokens, 200);
         assert_eq!(snapshot.session.requests, 2);
         assert_eq!(snapshot.today.requests, 1);
-        assert!((snapshot.session.cost - 300.0 * 0.0032 / 1_000_000.0).abs() < 1e-12);
-        assert!((snapshot.today.cost - 200.0 * 0.0032 / 1_000_000.0).abs() < 1e-12);
+        assert!((snapshot.session.cost - 300.0 * 0.40 / 1_000_000.0).abs() < 1e-12);
+        assert!((snapshot.today.cost - 200.0 * 0.40 / 1_000_000.0).abs() < 1e-12);
         let restarted = LogReader::default().poll(&sessions, today, Some(owner));
         assert_eq!(restarted.context_tokens, 200);
         assert_eq!(restarted.session.input, 300);
@@ -810,7 +948,7 @@ mod tests {
         );
         assert!(t.cost > at);
         let above =
-            ((172_001.0 * 0.064 + 100_000.0 * 0.0064) * 2.0 + 1000.0 * 0.32 * 1.5) / 1_000_000.0;
+            ((172_001.0 * 2.50 + 100_000.0 * 0.25) * 2.0 + 1000.0 * 10.00 * 1.5) / 1_000_000.0;
         assert!((t.cost - at - above).abs() < 1e-12);
         assert_eq!(t.long_hits, 1);
         assert_eq!(t.requests, 2);
@@ -852,12 +990,66 @@ mod tests {
         t.add("gpt-6-luna", usage);
         assert_eq!(t.cache_rate(), 0.4);
         assert_eq!(t.output, 3);
-        let expected = (60.0 * 0.0032 + 40.0 * 0.00032 + 3.0 * 0.016) / 1_000_000.0;
+        let expected = (60.0 * 0.40 + 40.0 * 0.04 + 3.0 * 1.60) / 1_000_000.0;
         assert!((t.cost - expected).abs() < 1e-12);
         assert_eq!(
             Usage::from_json(&json!({"output_tokens":100,"reasoning_output_tokens":40})).output,
             100
         );
+    }
+
+    #[test]
+    fn custom_pricing_overrides_official_rates_instantly() {
+        let mut t = Totals::default();
+        t.add(
+            "gpt-6.2-sol",
+            Usage {
+                input: 100_000,
+                cached: 20_000,
+                output: 50_000,
+                total: 150_000,
+            },
+        );
+        let official = PricingConfig::default();
+        let (off_cost, off_unpriced) = t.effective_cost(&official);
+        assert_eq!(off_unpriced, 0);
+        // Standard tier (<= 272K): 80K * $2.50 + 20K * $0.25 + 50K * $10.00 = 0.20 + 0.005 + 0.50 = $0.705
+        assert!((off_cost - 0.705).abs() < 1e-9);
+
+        let custom = PricingConfig {
+            mode: PricingMode::Custom,
+            input_per_1m: 1.0,
+            cached_per_1m: 0.1,
+            output_per_1m: 4.0,
+        };
+        let (cust_cost, cust_unpriced) = t.effective_cost(&custom);
+        assert_eq!(cust_unpriced, 0);
+        // 80K * $1.0 + 20K * $0.1 + 50K * $4.0 = 0.08 + 0.002 + 0.20 = $0.282
+        assert!((cust_cost - 0.282).abs() < 1e-9);
+
+        // Long-context tier (> 272K): 2x input/cache, 1.5x output
+        let mut long_t = Totals::default();
+        long_t.add(
+            "gpt-6.2-sol",
+            Usage {
+                input: 1_000_000,
+                cached: 200_000,
+                output: 500_000,
+                total: 1_500_000,
+            },
+        );
+        let (long_off, _) = long_t.effective_cost(&official);
+        assert!((long_off - 11.60).abs() < 1e-9);
+        let (long_cust, _) = long_t.effective_cost(&custom);
+        assert!((long_cust - 4.64).abs() < 1e-9);
+    }
+
+    #[test]
+    fn official_pricing_matches_snapshots_and_aliases() {
+        assert_eq!(official_rates("gpt-6.2-sol-2026-12-01"), Some((2.50, 0.25, 10.00)));
+        assert_eq!(official_rates("agentrouter/gpt-6.3-astra"), Some((10.00, 1.00, 40.00)));
+        assert_eq!(official_rates("gpt-4o-mini-2025-07-18"), Some((0.15, 0.075, 0.60)));
+        assert_eq!(official_rates("totally-unknown-xyz"), None);
     }
     #[test]
     fn usage_difference_saturates() {

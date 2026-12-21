@@ -846,6 +846,23 @@ pub(super) enum PreviewLookup {
     NeedFetch,
 }
 
+static IS_DIR_CACHE: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Default::default);
+
+/// Cached `Path::is_dir()` lookup so `render()` never blocks on Windows filesystem syscalls.
+pub(super) fn cached_is_dir(path: &str) -> bool {
+    let key = normalize_win_path(path);
+    let mut cache = IS_DIR_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&is_dir) = cache.get(&key) {
+        return is_dir;
+    }
+    if cache.len() > 512 {
+        cache.clear();
+    }
+    let is_dir = Path::new(&key).is_dir();
+    cache.insert(key, is_dir);
+    is_dir
+}
+
 static FILE_PREVIEW_CACHE: LazyLock<Mutex<HashMap<String, FilePreview>>> =
     LazyLock::new(Default::default);
 

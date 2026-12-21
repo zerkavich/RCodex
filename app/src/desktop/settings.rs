@@ -480,6 +480,118 @@ impl Desktop {
                     tr("See how close the current chat is to its context limit."),
                     show_context
                 );
+                {
+                    let is_custom = p.hud_pricing.mode == crate::hud::PricingMode::Custom;
+                    content = content.child(category(tr("Прайсинг HUD"), c));
+                    content = content.child(
+                        record(
+                            tr("Режим тарификации"),
+                            if is_custom {
+                                tr("Используются заданные ставки $/1M токенов.")
+                            } else {
+                                tr("Официальный прайсинг OpenAI API ($/1M токенов) с автоопределением модели.")
+                            },
+                            c,
+                        )
+                        .child(
+                            row()
+                                .gap(px(4.))
+                                .flex_shrink_0()
+                                .child(pill(
+                                    "hud-pricing-official",
+                                    tr("Официальный"),
+                                    !is_custom,
+                                    c,
+                                    cx,
+                                    |t, _, cx| {
+                                        t.session.prefs.hud_pricing.mode =
+                                            crate::hud::PricingMode::Official;
+                                        t.session.save();
+                                        cx.notify();
+                                    },
+                                ))
+                                .child(pill(
+                                    "hud-pricing-custom",
+                                    tr("Пользовательский"),
+                                    is_custom,
+                                    c,
+                                    cx,
+                                    |t, _, cx| {
+                                        t.session.prefs.hud_pricing.mode =
+                                            crate::hud::PricingMode::Custom;
+                                        t.session.save();
+                                        cx.notify();
+                                    },
+                                )),
+                        ),
+                    );
+                    if is_custom {
+                        content = content.child(
+                            row()
+                                .w_full()
+                                .gap(px(8.))
+                                .px(px(14.))
+                                .py(px(8.))
+                                .child(
+                                    col()
+                                        .flex_1()
+                                        .gap(px(3.))
+                                        .child(
+                                            label(tr("Вход $ / 1M"))
+                                                .text_size(px(11.5))
+                                                .text_color(rgb(c.muted)),
+                                        )
+                                        .child(Input::new(&self.hud.price_in)),
+                                )
+                                .child(
+                                    col()
+                                        .flex_1()
+                                        .gap(px(3.))
+                                        .child(
+                                            label(tr("Кэш $ / 1M"))
+                                                .text_size(px(11.5))
+                                                .text_color(rgb(c.muted)),
+                                        )
+                                        .child(Input::new(&self.hud.price_cache)),
+                                )
+                                .child(
+                                    col()
+                                        .flex_1()
+                                        .gap(px(3.))
+                                        .child(
+                                            label(tr("Выход $ / 1M"))
+                                                .text_size(px(11.5))
+                                                .text_color(rgb(c.muted)),
+                                        )
+                                        .child(Input::new(&self.hud.price_out)),
+                                ),
+                        );
+                        content = content.child(
+                            row()
+                                .w_full()
+                                .justify_end()
+                                .gap(px(6.))
+                                .px(px(14.))
+                                .pb(px(6.))
+                                .child(pill(
+                                    "hud-pricing-apply",
+                                    tr("Применить"),
+                                    true,
+                                    c,
+                                    cx,
+                                    |t, _, cx| t.apply_hud_pricing(cx),
+                                ))
+                                .child(pill(
+                                    "hud-pricing-reset",
+                                    tr("Сбросить на официальный"),
+                                    false,
+                                    c,
+                                    cx,
+                                    |t, w, cx| t.reset_hud_pricing(w, cx),
+                                )),
+                        );
+                    }
+                }
                 setting!(
                     "follow-up",
                     tr("Queue follow-ups"),

@@ -492,9 +492,9 @@ impl Desktop {
             + if ultra_selected { 24. } else { 0. };
         let has_default_row = self.session.models.iter().any(|m| m.is_default);
         let list_rows_h = (self.session.models.len() as f32 * 29.
-            + if has_default_row { 53. } else { 0. })
-        .min(266.);
-        let list_h = (40. + list_rows_h).min(max_card_h);
+            + if has_default_row { 52. } else { 0. })
+        .min(276.);
+        let list_h = (36. + list_rows_h).min(max_card_h);
         let card_h = slider_h + (list_h - slider_h) * list_t;
 
         // Build slider panel layer
@@ -835,15 +835,15 @@ impl Desktop {
             None
         };
 
-        // Build model list panel layer (1:1 with official `model_selector.png` & `ModelListMotion-iyH7rX`)
+        // Build model list panel layer (1:1 with `webview.asar` `ModelList-I4a0SH` + `DefaultDescription-MgbNE2`)
         let list_layer = if list_t > 0.005 {
             let default_idx = self.session.models.iter().position(|m| m.is_default);
             let default_active = default_idx
                 .is_some_and(|idx| self.session.models[idx].id == self.chat().info.model);
-            let row_h = 29.;
-            let extra_rows = if default_idx.is_some() { 2. } else { 0. }; // "По умолчанию" + "Рекомендуемый набор моделей"
-            let total_list_h = self.session.models.len() as f32 * row_h + extra_rows * 28.;
-            let scroll_h = (list_h - 40.).max(80.);
+            let row_h = 28.;
+            let extra_h = if default_idx.is_some() { 52. } else { 0. }; // two-line Default + 1px divider
+            let total_list_h = self.session.models.len() as f32 * (row_h + 1.) + extra_h;
+            let scroll_h = (list_h - 36.).max(80.);
             let models_scrollable = total_list_h > scroll_h;
             let mut list_scroll = col()
                 .id("reasoning-models-scroll")
@@ -859,26 +859,41 @@ impl Desktop {
                         tile("reasoning-model-default", cx, move |t, _, _| {
                             t.select_picker_model(def_i)
                         })
-                        .h(px(row_h))
+                        .w_full()
                         .flex_shrink_0()
                         .px(px(8.))
-                        .text_size(px(13.5))
-                        .rounded(px(8.))
+                        .py(px(5.))
+                        .gap(px(6.))
+                        .rounded(px(12.))
                         .hover(move |s| s.bg(rgb(c.pop_hover)))
-                        .child(label(tr("По умолчанию")).flex_1().text_color(rgb(c.fg)))
+                        .child(
+                            col()
+                                .flex_1()
+                                .gap(px(1.))
+                                .child(
+                                    label(tr("По умолчанию"))
+                                        .text_size(px(13.5))
+                                        .line_height(px(18.))
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(rgb(c.fg)),
+                                )
+                                .child(
+                                    label(tr("Рекомендуемый набор моделей"))
+                                        .text_size(px(12.))
+                                        .line_height(px(16.))
+                                        .font_weight(FontWeight::NORMAL)
+                                        .text_color(rgb(c.muted)),
+                                ),
+                        )
                         .when(default_active, |s| s.child(icon("check", 14., c.subtle))),
                     )
                     .child(
                         div()
-                            .h(px(24.))
+                            .h(px(1.))
+                            .mx(px(8.))
+                            .my(px(4.))
                             .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .px(px(8.))
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(rgb(c.muted))
-                            .child(tr("Рекомендуемый набор моделей")),
+                            .bg(rgba(if light { 0x0000000d } else { 0xffffff0d })),
                     );
             }
             for (index, model) in self.session.models.iter().enumerate() {
@@ -893,7 +908,7 @@ impl Desktop {
                     .gap(px(6.))
                     .text_size(px(13.5))
                     .font_weight(FontWeight::NORMAL)
-                    .rounded(px(8.))
+                    .rounded(px(12.))
                     .when(index == self.reasoning_picker.selected, |s| {
                         s.bg(rgb(c.pop_hover))
                     })
@@ -919,7 +934,8 @@ impl Desktop {
                     .right_0()
                     .top(px(10. * (1. - list_t)))
                     .opacity(((list_t - 0.14) / 0.86).clamp(0., 1.))
-                    .p(px(6.))
+                    .px(px(4.))
+                    .py(px(4.))
                     .gap(px(1.))
                     .child(
                         div()
@@ -928,7 +944,8 @@ impl Desktop {
                             .flex()
                             .items_center()
                             .px(px(8.))
-                            .text_size(px(12.5))
+                            .pt(px(2.))
+                            .text_size(px(12.))
                             .font_weight(FontWeight::NORMAL)
                             .text_color(rgb(c.muted))
                             .child(tr("Выбрать модель")),
@@ -980,7 +997,7 @@ impl Desktop {
             .h(px(card_h))
             .overflow_hidden()
             .when(self.menu.is_some(), |card| card.occlude())
-            .rounded(px(18.))
+            .rounded(px(16.))
             .bg(c.pop_bg())
             .backdrop_blur(px(8.))
             .border_1()

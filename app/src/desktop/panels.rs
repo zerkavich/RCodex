@@ -811,50 +811,67 @@ impl Desktop {
                 )
                 .child(line(c));
         }
-        match panel {
-            Panel::Summary => out = out.child(self.summary_panel(c, cx)),
-            Panel::Sources => out = out.child(self.sources_panel(c, cx)),
-            Panel::Browser => out = out.child(self.browser_toolbar(width, w, cx)),
-            Panel::Review => out = out.child(self.review_view(width, cx)),
-            Panel::Agents => out = out.child(self.agents_panel(width, c, w, cx)),
-            Panel::Side => out = out.child(self.side_view(width, c, w, cx)),
-            Panel::Files => out = out.child(self.files_view(width, cx)),
+        let content: AnyElement = match panel {
+            Panel::Summary => self.summary_panel(c, cx).into_any_element(),
+            Panel::Sources => self.sources_panel(c, cx).into_any_element(),
+            Panel::Browser => self.browser_toolbar(width, w, cx).into_any_element(),
+            Panel::Review => self.review_view(width, cx).into_any_element(),
+            Panel::Agents => self.agents_panel(width, c, w, cx).into_any_element(),
+            Panel::Side => self.side_view(width, c, w, cx).into_any_element(),
+            Panel::Files => self.files_view(width, cx).into_any_element(),
             Panel::Terminal => {
                 if self.terminal.is_some() {
-                    out = out.child(self.terminal_tabs(cx)).child(self.terminal_view(
-                        width,
-                        height - 82.,
-                        w,
-                        cx,
-                    ))
+                    col()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .child(self.terminal_tabs(cx))
+                        .child(self.terminal_view(width, height - 82., w, cx))
+                        .into_any_element()
                 } else {
-                    out = out.child(
-                        col()
-                            .flex_1()
-                            .justify_center()
-                            .items_center()
-                            .gap(px(12.))
-                            .px(px(18.))
-                            .child(icon("square-terminal", 24., c.muted))
-                            .child(
-                                label(self.cwd())
-                                    .max_w_full()
-                                    .text_size(px(12.5))
-                                    .text_color(rgb(c.muted)),
-                            )
-                            .child(pill(
-                                "open-terminal",
-                                "New terminal",
-                                true,
-                                c,
-                                cx,
-                                Self::start_terminal,
-                            )),
-                    )
+                    col()
+                        .flex_1()
+                        .justify_center()
+                        .items_center()
+                        .gap(px(12.))
+                        .px(px(18.))
+                        .child(icon("square-terminal", 24., c.muted))
+                        .child(
+                            label(self.cwd())
+                                .max_w_full()
+                                .text_size(px(12.5))
+                                .text_color(rgb(c.muted)),
+                        )
+                        .child(pill(
+                            "open-terminal",
+                            "New terminal",
+                            true,
+                            c,
+                            cx,
+                            Self::start_terminal,
+                        ))
+                        .into_any_element()
                 }
             }
+        };
+        if self.motion.reduced {
+            out.child(content)
+        } else {
+            let tab_anim_id = SharedString::from(format!("ws-tab-{panel:?}-{}", self.active_workspace_tab));
+            out.child(
+                col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(content)
+                    .with_animation(
+                        tab_anim_id,
+                        Animation::new(Duration::from_millis(140))
+                            .with_easing(crate::motion::bezier_enter),
+                        |el, t| el.relative().top(px((1. - t) * 4.)).opacity(0.62 + 0.38 * t),
+                    ),
+            )
         }
-        out
     }
     fn browser_toolbar(&self, width: f32, w: &Win, cx: &mut Cx) -> Div {
         let c = self.colors();
