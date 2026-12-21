@@ -922,19 +922,16 @@ impl Desktop {
                     .p(px(6.))
                     .gap(px(1.))
                     .child(
-                        tile("reasoning-back", cx, |t, _, _| {
-                            t.menu = Some(Menu::Reasoning)
-                        })
-                        .gap(px(4.))
-                        .h(px(26.))
-                        .flex_shrink_0()
-                        .px(px(8.))
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::NORMAL)
-                        .text_color(rgb(c.muted))
-                        .rounded(px(8.))
-                        .hover(move |s| s.bg(rgb(c.pop_hover)).text_color(rgb(c.fg)))
-                        .child(tr("Выбрать модель")),
+                        div()
+                            .h(px(26.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .px(px(8.))
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(rgb(c.muted))
+                            .child(tr("Выбрать модель")),
                     )
                     .child(
                         col()
