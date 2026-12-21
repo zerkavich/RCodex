@@ -47,8 +47,9 @@ const EFFORT_ACCENT_DARK: u32 = 0x99ceff;
 const EFFORT_ACCENT_LIGHT: u32 = 0x004f99;
 const PURPLE_ULTRA: u32 = 0x924ff7;
 
-/// Soft optical blur-dissolve transition matching official `ModelPickerTriggerEffortText-A0zjPh`
-/// (`opacity + filter: blur(var(--blur-xs))`), with zero halo at rest (`t >= 0.999`).
+/// Soft optical Gaussian blur-dissolve transition matching official
+/// `ModelPickerTriggerEffortText-A0zjPh` (`opacity + filter: blur(var(--blur-xs))`, 4px),
+/// with `whitespace_nowrap` (never ellipsizing) and zero halo at rest (`t >= 0.999`).
 #[allow(clippy::too_many_arguments)]
 fn blur_morph_label(
     curr: String,
@@ -56,82 +57,120 @@ fn blur_morph_label(
     prev: Option<String>,
     prev_color: Rgba,
     t: f32,
-    dir: f32,
     size_px: f32,
     line_h: Option<f32>,
     weight: FontWeight,
+    centered_w: Option<f32>,
 ) -> AnyElement {
     let styled = |text: String, color: Rgba| {
-        let mut el = label(text)
+        let mut el = div()
+            .whitespace_nowrap()
+            .flex_shrink_0()
             .text_color(color)
             .text_size(px(size_px))
-            .font_weight(weight);
+            .font_weight(weight)
+            .child(text);
         if let Some(lh) = line_h {
             el = el.line_height(px(lh));
         }
         el
     };
     let t = t.clamp(0., 1.);
+    let place = |el: Div, dx: f32, dy: f32, opacity: f32| -> AnyElement {
+        if centered_w.is_some() {
+            div()
+                .absolute()
+                .top(px(dy))
+                .left(px(dx))
+                .right(px(-dx))
+                .bottom(px(-dy))
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(opacity)
+                .child(el)
+                .into_any_element()
+        } else {
+            el.absolute()
+                .top(px(dy))
+                .left(px(dx))
+                .opacity(opacity)
+                .into_any_element()
+        }
+    };
+    let emit_blurred = |slot: &mut Vec<AnyElement>, text: &str, color: Rgba, vis: f32, blur: f32| {
+        if vis <= 0.008 {
+            return;
+        }
+        // 2-ring 8-tap Gaussian blur matching CSS `filter: blur(4px)` (`--blur-xs`).
+        // As `blur` rises, attenuate the crisp center copy and spread energy into soft rings.
+        if blur > 0.03 {
+            let rx_in = 1.55 * blur;
+            let ry_in = 0.95 * blur;
+            let rx_out = 3.65 * blur;
+            let ry_out = 1.95 * blur;
+            let in_a = (vis * blur * 0.24).clamp(0., 0.28);
+            let out_a = (vis * blur * 0.14).clamp(0., 0.18);
+            if in_a > 0.008 {
+                for (dx, dy) in [
+                    (-rx_in, -ry_in),
+                    (rx_in, -ry_in),
+                    (-rx_in, ry_in),
+                    (rx_in, ry_in),
+                ] {
+                    slot.push(place(styled(text.to_owned(), color), dx, dy, in_a));
+                }
+            }
+            if out_a > 0.008 {
+                for (dx, dy) in [(-rx_out, 0.), (rx_out, 0.), (0., -ry_out), (0., ry_out)] {
+                    slot.push(place(styled(text.to_owned(), color), dx, dy, out_a));
+                }
+            }
+        }
+        let core_a = (vis * (1. - 0.72 * blur)).clamp(0., 1.);
+        if core_a > 0.008 {
+            slot.push(place(styled(text.to_owned(), color), 0., 0., core_a));
+        }
+    };
+
     let Some(prev_text) = prev.filter(|_| t < 0.999) else {
+        if let Some(w) = centered_w {
+            return div()
+                .w(px(w))
+                .h(px(line_h.unwrap_or(size_px * 1.4)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(styled(curr, curr_color))
+                .into_any_element();
+        }
         return styled(curr, curr_color).into_any_element();
     };
-    let in_blur = (1. - t).powf(1.35);
-    let out_blur = t.powf(1.35);
-    let in_spread = 2.4 * in_blur;
-    let out_spread = 2.4 * out_blur;
-    let in_dx = dir * 4.5 * (1. - t);
-    let out_dx = -dir * 4.5 * t;
-    let in_halo_a = (t * in_blur * 0.38).clamp(0., 0.35);
-    let out_halo_a = ((1. - t) * out_blur * 0.38).clamp(0., 0.35);
-    let mut slot = div().relative();
-    if in_halo_a > 0.01 {
-        slot = slot
-            .child(
-                styled(curr.clone(), curr_color)
-                    .absolute()
-                    .top(px(-0.6 * in_blur))
-                    .left(px(in_dx - in_spread))
-                    .opacity(in_halo_a),
-            )
-            .child(
-                styled(curr.clone(), curr_color)
-                    .absolute()
-                    .top(px(0.6 * in_blur))
-                    .left(px(in_dx + in_spread))
-                    .opacity(in_halo_a),
-            );
-    }
-    slot = slot.child(
-        styled(curr, curr_color)
+
+    let in_vis = t.powf(0.82);
+    let out_vis = (1. - t).powf(1.08);
+    let in_blur = (1. - t).powf(1.15);
+    let out_blur = t.powf(1.15);
+
+    let mut layers = Vec::with_capacity(18);
+    emit_blurred(&mut layers, &prev_text, prev_color, out_vis, out_blur);
+    emit_blurred(&mut layers, &curr, curr_color, in_vis, in_blur);
+
+    if let Some(w) = centered_w {
+        div()
             .relative()
-            .left(px(in_dx))
-            .opacity(t.powf(0.85)),
-    );
-    if out_halo_a > 0.01 {
-        slot = slot
-            .child(
-                styled(prev_text.clone(), prev_color)
-                    .absolute()
-                    .top(px(-0.6 * out_blur))
-                    .left(px(out_dx - out_spread))
-                    .opacity(out_halo_a),
-            )
-            .child(
-                styled(prev_text.clone(), prev_color)
-                    .absolute()
-                    .top(px(0.6 * out_blur))
-                    .left(px(out_dx + out_spread))
-                    .opacity(out_halo_a),
-            );
+            .w(px(w))
+            .h(px(line_h.unwrap_or(size_px * 1.4)))
+            .children(layers)
+            .into_any_element()
+    } else {
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(styled(curr, curr_color).opacity(0.))
+            .children(layers)
+            .into_any_element()
     }
-    slot.child(
-        styled(prev_text, prev_color)
-            .absolute()
-            .top_0()
-            .left(px(out_dx))
-            .opacity((1. - t).powf(1.15)),
-    )
-    .into_any_element()
 }
 
 fn ratio_at(track: Bounds<Pixels>, x: Pixels) -> f32 {
@@ -189,10 +228,10 @@ impl Desktop {
             self.motion.effort_label_prev.clone(),
             prev_color,
             self.motion.effort_label_t,
-            self.motion.effort_label_dir,
             13. * zoom,
             None,
             FontWeight::NORMAL,
+            None,
         );
         row()
             .id("reasoning-picker")
@@ -345,9 +384,9 @@ impl Desktop {
             .unwrap_or(0)
     }
 
-    pub(super) fn live_reasoning_effort(&self) -> (String, usize, bool) {
+    pub(super) fn live_reasoning_effort(&self) -> (String, bool) {
         if let Some((_, effort)) = self.session.profile().locked_model() {
-            return (effort.to_owned(), 0, is_ultra_effort(effort));
+            return (effort.to_owned(), is_ultra_effort(effort));
         }
         if let Some(model) = self.session.model()
             && !model.efforts.is_empty()
@@ -360,11 +399,11 @@ impl Desktop {
                 .min(model.efforts.len() - 1);
             let key = model.efforts[step].clone();
             let ultra = is_ultra_effort(&key);
-            return (key, step, ultra);
+            return (key, ultra);
         }
         let key = self.chat().info.effort.clone();
         let ultra = is_ultra_effort(&key);
-        (key, 0, ultra)
+        (key, ultra)
     }
 
     pub(super) fn current_effort_ratio(&self) -> (f32, bool) {
@@ -440,10 +479,10 @@ impl Desktop {
                 self.motion.effort_label_prev.clone(),
                 prev_header_color,
                 self.motion.effort_label_t,
-                self.motion.effort_label_dir,
                 16.,
                 Some(24.),
                 FontWeight::SEMIBOLD,
+                Some(168.),
             );
             let model_label = row()
                 .gap(px(3.))
@@ -508,6 +547,20 @@ impl Desktop {
                 .pt(px(10.))
                 .pb(px(12.))
                 .child(header);
+            // Official `[data-side=top] .UsageReminder-sMu0IW { order: -9999 }` places
+            // the Ultra usage reminder directly ABOVE the slider (between header and slider).
+            if ultra_selected {
+                pane = pane.child(
+                    row()
+                        .w_full()
+                        .justify_center()
+                        .mt(px(4.))
+                        .mb(px(2.))
+                        .text_size(px(12.5))
+                        .text_color(rgb(c.muted))
+                        .child(tr("Быстрее расходует лимит")),
+                );
+            }
             if let Some(model) = model.filter(|m| locked.is_none() && !m.efforts.is_empty()) {
                 let track = self.reasoning_picker.track.clone();
                 let count = model.efforts.len();
@@ -522,7 +575,7 @@ impl Desktop {
                     div()
                         .id("reasoning-slider")
                         .relative()
-                        .mt(px(10.))
+                        .mt(px(if ultra_selected { 6. } else { 10. }))
                         .h(px(SLIDER_HEIGHT))
                         .cursor_pointer()
                         .aria_label(tr("Reasoning effort"))
@@ -726,22 +779,10 @@ impl Desktop {
                                         gpui::BorderStyle::Solid,
                                     ));
                                 },
-                            )
-                            .size_full(),
-                        ),
-                );
-            }
-            if ultra_selected {
-                pane = pane.child(
-                    row()
-                        .w_full()
-                        .justify_center()
-                        .mt(px(6.))
-                        .mb(px(1.))
-                        .text_size(px(12.5))
-                        .text_color(rgb(c.muted))
-                        .child(tr("Быстрее расходует лимит")),
-                );
+                    )
+                    .size_full(),
+                ),
+            );
             }
             Some(pane.into_any_element())
         } else {

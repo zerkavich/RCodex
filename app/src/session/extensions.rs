@@ -36,6 +36,7 @@ pub struct Plugin {
     pub version: String,
     pub description: String,
     pub brand_color: Option<u32>,
+    pub icon_path: Option<String>,
     pub capabilities: Vec<String>,
     pub starters: Vec<String>,
     pub skills: Vec<String>,
@@ -163,6 +164,10 @@ impl Inventory {
                     s(item, "version")
                 };
                 let short_name = s(item, "name");
+                let icon_path = [s(ui, "composerIcon"), s(ui, "logo")]
+                    .into_iter()
+                    .find(|p| !p.is_empty() && Path::new(p).is_file())
+                    .map(str::to_owned);
                 self.plugins.push(Plugin {
                     key,
                     marketplace: marketplace.to_owned(),
@@ -171,6 +176,7 @@ impl Inventory {
                     description: truncate(s(ui, "longDescription"), 4000),
                     brand_color: parse_hex_color(s(ui, "brandColor"))
                         .or_else(|| default_plugin_color(short_name)),
+                    icon_path,
                     publisher: one_line(s(ui, "developerName"), 150),
                     version: version.into(),
                     capabilities: strings(ui, "capabilities"),
@@ -584,6 +590,51 @@ pub(crate) struct LocalDiscovery {
     pub plugin_skill_dirs: Vec<(String, PathBuf)>,
 }
 
+fn is_raster_icon(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|ext| {
+                ext.eq_ignore_ascii_case("png")
+                    || ext.eq_ignore_ascii_case("webp")
+                    || ext.eq_ignore_ascii_case("jpg")
+                    || ext.eq_ignore_ascii_case("jpeg")
+            })
+}
+
+fn resolve_plugin_icon_path(plugin_dir: &Path, ui: &Value, short: &str) -> Option<String> {
+    for rel in [s(ui, "composerIcon"), s(ui, "logo"), s(ui, "logoDark")] {
+        if rel.is_empty() {
+            continue;
+        }
+        let candidate = if Path::new(rel).is_absolute() {
+            PathBuf::from(rel)
+        } else {
+            plugin_dir.join(rel.trim_start_matches("./"))
+        };
+        if is_raster_icon(&candidate) {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    let slug_png = format!("assets/{short}.png");
+    for rel in [
+        "assets/composer-icon.png",
+        "assets/app-icon.png",
+        "assets/codex-icon.png",
+        "assets/icon.png",
+        "assets/logo.png",
+        "assets/google-chrome-composer.png",
+        slug_png.as_str(),
+    ] {
+        let candidate = plugin_dir.join(rel);
+        if is_raster_icon(&candidate) {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
 fn read_plugin_manifest(plugin_root: &Path) -> Option<(PathBuf, Value)> {
     for rel in [
         ".codex-plugin/plugin.json",
@@ -716,6 +767,7 @@ pub(crate) fn discover_local_config(
             let title = if display.is_empty() { short } else { display };
             let color = parse_hex_color(s(ui, "brandColor"))
                 .or_else(|| default_plugin_color(short));
+            let icon_path = resolve_plugin_icon_path(&plugin_dir, ui, short);
             let key = format!("plugin://{full_id}");
             let mut skill_names = Vec::new();
             let skills_rel = s(&manifest, "skills");
@@ -756,6 +808,7 @@ pub(crate) fn discover_local_config(
                 description: one_line(summary, 180),
                 path: key.clone(),
                 brand_color: color,
+                icon_path: icon_path.clone(),
             });
             out.plugins.push(Plugin {
                 key,
@@ -769,6 +822,7 @@ pub(crate) fn discover_local_config(
                     4000,
                 ),
                 brand_color: color,
+                icon_path,
                 capabilities: strings(ui, "capabilities"),
                 starters: strings(ui, "defaultPrompt"),
                 skills: skill_names,
@@ -997,19 +1051,62 @@ impl Session {
             .find(|p| p.is_dir());
         let local = discover_local_config(&home, bundled.as_deref());
         for plug in local.plugins {
-            if !self.extensions.plugins.iter().any(|existing| {
+            if let Some(existing) = self.extensions.plugins.iter_mut().find(|existing| {
                 existing.key.eq_ignore_ascii_case(&plug.key)
                     || existing.name.eq_ignore_ascii_case(&plug.name)
             }) {
+                if existing.icon_path.is_none() {
+                    existing.icon_path = plug.icon_path;
+                }
+                if existing.brand_color.is_none() {
+                    existing.brand_color = plug.brand_color;
+                }
+            } else {
                 self.extensions.plugins.push(plug);
             }
         }
         for mention in local.mentions {
-            if !self.plugins.iter().any(|existing| {
+            if let Some(existing) = self.plugins.iter_mut().find(|existing| {
                 existing.path.eq_ignore_ascii_case(&mention.path)
                     || existing.name.eq_ignore_ascii_case(&mention.name)
             }) {
+                if existing.icon_path.is_none() {
+                    existing.icon_path = mention.icon_path;
+                }
+                if existing.brand_color.is_none() {
+                    existing.brand_color = mention.brand_color;
+                }
+            } else {
                 self.plugins.push(mention);
+            }
+        }
+        if let Some(bundled_dir) = bundled.as_deref() {
+            let probe = |slug: &str| {
+                let dir = bundled_dir.join(slug);
+                if dir.is_dir() {
+                    let manifest_ui = read_plugin_manifest(&dir)
+                        .map(|(_, val)| val["interface"].clone())
+                        .unwrap_or(Value::Null);
+                    resolve_plugin_icon_path(&dir, &manifest_ui, slug)
+                } else {
+                    None
+                }
+            };
+            for plug in &mut self.extensions.plugins {
+                if plug.icon_path.is_none() {
+                    plug.icon_path = probe(&plug.name);
+                }
+            }
+            for mention in &mut self.plugins {
+                if mention.icon_path.is_none() {
+                    let slug = mention
+                        .path
+                        .strip_prefix("plugin://")
+                        .and_then(|s| s.split_once('@').map(|(n, _)| n))
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| mention.name.to_ascii_lowercase().replace(' ', "-"));
+                    mention.icon_path = probe(&slug);
+                }
             }
         }
         self.plugins.sort_by_key(|m| m.name.to_lowercase());
@@ -1143,6 +1240,8 @@ mod discovery_tests {
         let plug_dir = market.join("plugins/claude-code");
         fs::create_dir_all(market.join(".agents/plugins")).unwrap();
         fs::create_dir_all(plug_dir.join(".codex-plugin")).unwrap();
+        fs::create_dir_all(plug_dir.join("assets")).unwrap();
+        fs::write(plug_dir.join("assets/composer-icon.png"), b"\x89PNG").unwrap();
         fs::create_dir_all(plug_dir.join("codex/skills/ctx-stats")).unwrap();
         fs::create_dir_all(home.join("skills/humanizer-ru")).unwrap();
         fs::create_dir_all(home.join("skills/.system/openai-docs")).unwrap();
@@ -1208,6 +1307,12 @@ command = "node_repl.exe"
         assert_eq!(local.mentions.len(), 1);
         assert_eq!(local.mentions[0].name, "context-mode");
         assert_eq!(local.mentions[0].brand_color, Some(0xf59e0b));
+        assert!(
+            local.mentions[0]
+                .icon_path
+                .as_deref()
+                .is_some_and(|p| p.ends_with("composer-icon.png"))
+        );
         assert_eq!(local.servers.len(), 1);
         assert_eq!(local.servers[0].name, "autocad");
 

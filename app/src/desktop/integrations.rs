@@ -97,14 +97,23 @@ fn note(value: impl Into<String>, c: Colors) -> Div {
         .text_color(rgb(c.muted))
         .child(value.into())
 }
-fn badge(symbol: &'static str, c: Colors) -> Div {
-    colored_badge(symbol, None, c)
-}
-fn colored_badge(symbol: &'static str, tint: Option<u32>, c: Colors) -> Div {
+fn colored_badge(
+    symbol: &'static str,
+    tint: Option<u32>,
+    icon_name: Option<&str>,
+    icon_path: Option<&str>,
+    scale: f32,
+    c: Colors,
+) -> Div {
     let (bg, fg) = if let Some(color) = tint {
         (rgba((color << 8) | 0x24), color)
     } else {
         (rgb(c.raised), c.subtle)
+    };
+    let graphic = if let Some(name) = icon_name {
+        plugin_icon_element(name, icon_path, tint, 20., scale, fg)
+    } else {
+        icon(symbol, 17., fg).into_any_element()
     };
     row()
         .justify_center()
@@ -112,16 +121,23 @@ fn colored_badge(symbol: &'static str, tint: Option<u32>, c: Colors) -> Div {
         .size(px(34.))
         .rounded(px(10.))
         .flex_shrink_0()
-        .child(icon(symbol, 17., fg))
+        .child(graphic)
+}
+fn badge(symbol: &'static str, c: Colors) -> Div {
+    colored_badge(symbol, None, None, None, 1., c)
 }
 fn title(name: &str, summary: &str, symbol: &'static str, c: Colors) -> Div {
-    colored_title(name, summary, symbol, None, c)
+    colored_title(name, summary, symbol, None, None, None, 1., c)
 }
+#[allow(clippy::too_many_arguments)]
 fn colored_title(
     name: &str,
     summary: &str,
     symbol: &'static str,
     tint: Option<u32>,
+    icon_name: Option<&str>,
+    icon_path: Option<&str>,
+    scale: f32,
     c: Colors,
 ) -> Div {
     row()
@@ -129,7 +145,7 @@ fn colored_title(
         .py(px(5.))
         .gap(px(11.))
         .flex_shrink_0()
-        .child(colored_badge(symbol, tint, c))
+        .child(colored_badge(symbol, tint, icon_name, icon_path, scale, c))
         .child(
             col()
                 .flex_1()
@@ -182,6 +198,9 @@ fn path_row(path: &str, c: Colors, cx: &mut Cx) -> Div {
 struct Item<'a> {
     symbol: &'static str,
     tint: Option<u32>,
+    icon_name: Option<&'a str>,
+    icon_path: Option<&'a str>,
+    scale: f32,
     heading: &'a str,
     body: &'a str,
     path: &'a str,
@@ -193,6 +212,9 @@ fn item(index: usize, entry: Item<'_>, c: Colors, cx: &mut Cx) -> Tile {
     let Item {
         symbol,
         tint,
+        icon_name,
+        icon_path,
+        scale,
         heading,
         body,
         path,
@@ -219,7 +241,7 @@ fn item(index: usize, entry: Item<'_>, c: Colors, cx: &mut Cx) -> Tile {
     .rounded(px(12.))
     .gap(px(12.))
     .hover(move |s| s.bg(rgb(c.hover)))
-    .child(colored_badge(symbol, tint, c))
+    .child(colored_badge(symbol, tint, icon_name, icon_path, scale, c))
     .child(
         col()
             .flex_1()
@@ -773,6 +795,9 @@ impl Desktop {
                 &subtitle,
                 plugin_icon(&name),
                 p.brand_color,
+                Some(&name),
+                p.icon_path.as_deref().or(info.icon_path.as_deref()),
+                self.last_scale,
                 c,
             ))
             .child(div().text_size(px(14.)).line_height(px(21.)).child(
@@ -971,6 +996,9 @@ impl Desktop {
                             Item {
                                 symbol: "blocks",
                                 tint: None,
+                                icon_name: None,
+                                icon_path: None,
+                                scale: self.last_scale,
                                 heading: caption,
                                 body: &one_line(&skill.detail, 170),
                                 path: &skill.path,
@@ -1010,6 +1038,9 @@ impl Desktop {
                                     "layout-grid"
                                 },
                                 tint: m.brand_color,
+                                icon_name: plugin.then_some(m.name.as_str()),
+                                icon_path: m.icon_path.as_deref(),
+                                scale: self.last_scale,
                                 heading: &m.name,
                                 body: &m.description,
                                 path: &m.path,
@@ -1187,6 +1218,51 @@ pub(super) fn plugin_icon(name: &str) -> &'static str {
         "deep research" | "deep-research" => "search",
         _ => "puzzle",
     }
+}
+
+/// Renders the exact official plugin icon: real PNG asset or polychrome build-time
+/// `Visualize` raster (`size-5 rounded-2xs`), amber `mcp-badge` for `context-mode`,
+/// or tinted vector fallback when no raster asset is present.
+pub(super) fn plugin_icon_element(
+    name: &str,
+    icon_path: Option<&str>,
+    brand_color: Option<u32>,
+    size_px: f32,
+    scale: f32,
+    fallback_color: u32,
+) -> AnyElement {
+    let device_px = (size_px * scale.max(1.)).round().clamp(16., 64.) as u32;
+    if name.eq_ignore_ascii_case("visualize") {
+        return gpui::img(crate::assets::visualize_icon_image(device_px))
+            .size(px(size_px))
+            .rounded(px(4.))
+            .flex_shrink_0()
+            .into_any_element();
+    }
+    if let Some(path) = icon_path
+        && let Some(rendered) = crate::assets::raster_icon_image(path, device_px)
+    {
+        return gpui::img(rendered)
+            .size(px(size_px))
+            .rounded(px(4.))
+            .flex_shrink_0()
+            .into_any_element();
+    }
+    if name.eq_ignore_ascii_case("context-mode") {
+        return row()
+            .size(px(size_px))
+            .justify_center()
+            .flex_shrink_0()
+            .child(icon("mcp-badge", (size_px - 1.).max(14.), 0xe08b26))
+            .into_any_element();
+    }
+    let tint = brand_color.unwrap_or(fallback_color);
+    row()
+        .size(px(size_px))
+        .justify_center()
+        .flex_shrink_0()
+        .child(icon(plugin_icon(name), (size_px - 2.).max(14.), tint))
+        .into_any_element()
 }
 
 #[cfg(test)]

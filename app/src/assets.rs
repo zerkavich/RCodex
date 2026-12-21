@@ -78,6 +78,7 @@ fn downscale_premultiplied_bgra(src: &image::RgbaImage, dst_px: u32) -> image::R
 }
 
 type EmblemCache = Mutex<HashMap<(usize, bool, u32), Arc<RenderImage>>>;
+type RasterIconCache = Mutex<HashMap<(String, u32), Option<Arc<RenderImage>>>>;
 
 /// Returns a cached 4x+ supersampled `RenderImage` rasterized to exact device pixels
 /// for crisp, alias-free 14-22 px subagent emblems across all DPI scales.
@@ -100,6 +101,63 @@ pub fn agent_emblem_image(variant: usize, light: bool, device_px: u32) -> Arc<Re
     let downscaled = downscale_premultiplied_bgra(&master, px);
     let rendered = Arc::new(RenderImage::new(vec![image::Frame::new(downscaled)]));
     cache.insert((idx, light, px), rendered.clone());
+    rendered
+}
+
+/// Official polychrome `Visualize` plugin icon rasterized at build time to 96x96 master.
+pub fn visualize_icon_image(device_px: u32) -> Arc<RenderImage> {
+    let px = device_px.clamp(12, 96);
+    static CACHE: LazyLock<Mutex<HashMap<u32, Arc<RenderImage>>>> = LazyLock::new(Default::default);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = cache.get(&px) {
+        return existing.clone();
+    }
+    let master = image::load_from_memory_with_format(VISUALIZE_ICON_PNG, image::ImageFormat::Png)
+        .expect("embedded visualize png")
+        .into_rgba8();
+    let downscaled = downscale_premultiplied_bgra(&master, px);
+    let rendered = Arc::new(RenderImage::new(vec![image::Frame::new(downscaled)]));
+    cache.insert(px, rendered.clone());
+    rendered
+}
+
+fn pad_to_square(src: &image::RgbaImage) -> image::RgbaImage {
+    let (w, h) = src.dimensions();
+    if w == h {
+        return src.clone();
+    }
+    let side = w.max(h).max(1);
+    let mut out = image::RgbaImage::new(side, side);
+    let ox = (side - w) / 2;
+    let oy = (side - h) / 2;
+    image::imageops::overlay(&mut out, src, i64::from(ox), i64::from(oy));
+    out
+}
+
+/// Loads and caches a local plugin raster icon (PNG/WebP/JPEG) downscaled to exact device pixels.
+pub fn raster_icon_image(path: &str, device_px: u32) -> Option<Arc<RenderImage>> {
+    let px = device_px.clamp(12, 96);
+    static CACHE: LazyLock<RasterIconCache> = LazyLock::new(Default::default);
+    let key = (path.to_owned(), px);
+    {
+        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = cache.get(&key) {
+            return existing.clone();
+        }
+    }
+    let rendered = std::fs::metadata(path)
+        .ok()
+        .filter(|meta| meta.is_file() && meta.len() <= 4 * 1024 * 1024)
+        .and_then(|_| std::fs::read(path).ok())
+        .and_then(|bytes| image::load_from_memory(&bytes).ok())
+        .map(|decoded| {
+            let rgba = decoded.into_rgba8();
+            let square = pad_to_square(&rgba);
+            let downscaled = downscale_premultiplied_bgra(&square, px);
+            Arc::new(RenderImage::new(vec![image::Frame::new(downscaled)]))
+        });
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.insert(key, rendered.clone());
     rendered
 }
 
@@ -178,7 +236,10 @@ fn drawing(name: &str) -> Option<&'static str> {
             r#"<path d="M8.5 4.5C6.8 4.5 6 5.4 6 7v3c0 1.1-.6 1.8-1.6 2 1 .2 1.6.9 1.6 2v3c0 1.6.8 2.5 2.5 2.5m7-15c1.7 0 2.5.9 2.5 2.5v3c0 1.1.6 1.8 1.6 2-1 .2-1.6.9-1.6 2v3c0 1.6-.8 2.5-2.5 2.5"/>"#
         }
         "plan-lightbulb" => {
-            r#"<path d="M9.5 18h5M10.2 21h3.6M12 3v1.5M5.6 5.6l1.1 1.1M18.4 5.6l-1.1 1.1M3.5 11.5H5M19 11.5h1.5M8.5 14.8A4.7 4.7 0 1 1 15.5 14.8c-.6.6-1 1.3-1.2 2.2H9.7c-.2-.9-.6-1.6-1.2-2.2Z" stroke-width="1.5"/>"#
+            r#"<g transform="scale(1.5)" fill="currentColor" stroke="none"><path fill-rule="evenodd" clip-rule="evenodd" d="M8 3.80762C9.07134 3.80767 10.0951 4.15285 10.8574 4.83496C11.6273 5.52383 12.0976 6.52754 12.0977 7.76758C12.0977 9.01632 11.6209 9.87568 11.1914 10.5557C10.9702 10.9059 10.7891 11.169 10.6494 11.4443C10.5171 11.7054 10.4482 11.9312 10.4482 12.1641V12.7139C10.4482 13.4029 10.1861 13.9946 9.72559 14.4092C9.27069 14.8186 8.65733 15.0244 8 15.0244C7.34282 15.0244 6.73026 14.8184 6.27539 14.4092C5.81475 13.9946 5.55182 13.403 5.55176 12.7139V12.1641C5.55175 11.9312 5.48294 11.7054 5.35059 11.4443C5.21093 11.1689 5.02985 10.906 4.80859 10.5557C4.37912 9.87566 3.90332 9.01639 3.90332 7.76758C3.90335 6.52758 4.37279 5.52383 5.14258 4.83496C5.90494 4.15291 6.9287 3.80766 8 3.80762ZM6.60156 12.7139C6.60162 13.1236 6.75133 13.4253 6.97754 13.6289C7.2095 13.8375 7.55861 13.9746 8 13.9746C8.44132 13.9746 8.79051 13.8375 9.02246 13.6289C9.24859 13.4253 9.39838 13.1235 9.39844 12.7139V12.5527H6.60156V12.7139ZM8 4.8584C7.14816 4.85844 6.38548 5.13167 5.84277 5.61719C5.30758 6.09607 4.95315 6.80963 4.95312 7.76758C4.95312 8.71696 5.30144 9.36994 5.69629 9.99512C5.88705 10.2971 6.11776 10.6357 6.28711 10.9697C6.37163 11.1365 6.44704 11.3133 6.50293 11.502H9.49707C9.55297 11.3133 9.62839 11.1364 9.71289 10.9697C9.88222 10.6358 10.113 10.2971 10.3037 9.99512C10.6985 9.36997 11.0469 8.71691 11.0469 7.76758C11.0468 6.80969 10.6924 6.09607 10.1572 5.61719C9.61453 5.1317 8.8518 4.85845 8 4.8584Z"/><path d="M2 7.1416C2.28995 7.1416 2.52539 7.37704 2.52539 7.66699C2.52539 7.95694 2.28995 8.19238 2 8.19238H0.833008C0.543208 8.19221 0.308594 7.95683 0.308594 7.66699C0.308594 7.37715 0.543208 7.14178 0.833008 7.1416H2Z"/><path d="M15.167 7.1416C15.4568 7.14173 15.6924 7.37712 15.6924 7.66699C15.6924 7.95686 15.4568 8.19225 15.167 8.19238H14C13.7102 8.19221 13.4756 7.95683 13.4756 7.66699C13.4756 7.37715 13.7102 7.14178 14 7.1416H15.167Z"/><path d="M2.56348 2.22852C2.7685 2.0235 3.10161 2.02351 3.30664 2.22852L4.08203 3.00488C4.28706 3.20991 4.28706 3.54205 4.08203 3.74707C3.877 3.95208 3.54486 3.95209 3.33984 3.74707L2.56348 2.97168C2.35847 2.76666 2.35847 2.43354 2.56348 2.22852Z"/><path d="M12.6934 2.22852C12.8984 2.02351 13.2315 2.02354 13.4365 2.22852C13.6415 2.43354 13.6415 2.76665 13.4365 2.97168L12.6602 3.74805C12.4552 3.9525 12.1229 3.95249 11.918 3.74805C11.7129 3.54303 11.713 3.20991 11.918 3.00488L12.6934 2.22852Z"/><path d="M8 0.474609C8.28995 0.474609 8.52539 0.710051 8.52539 1V2.16699C8.52522 2.45679 8.28984 2.69141 8 2.69141C7.71016 2.69141 7.47479 2.45679 7.47461 2.16699V1C7.47461 0.710051 7.71005 0.474609 8 0.474609Z"/></g>"#
+        }
+        "goal-target" => {
+            r#"<circle cx="12" cy="12" r="8.6" stroke-dasharray="3.2 2.4" stroke-width="1.55"/><circle cx="12" cy="12" r="4.6" stroke-width="1.55"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><path d="M16.2 7.8 19.6 4.4M16.8 4.4h2.8v2.8" stroke-width="1.5"/>"#
         }
         "skill-cube" => {
             r#"<path d="M12 2.8 4.2 7.3v9.4L12 21.2l7.8-4.5V7.3L12 2.8ZM4.2 7.3 12 11.8l7.8-4.5M12 11.8v9.4" stroke-width="1.55"/>"#
@@ -308,5 +369,9 @@ mod tests {
             max_w - min_w <= 10,
             "emblem width spread too wide: min={min_w}, max={max_w}"
         );
+
+        let viz = super::visualize_icon_image(20);
+        assert_eq!(viz.size(0), gpui::size(gpui::DevicePixels(20), gpui::DevicePixels(20)));
+        assert!(super::raster_icon_image("Z:/nonexistent/plugin_icon.png", 20).is_none());
     }
 }

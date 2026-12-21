@@ -232,13 +232,11 @@ pub(super) struct Motion {
     pub(super) effort_ultra_blend: f32,
     pub(super) effort_anim_phase: f32,
     pub(super) effort_label_t: f32,
-    pub(super) effort_label_dir: f32,
     pub(super) effort_label_curr: String,
     pub(super) effort_label_prev: Option<String>,
     pub(super) effort_label_curr_ultra: bool,
     pub(super) effort_label_prev_ultra: bool,
     pub(super) reasoning_list_t: f32,
-    effort_step_prev: Option<usize>,
     effort_anim_origin: Option<Instant>,
     previous_menu: Option<Menu>,
     pub(super) retained_menu: Option<Menu>,
@@ -416,7 +414,7 @@ impl Desktop {
         let reduced = cx.reduce_motion() || self.prefs().reduce_motion;
         let (used, limit, _) = self.hud_context();
         let (effort_target, effort_dragging) = self.current_effort_ratio();
-        let (live_effort_key, live_effort_step, live_effort_ultra) = self.live_reasoning_effort();
+        let (live_effort_key, live_effort_ultra) = self.live_reasoning_effort();
         let live_effort_text = crate::model::effort_label(&live_effort_key);
         let thumb_target = if self.reasoning_picker.thumb_expanded() {
             32. / 28.
@@ -551,21 +549,15 @@ impl Desktop {
         if fx.effort_label_curr.is_empty() {
             fx.effort_label_curr = live_effort_text;
             fx.effort_label_curr_ultra = live_effort_ultra;
-            fx.effort_step_prev = Some(live_effort_step);
             fx.effort_label_track.snap(1.);
             fx.effort_label_t = 1.;
         } else if fx.effort_label_curr != live_effort_text {
-            fx.effort_label_dir = match fx.effort_step_prev {
-                Some(prev) if live_effort_step < prev => -1.,
-                _ => 1.,
-            };
             fx.effort_label_prev = Some(std::mem::replace(
                 &mut fx.effort_label_curr,
                 live_effort_text,
             ));
             fx.effort_label_prev_ultra = fx.effort_label_curr_ultra;
             fx.effort_label_curr_ultra = live_effort_ultra;
-            fx.effort_step_prev = Some(live_effort_step);
             fx.effort_label_track.snap(0.);
             fx.effort_label_t = 0.;
         }
@@ -581,7 +573,7 @@ impl Desktop {
         );
         fx.effort_label_t = fx
             .effort_label_track
-            .set(now, 1., motion::Curve::Snappy(210), reduced);
+            .set(now, 1., motion::Curve::Snappy(300), reduced);
         if fx.effort_label_t >= 0.999 {
             fx.effort_label_prev = None;
         }

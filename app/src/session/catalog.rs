@@ -11,6 +11,7 @@ pub struct Mention {
     pub description: String,
     pub path: String,
     pub brand_color: Option<u32>,
+    pub icon_path: Option<String>,
 }
 #[derive(Debug, Clone)]
 pub(super) enum CatalogRequest {
@@ -207,6 +208,7 @@ impl Session {
                             description: "Connected app".into(),
                             path: format!("app://{id}"),
                             brand_color: None,
+                            icon_path: None,
                         })
                     })
                     .collect();
@@ -232,11 +234,19 @@ impl Session {
                 }
                 let brand_color = extensions::parse_hex_color(s(&v["interface"], "brandColor"))
                     .or_else(|| extensions::default_plugin_color(short));
+                let icon_path = [
+                    s(&v["interface"], "composerIcon"),
+                    s(&v["interface"], "logo"),
+                ]
+                .into_iter()
+                .find(|p| !p.is_empty() && Path::new(p).is_file())
+                .map(str::to_owned);
                 self.plugins.push(Mention {
                     name: name.into(),
                     path,
                     description: one_line(s(&v["interface"], "shortDescription"), 180),
                     brand_color,
+                    icon_path,
                 });
             }
         }

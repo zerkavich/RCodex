@@ -57,6 +57,7 @@ struct Candidate {
     detail: String,
     right: String,
     icon: Option<&'static str>,
+    plugin_icon: Option<(String, Option<String>, Option<u32>)>,
     pick: Pick,
 }
 #[derive(Default)]
@@ -218,6 +219,7 @@ impl Desktop {
                         detail: detail.into(),
                         right: String::new(),
                         icon: Some(icon),
+                        plugin_icon: None,
                         pick: Pick::Command(command),
                     })
                 }
@@ -237,6 +239,7 @@ impl Desktop {
                         detail: rel.clone(),
                         right: String::new(),
                         icon: Some("file"),
+                        plugin_icon: None,
                         pick: Pick::File(path.clone()),
                     })
                 }
@@ -257,6 +260,8 @@ impl Desktop {
                     } else {
                         integrations::plugin_icon(&x.name)
                     }),
+                    plugin_icon: (!x.path.starts_with("app://"))
+                        .then(|| (x.name.clone(), x.icon_path.clone(), x.brand_color)),
                     pick: Pick::Mention(x.name.clone(), x.path.clone()),
                 })
             }
@@ -272,6 +277,7 @@ impl Desktop {
                     detail: agent.description.clone(),
                     right: tr("Агенты").to_owned(),
                     icon: None,
+                    plugin_icon: None,
                     pick: Pick::Agent(agent.id.clone()),
                 })
             }
@@ -315,6 +321,7 @@ impl Desktop {
                 detail: skill.description.clone(),
                 right: source_right,
                 icon: Some("skill-cube"),
+                plugin_icon: None,
                 pick: Pick::Mention(skill.name.clone(), skill.path.clone()),
             })
         }
@@ -433,27 +440,35 @@ impl Desktop {
         }
         let c = self.colors();
         let light = self.prefs().light;
-        let pop_bg = if light { 0xffffff } else { 0x232224 };
-        let pop_border = rgba(if light { 0x00000018 } else { 0xffffff1a });
-        let row_hover = rgba(if light { 0x0000000c } else { 0xffffff12 });
+        let pop_bg = if light { 0xffffff } else { 0x2e2d2e };
+        let pop_border = if light {
+            rgba(0x00000018)
+        } else {
+            rgb(0x3f3e3f)
+        };
+        let row_hover = if light {
+            rgba(0x0000000c)
+        } else {
+            rgb(0x3e3d3e)
+        };
         let matches = self.candidates();
         let new = self.session.is_new() && !self.chat().busy();
         let h = if new {
-            (self.last_bounds.1 * 0.5 - 102.).clamp(76., 320.)
+            (self.last_bounds.1 * 0.5 - 102.).clamp(76., 360.)
         } else {
-            (self.last_bounds.1 - 240.).clamp(76., 360.)
+            (self.last_bounds.1 - 220.).clamp(76., 400.)
         };
         let mut box_ = col()
             .id("typeahead")
             .absolute()
             .left_0()
             .bottom(relative(1.))
-            .mb(px(8.))
+            .mb(px(6.))
             .w(px(width))
             .max_h(px(h))
             .occlude()
             .shadow_lg()
-            .p(px(6.))
+            .p(px(7.))
             .rounded(px(18.))
             .bg(rgb(pop_bg))
             .border_1()
@@ -488,13 +503,14 @@ impl Desktop {
             let match_count = matches.len();
             let mut list = col()
                 .id("suggestions")
-                .max_h(px(h - 12.))
+                .max_h(px(h - 14.))
                 .w_full()
                 .pr(px(6.))
                 .overflow_y_scroll()
                 .track_scroll(&self.complete.scroll);
             let selected = self.complete.selected.min(match_count - 1);
             let serial = self.complete.serial;
+            let scale = self.last_scale;
             for (i, item) in matches.into_iter().enumerate() {
                 let pick = item.pick;
                 let mut entry = tile(("suggestion", i), cx, move |t, w, cx| {
@@ -502,19 +518,28 @@ impl Desktop {
                 })
                 .w_full()
                 .flex_shrink_0()
-                .h(px(34.))
+                .h(px(36.))
                 .rounded(px(10.))
-                .gap(px(9.))
+                .gap(px(10.))
                 .px(px(10.))
                 .when(i == selected, |s| s.bg(row_hover))
                 .hover(move |s| s.bg(row_hover));
-                if let Some(sym) = item.icon {
+                if let Some((pname, ipath, color)) = item.plugin_icon {
+                    entry = entry.child(integrations::plugin_icon_element(
+                        &pname,
+                        ipath.as_deref(),
+                        color,
+                        20.,
+                        scale,
+                        c.muted,
+                    ));
+                } else if let Some(sym) = item.icon {
                     entry = entry.child(
                         row()
-                            .size(px(18.))
+                            .size(px(20.))
                             .justify_center()
                             .flex_shrink_0()
-                            .child(icon(sym, 15.5, c.muted)),
+                            .child(icon(sym, 17., c.muted)),
                     );
                 }
                 entry = entry
@@ -542,7 +567,7 @@ impl Desktop {
                     });
                 list = list.child(entry);
             }
-            let show_fade = (match_count as f32 * 34.) > (h - 16.);
+            let show_fade = (match_count as f32 * 36.) > (h - 18.);
             box_ = box_.child(
                 div()
                     .relative()
