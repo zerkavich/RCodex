@@ -580,6 +580,9 @@ impl Desktop {
         if m == Modal::Search {
             return self.palette(width, height, cx);
         }
+        if m == Modal::Image {
+            return self.lightbox_view(width, height, cx);
+        }
         let title = match m {
             Modal::Patch => {
                 if self.changes.undo() {
@@ -1034,7 +1037,7 @@ impl Desktop {
                 }
                 Modal::EditQueued => card = card.child(self.queue_dialog(c, cx)),
                 Modal::Downloads => card = card.child(self.download_view(ww, height, c, cx)),
-                Modal::Image => card = card.child(self.gallery_view(ww, height, c, cx)),
+                Modal::Image => unreachable!(),
                 Modal::MessageDetails => {
                     card = card.child(self.message_details_view(height, c, cx))
                 }

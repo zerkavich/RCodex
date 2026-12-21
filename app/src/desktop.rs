@@ -1750,6 +1750,7 @@ impl Desktop {
         }
         self.focus_editor(w, cx);
         self.sync_url(w, cx);
+        self.remember_selection();
         cx.notify()
     }
     fn maintain_position(&mut self, mid: f32, height: f32, w: &mut Win, cx: &mut Cx) {

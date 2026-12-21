@@ -725,6 +725,19 @@ impl Desktop {
             cx.notify();
             return;
         }
+        if self.modal.is_none()
+            && self.menu.is_none()
+            && ctrl
+            && !shift
+            && !k.modifiers.alt
+            && matches!(key, "v" | "м")
+            && self.editor.focus_handle(cx).is_focused(w)
+            && self.try_paste_attachment(cx)
+        {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         let mut used = true;
         if ctrl {
             match (key, shift) {
@@ -1195,10 +1208,12 @@ impl Render for Desktop {
                     t.resume_annotation(w, cx)
                 }
             }))
+            .drag_over::<ExternalPaths>({
+                let drop_accent = self.prefs().accent;
+                move |s, _, _, _| s.border_2().border_color(rgba((drop_accent << 8) | 0x99))
+            })
             .on_drop(cx.listener(|this, files: &ExternalPaths, w, cx| {
-                this.attach(files.paths());
-                this.focus_editor(w, cx);
-                cx.notify()
+                this.handle_dropped_paths(files.paths(), w, cx);
             }))
             .when(self.drag.is_some(), |s| s.cursor(CursorStyle::ResizeLeftRight))
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {

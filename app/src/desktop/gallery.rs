@@ -84,6 +84,36 @@ fn save(mut path: PathBuf, image: &Image) -> io::Result<PathBuf> {
     tmp.persist_noclobber(&path).map_err(|e| e.error)?;
     Ok(path)
 }
+fn fit_in_viewport(nat_w: u32, nat_h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
+    let max_w = max_w.max(1.);
+    let max_h = max_h.max(1.);
+    if nat_w == 0 || nat_h == 0 {
+        return (max_w, max_h);
+    }
+    let nw = nat_w as f32;
+    let nh = nat_h as f32;
+    let scale = (max_w / nw).min(max_h / nh).min(1.0).max(0.01);
+    let mut w = nw * scale;
+    let mut h = nh * scale;
+    // Upscale tiny images cleanly while staying inside viewport bounds.
+    if nw < max_w && nh < max_h {
+        let up = (max_w / nw).min(max_h / nh).min(4.0);
+        w = nw * up;
+        h = nh * up;
+    }
+    (w.round().clamp(1., max_w), h.round().clamp(1., max_h))
+}
+
+fn picture_dimensions(pic: &Picture) -> Option<(u32, u32)> {
+    match pic {
+        Picture::Inline(_, w, h) if *w > 0 && *h > 0 => Some((*w, *h)),
+        Picture::Local(path) => image::image_dimensions(path)
+            .ok()
+            .filter(|(w, h)| *w > 0 && *h > 0),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Gallery {
     images: Vec<Picture>,
@@ -92,6 +122,7 @@ pub(super) struct Gallery {
     pub offset: ScrollHandle,
     status: Option<String>,
     loading: bool,
+    dims: Option<(u32, u32)>,
 }
 const LEVELS: &[usize] = &[100, 125, 150, 200, 300, 400];
 impl Gallery {
@@ -112,6 +143,7 @@ impl Gallery {
             (self.index + 1) % count
         };
         self.status = None;
+        self.dims = self.current().and_then(picture_dimensions);
         self.resize(0)
     }
     fn resize(&mut self, dir: i32) {
@@ -222,9 +254,11 @@ impl Desktop {
             return;
         }
         let index = index.min(images.len() - 1);
+        let dims = images.get(index).and_then(picture_dimensions);
         self.gallery = Gallery {
             images,
             index,
+            dims,
             ..Default::default()
         };
         self.show_modal(Modal::Image, w, cx)
@@ -427,41 +461,90 @@ impl Desktop {
         .detach()
     }
 
-    pub(super) fn gallery_view(&self, width: f32, height: f32, c: Colors, cx: &mut Cx) -> Div {
+    pub(super) fn lightbox_view(&self, width: f32, height: f32, cx: &mut Cx) -> Tile {
+        let c = self.colors();
         let g = &self.gallery;
-        let Some(pic) = g.current() else { return col() };
-        let ww = (width - 38.).max(130.);
-        let hh = (height - 212.).clamp(95., 810.);
+        let Some(pic) = g.current() else {
+            return row()
+                .id("modal-backdrop")
+                .absolute()
+                .inset_0()
+                .size_full()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|t, _, w, cx| t.dismiss(w, cx)),
+                );
+        };
+        let vw = (width - 64.).max(160.);
+        let vh = (height - 128.).max(120.);
         let scale = LEVELS[g.zoom] as f32 / 100.;
-        let mut controls = row().w_full().flex_shrink_0().gap(px(5.));
+        let (fit_w, fit_h) = match g.dims {
+            Some((nw, nh)) => fit_in_viewport(nw, nh, vw, vh),
+            None => (vw, vh),
+        };
+        let busy = g.loading;
+        let alt = if busy {
+            tr("Working…").to_owned()
+        } else {
+            g.status
+                .as_deref()
+                .map(|s| tr(s).to_owned())
+                .unwrap_or_else(|| pic.label())
+        };
+        let tooltip = SharedString::from(alt.clone());
+        let bar_bg = rgba(0x18181be8);
+        let bar_border = rgba(0xffffff22);
+        let dark_c = Colors {
+            fg: 0xf4f4f5,
+            muted: 0xa1a1aa,
+            hover: 0x3f3f46,
+            badge: 0x3f3f46,
+            pop: 0x18181b,
+            ..c
+        };
+
+        let mut controls = row()
+            .id("lightbox-toolbar")
+            .occlude()
+            .px(px(12.))
+            .py(px(6.))
+            .gap(px(6.))
+            .rounded_full()
+            .bg(bar_bg)
+            .border_1()
+            .border_color(bar_border)
+            .shadow_lg()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         if g.images.len() > 1 {
             controls = controls
                 .child(button(
                     "previous-image",
                     "chevron-left",
                     tr("Previous image"),
-                    c,
+                    dark_c,
                     cx,
                     |t, _, _| t.gallery.step(true),
                 ))
-                .child(label(format!("{}/{}", g.index() + 1, g.images.len())).text_size(px(12.)))
+                .child(
+                    label(format!("{}/{}", g.index() + 1, g.images.len()))
+                        .text_size(px(12.))
+                        .text_color(rgb(dark_c.fg)),
+                )
                 .child(button(
                     "next-image",
                     "chevron-right",
                     tr("Next image"),
-                    c,
+                    dark_c,
                     cx,
                     |t, _, _| t.gallery.step(false),
-                ))
+                ));
         }
-        let busy = g.loading;
         controls = controls
-            .child(space())
             .child(button(
                 "smaller-img",
                 "minus",
                 tr("Zoom out"),
-                c,
+                dark_c,
                 cx,
                 |t, _, _| t.gallery.resize(-1),
             ))
@@ -469,32 +552,32 @@ impl Desktop {
                 tile("fit-image", cx, |t, _, _| t.gallery.resize(0))
                     .h(px(27.))
                     .rounded(px(7.))
-                    .px(px(5.))
-                    .hover(move |s| s.bg(rgb(c.hover)))
+                    .px(px(6.))
+                    .hover(move |s| s.bg(rgb(dark_c.hover)))
                     .child(
                         label(if g.zoom == 0 {
                             tr("Fit").into()
                         } else {
                             format!("{}%", LEVELS[g.zoom])
                         })
-                        .text_size(px(12.)),
+                        .text_size(px(12.))
+                        .text_color(rgb(dark_c.fg)),
                     ),
             )
             .child(button(
                 "larger-img",
                 "plus",
                 tr("Zoom in"),
-                c,
+                dark_c,
                 cx,
                 |t, _, _| t.gallery.resize(1),
             ))
-            .child(space())
-            .when(pic.path().is_some() && ww > 390., |s| {
+            .when(pic.path().is_some() && width > 560., |s| {
                 s.child(button(
                     "image-path",
                     "link",
                     tr("Copy path"),
-                    c,
+                    dark_c,
                     cx,
                     |t, _, cx| {
                         if let Some(p) = t.gallery.current().and_then(Picture::path) {
@@ -508,7 +591,7 @@ impl Desktop {
                 "copy-image",
                 "copy",
                 tr("Copy image  Ctrl+C"),
-                c,
+                dark_c,
                 cx,
                 |t, w, cx| t.image_action(Action::Copy, w, cx),
             ))
@@ -516,7 +599,7 @@ impl Desktop {
                 "save-image",
                 "download",
                 tr("Save image as…  Ctrl+S"),
-                c,
+                dark_c,
                 cx,
                 |t, w, cx| t.image_action(Action::Save, w, cx),
             ))
@@ -524,72 +607,100 @@ impl Desktop {
                 "image-attach",
                 tr("Прикрепить"),
                 true,
-                c,
+                dark_c,
                 cx,
                 |t, w, cx| t.image_action(Action::Attach, w, cx),
             ));
-        let alt = if busy {
-            tr("Working…").to_owned()
+
+        let image_el = img(source(pic))
+            .w(px(if g.zoom == 0 { fit_w } else { fit_w * scale }))
+            .h(px(if g.zoom == 0 { fit_h } else { fit_h * scale }))
+            .flex_shrink_0()
+            .object_fit(ObjectFit::Contain)
+            .rounded(px(8.))
+            .with_fallback(move || {
+                row()
+                    .size_full()
+                    .justify_center()
+                    .text_color(rgb(dark_c.muted))
+                    .child(tr("Image unavailable"))
+                    .into_any_element()
+            });
+
+        let stage: AnyElement = if g.zoom == 0 {
+            div()
+                .id("lightbox-image-frame")
+                .w(px(fit_w))
+                .h(px(fit_h))
+                .flex_shrink_0()
+                .occlude()
+                .shadow_lg()
+                .rounded(px(8.))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(image_el)
+                .into_any_element()
         } else {
-            g.status
-                .as_deref()
-                .map(|s| tr(s).to_owned())
-                .unwrap_or_else(|| pic.label())
+            col()
+                .relative()
+                .w(px(vw))
+                .h(px(vh))
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(
+                    col()
+                        .id("image-scroller")
+                        .size_full()
+                        .overflow_x_scroll()
+                        .overflow_y_scroll()
+                        .track_scroll(&g.offset)
+                        .child(image_el),
+                )
+                .child(scroll::rail("image-v", &g.offset, true, false, None))
+                .child(scroll::rail("image-h", &g.offset, false, false, None))
+                .into_any_element()
         };
-        let tooltip = SharedString::from(alt.clone());
+
+        let close_btn = tile("lightbox-close", cx, |t, w, cx| t.dismiss(w, cx))
+            .size(px(34.))
+            .justify_center()
+            .rounded_full()
+            .bg(bar_bg)
+            .border_1()
+            .border_color(bar_border)
+            .hover(|s| s.bg(rgba(0x3f3f46f0)))
+            .child(icon("x", 16., 0xf4f4f5))
+            .tooltip(|w, cx| Tooltip::new(tr("Close (Esc)")).build(w, cx));
+
         col()
-            .w_full()
-            .gap(px(8.))
-            .child(
-                col()
-                    .relative()
-                    .w(px(ww))
-                    .h(px(hh))
-                    .child(
-                        col()
-                            .id("image-scroller")
-                            .size_full()
-                            .overflow_x_scroll()
-                            .overflow_y_scroll()
-                            .track_scroll(&g.offset)
-                            .child(
-                                img(source(pic))
-                                    .w(px(ww * scale))
-                                    .h(px(hh * scale))
-                                    .flex_shrink_0()
-                                    .object_fit(ObjectFit::Contain)
-                                    .with_fallback(move || {
-                                        row()
-                                            .size_full()
-                                            .justify_center()
-                                            .text_color(rgb(c.muted))
-                                            .child(tr("Image unavailable"))
-                                            .into_any_element()
-                                    }),
-                            ),
-                    )
-                    .when(g.zoom > 0, |s| {
-                        s.child(scroll::rail(
-                            "image-v",
-                            &g.offset,
-                            true,
-                            self.prefs().light,
-                            None,
-                        ))
-                        .child(scroll::rail(
-                            "image-h",
-                            &g.offset,
-                            false,
-                            self.prefs().light,
-                            None,
-                        ))
-                    }),
+            .id("modal-backdrop")
+            .absolute()
+            .inset_0()
+            .size_full()
+            .justify_center()
+            .items_center()
+            .gap(px(10.))
+            .opacity(self.motion.dialog_opacity)
+            .bg(rgba(0x000000dc))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|t, _, w, cx| t.dismiss(w, cx)),
             )
+            .child(
+                row()
+                    .absolute()
+                    .top(px(16.))
+                    .right(px(18.))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(close_btn),
+            )
+            .child(stage)
             .child(
                 label(alt)
                     .id("image-name")
+                    .max_w(px(vw))
                     .text_center()
-                    .text_color(rgb(c.muted))
+                    .text_color(rgb(dark_c.muted))
                     .text_size(px(12.))
                     .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx)),
             )
@@ -598,7 +709,7 @@ impl Desktop {
 }
 #[cfg(test)]
 mod tests {
-    use super::save;
+    use super::{fit_in_viewport, save};
     use crate::model::picture;
     use gpui::{Image, ImageFormat};
     use std::fs;
@@ -612,5 +723,13 @@ mod tests {
         assert_eq!(dest.extension().unwrap(), "png");
         assert!(save(path, &image).is_err());
         assert_eq!(fs::read(dest).unwrap(), data)
+    }
+
+    #[test]
+    fn lightbox_fits_image_preserving_aspect_ratio() {
+        assert_eq!(fit_in_viewport(2000, 1000, 1000., 800.), (1000., 500.));
+        assert_eq!(fit_in_viewport(1000, 2000, 1000., 800.), (400., 800.));
+        assert_eq!(fit_in_viewport(100, 50, 1000., 800.), (400., 200.));
+        assert_eq!(fit_in_viewport(0, 0, 640., 480.), (640., 480.));
     }
 }

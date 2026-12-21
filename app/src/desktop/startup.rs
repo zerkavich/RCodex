@@ -52,16 +52,19 @@ impl Desktop {
             if self.pristine() {
                 if let Some(id) = self.start.explicit.take() {
                     self.session.locate(&id, true)
-                } else if self.prefs().remember_last
-                    && let Some(scope) = self.session.recovery_scope()
-                {
-                    match Location::current(scope).read() {
-                        Ok(Some(id)) => self.session.locate(&id, true),
-                        Ok(None) => {}
-                        Err(_) => {
-                            self.session.banner =
-                                Some("Couldn’t reopen the last conversation.".into())
-                        }
+                } else if self.prefs().remember_last {
+                    let from_location = self
+                        .session
+                        .recovery_scope()
+                        .and_then(|scope| Location::current(scope).read().ok().flatten());
+                    let candidate = from_location.or_else(|| {
+                        self.prefs()
+                            .last_thread_id
+                            .clone()
+                            .filter(|id| crate::startup::valid(id))
+                    });
+                    if let Some(id) = candidate {
+                        self.session.locate(&id, true)
                     }
                 }
             }
@@ -76,14 +79,33 @@ impl Desktop {
             self.session.switch(id, true)
         }
     }
-    fn persist_startup(&self) -> anyhow::Result<()> {
+    fn persist_startup(&mut self) -> anyhow::Result<()> {
         if cfg!(test) || cfg!(debug_assertions) && std::env::args().any(|v| v == "--qa") {
             return Ok(());
         }
-        if let Some(scope) = self.session.recovery_scope() {
-            let saved =
-                self.prefs().remember_last && self.session.stored() && !self.chat().info.archived;
-            Location::current(scope).write(saved.then_some(&self.session.active))?
+        // Never overwrite saved last chat ID with temporary, scratch, side, unsaved, or archived chats.
+        let is_persistable = self.session.stored()
+            && self.chat().temporary.is_none()
+            && !self.chat().info.archived
+            && crate::startup::valid(&self.session.active);
+        if !self.prefs().remember_last {
+            if self.session.prefs.last_thread_id.take().is_some() {
+                self.session.save();
+            }
+            if let Some(scope) = self.session.recovery_scope() {
+                Location::current(scope).write(None)?;
+            }
+            return Ok(());
+        }
+        if is_persistable {
+            let active = self.session.active.clone();
+            if self.session.prefs.last_thread_id.as_deref() != Some(active.as_str()) {
+                self.session.prefs.last_thread_id = Some(active.clone());
+                self.session.save();
+            }
+            if let Some(scope) = self.session.recovery_scope() {
+                Location::current(scope).write(Some(&active))?;
+            }
         }
         Ok(())
     }
@@ -101,5 +123,24 @@ impl Desktop {
             self.session.banner =
                 Some("Couldn’t update the last chat saved on this computer.".into())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::model::Settings;
+
+    #[test]
+    fn settings_remembers_last_thread_id_by_default() {
+        let defaults: Settings = serde_json::from_str("{}").unwrap();
+        assert!(defaults.remember_last);
+        assert_eq!(defaults.last_thread_id, None);
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let raw = format!(r#"{{"remember_last":true,"last_thread_id":"{id}"}}"#);
+        let loaded: Settings = serde_json::from_str(&raw).unwrap();
+        assert_eq!(loaded.last_thread_id.as_deref(), Some(id.as_str()));
+        assert!(crate::startup::valid(&id));
+        assert!(!crate::startup::valid("temporary-scratch"));
     }
 }

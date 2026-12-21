@@ -2026,6 +2026,8 @@ impl Desktop {
         let scale = self.last_scale;
         let chat = self.chat();
         let anchor = self.composer_bounds.clone();
+        let drop_accent = self.prefs().accent;
+        let drop_bg = if light { 0xeef4ff } else { 0x1b2434 };
         let mut compose = col()
             .w(px(width))
             .flex_shrink_0()
@@ -2041,6 +2043,15 @@ impl Desktop {
             .pb(px(6.))
             .px(px(8.))
             .occlude()
+            .drag_over::<ExternalPaths>(move |s, _, _, _| {
+                s.bg(rgb(drop_bg))
+                    .border_2()
+                    .border_color(rgb(drop_accent))
+            })
+            .on_drop(cx.listener(|this, files: &ExternalPaths, w, cx| {
+                cx.stop_propagation();
+                this.handle_dropped_paths(files.paths(), w, cx);
+            }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .when(light, |s| s.shadow_sm());

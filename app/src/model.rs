@@ -161,6 +161,7 @@ pub struct Settings {
     pub shortcuts: crate::keymap::Assignments,
     pub remember_window: bool,
     pub remember_last: bool,
+    pub last_thread_id: Option<String>,
     pub placement: Option<crate::placement::Placement>,
     pub remember_tabs: bool,
     pub bookmarks_bar: crate::browser::library::Bar,
@@ -227,7 +228,8 @@ impl Default for Settings {
             activity_pins: true,
             shortcuts: Default::default(),
             remember_window: true,
-            remember_last: false,
+            remember_last: true,
+            last_thread_id: None,
             placement: None,
             remember_tabs: false,
             bookmarks_bar: Default::default(),
@@ -312,6 +314,9 @@ impl Settings {
         prefs.hud_pos = prefs
             .hud_pos
             .filter(|(x, y)| x.is_finite() && y.is_finite());
+        prefs.last_thread_id = prefs
+            .last_thread_id
+            .filter(|id| crate::startup::valid(id));
         prefs
     }
     /// Apply just the fields that changed in this window. A resize cannot
