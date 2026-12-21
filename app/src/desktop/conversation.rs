@@ -310,8 +310,9 @@ fn syntax_line_color(line: &str, ext: &str, light: bool) -> (u32, FontWeight) {
 }
 
 fn fade_backdrop_overlay(fade_bg: u32) -> Div {
-    // Dual-stage smooth vignette matching official Codex `maskImage`:
-    // transparent top -> soft mid-ramp -> 100% solid composer backdrop at bottom (zero hard edge).
+    // Exact official Codex `maskImage` curve from `webview.asar`:
+    // `linear-gradient(to bottom, rgba(0,0,0,1) 0%, rgba(0,0,0,0.21) 79%, rgba(0,0,0,0) 100%)`
+    // -> smooth melt starting softly from the top, 79% blended at 79px, 100% solid `fade_bg` at bottom.
     div()
         .absolute()
         .inset_0()
@@ -320,14 +321,14 @@ fn fade_backdrop_overlay(fade_bg: u32) -> Div {
         .child(
             div()
                 .absolute()
-                .bottom_0()
+                .top_0()
                 .left_0()
                 .right_0()
-                .h(px(74.))
+                .h(px(79.))
                 .bg(linear_gradient(
                     180.,
-                    linear_color_stop(rgba(fade_bg << 8), 0.),
-                    linear_color_stop(rgba((fade_bg << 8) | 0xc8), 1.),
+                    linear_color_stop(rgba((fade_bg << 8) | 0x0a), 0.),
+                    linear_color_stop(rgba((fade_bg << 8) | 0xc9), 1.),
                 )),
         )
         .child(
@@ -336,10 +337,10 @@ fn fade_backdrop_overlay(fade_bg: u32) -> Div {
                 .bottom_0()
                 .left_0()
                 .right_0()
-                .h(px(36.))
+                .h(px(22.))
                 .bg(linear_gradient(
                     180.,
-                    linear_color_stop(rgba(fade_bg << 8), 0.),
+                    linear_color_stop(rgba((fade_bg << 8) | 0xc9), 0.),
                     linear_color_stop(rgba((fade_bg << 8) | 0xff), 1.),
                 )),
         )
@@ -349,7 +350,7 @@ fn fade_backdrop_overlay(fade_bg: u32) -> Div {
                 .bottom_0()
                 .left_0()
                 .right_0()
-                .h(px(3.))
+                .h(px(2.))
                 .bg(rgb(fade_bg)),
         )
 }
@@ -1748,8 +1749,7 @@ fn file_accent_color(path: &str, light: bool) -> u32 {
     }
 }
 
-/// Official Codex borderless, background-free file icon (`26px` polychrome Office/PDF raster or
-/// `24px` official vector SVG matching `webview.asar`).
+/// Borderless, background-free polychrome language/Office or official Codex vector file icon.
 fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement {
     let dev_px = (26. * scale.max(1.)).round().clamp(26., 96.) as u32;
     if Path::new(path).is_dir() {
@@ -1766,6 +1766,17 @@ fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement {
         "pptx" | "ppt" => Some(crate::assets::FileIconKind::Pptx),
         "docx" | "doc" => Some(crate::assets::FileIconKind::Docx),
         "xlsx" | "xls" => Some(crate::assets::FileIconKind::Xlsx),
+        "py" | "pyw" | "ipynb" => Some(crate::assets::FileIconKind::Python),
+        "cpp" | "cc" | "cxx" | "hpp" | "hh" | "hxx" => Some(crate::assets::FileIconKind::Cpp),
+        "c" | "h" => Some(crate::assets::FileIconKind::C),
+        "rs" => Some(crate::assets::FileIconKind::Rust),
+        "js" | "jsx" | "mjs" | "cjs" => Some(crate::assets::FileIconKind::Js),
+        "ts" | "tsx" | "mts" | "cts" => Some(crate::assets::FileIconKind::Ts),
+        "html" | "htm" => Some(crate::assets::FileIconKind::Html),
+        "css" | "scss" | "sass" | "less" => Some(crate::assets::FileIconKind::Css),
+        "php" => Some(crate::assets::FileIconKind::Php),
+        "json" | "jsonl" => Some(crate::assets::FileIconKind::Json),
+        "md" | "markdown" | "mdx" => Some(crate::assets::FileIconKind::Markdown),
         _ => None,
     };
     if let Some(kind) = polychrome {
@@ -1776,15 +1787,47 @@ fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement {
     }
     let accent = file_accent_color(path, light);
     let sym = match ext.as_str() {
-        "html" | "htm" | "xml" | "svg" | "rs" | "ts" | "tsx" | "js" | "jsx" | "php" | "py"
-        | "go" | "c" | "cpp" | "h" | "hpp" | "cs" | "java" | "kt" | "swift" | "css" | "scss"
-        | "sh" | "ps1" | "json" | "toml" | "yaml" | "yml" | "ini" | "env" => "codex-file-code",
-        "md" | "markdown" | "txt" | "rtf" | "odt" | "log" | "tex" => "codex-file-document",
+        "xml" | "svg" | "go" | "cs" | "java" | "kt" | "swift" | "sh" | "ps1" | "toml" | "yaml"
+        | "yml" | "ini" | "env" => "codex-file-code",
+        "txt" | "rtf" | "odt" | "log" | "tex" => "codex-file-document",
         "csv" => "codex-file-spreadsheet",
         "zip" | "7z" | "rar" | "tar" | "gz" => "codex-file-zip",
+        "mp3" | "wav" | "ogg" | "flac" | "m4a" => "codex-file-audio",
         _ => "codex-file-generic",
     };
     icon(sym, 24., accent).into_any_element()
+}
+
+fn file_ext_pill(path: &str, hover_a: f32, light: bool, c: Colors) -> Option<Div> {
+    if Path::new(path).is_dir() {
+        return None;
+    }
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| !e.is_empty() && e.len() <= 5)?;
+    let vis = (1. - hover_a).clamp(0., 1.);
+    if vis <= 0.02 {
+        return None;
+    }
+    Some(
+        div()
+            .absolute()
+            .top(px(5.))
+            .right(px(5.))
+            .px(px(4.5))
+            .py(px(1.5))
+            .rounded(px(4.))
+            .opacity(vis)
+            .bg(rgba(if light { 0xffffffcc } else { 0x111114b8 }))
+            .border_1()
+            .border_color(rgba(if light { 0x00000018 } else { 0xffffff1c }))
+            .text_size(px(8.5))
+            .line_height(px(10.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(c.subtle))
+            .child(ext.to_ascii_uppercase()),
+    )
 }
 
 impl Desktop {
@@ -1862,7 +1905,43 @@ impl Desktop {
 
                 if let Some((app_name, app_icon)) = self.attached_appshots.get(raw_path) {
                     // Official Codex Appshot card (`function w` in webview.asar):
-                    // 192x100 screenshot with rounded top corners fading softly to c.compose + 28px centered app icon
+                    // 192x100 progressively blurred screenshot fading softly to c.compose + 28px centered app icon
+                    let blurred_app = match appshot::lookup_file_preview(raw_path) {
+                        appshot::PreviewLookup::Ready(appshot::FilePreview::Image(img_data)) => {
+                            Some(img_data)
+                        }
+                        appshot::PreviewLookup::NeedFetch => {
+                            let p = raw_path.clone();
+                            let weak = cx.weak_entity();
+                            cx.spawn(async move |_, cx| {
+                                let p_work = p.clone();
+                                let computed = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        appshot::compute_file_preview_blocking(&p_work, 384)
+                                    })
+                                    .await;
+                                appshot::store_file_preview(&p, computed);
+                                let _ = weak.update(cx, |_, cx| cx.notify());
+                            })
+                            .detach();
+                            None
+                        }
+                        _ => None,
+                    };
+                    let app_img: AnyElement = if let Some(b) = blurred_app {
+                        img(b)
+                            .size_full()
+                            .rounded_t(px(8.))
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element()
+                    } else {
+                        img(PathBuf::from(raw_path))
+                            .size_full()
+                            .rounded_t(px(8.))
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element()
+                    };
                     let floating_icon = if let Some(rendered) = app_icon.clone() {
                         gpui::img(rendered)
                             .size(px(28.))
@@ -1901,12 +1980,7 @@ impl Desktop {
                                     .rounded_t(px(8.))
                                     .overflow_hidden()
                                     .bg(rgb(fade_bg))
-                                    .child(
-                                        img(PathBuf::from(raw_path))
-                                            .size_full()
-                                            .rounded_t(px(8.))
-                                            .object_fit(ObjectFit::Cover),
-                                    )
+                                    .child(app_img)
                                     .child(fade_backdrop_overlay(fade_bg)),
                             )
                             .child(
@@ -1937,12 +2011,51 @@ impl Desktop {
                         .and_then(|s| s.to_str())
                         .is_some_and(|s| s.starts_with("codex-sketch-"));
                     let caption = preview_caption(raw_path).unwrap_or_else(|| file_name(raw_path));
+                    let blurred_img = match appshot::lookup_file_preview(raw_path) {
+                        appshot::PreviewLookup::Ready(appshot::FilePreview::Image(img_data)) => {
+                            Some(img_data)
+                        }
+                        appshot::PreviewLookup::NeedFetch => {
+                            let p = raw_path.clone();
+                            let weak = cx.weak_entity();
+                            cx.spawn(async move |_, cx| {
+                                let p_work = p.clone();
+                                let computed = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        appshot::compute_file_preview_blocking(&p_work, 384)
+                                    })
+                                    .await;
+                                appshot::store_file_preview(&p, computed);
+                                let _ = weak.update(cx, |_, cx| cx.notify());
+                            })
+                            .detach();
+                            None
+                        }
+                        _ => None,
+                    };
+                    let media_el: AnyElement = if let Some(b) = blurred_img {
+                        img(b)
+                            .size_full()
+                            .rounded_t(px(8.))
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element()
+                    } else {
+                        img(PathBuf::from(raw_path))
+                            .size_full()
+                            .rounded_t(px(8.))
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element()
+                    };
                     let badge_el: AnyElement = if is_sketch {
                         icon("sketch-squiggle", 24., 0x14b885).into_any_element()
                     } else {
                         icon("codex-file-image", 24., if light { 0xdb2777 } else { 0xf472b6 })
                             .into_any_element()
                     };
+                    let ext_pill = (!is_sketch)
+                        .then(|| file_ext_pill(raw_path, hover_a, light, c))
+                        .flatten();
                     let card = tile(("attachment", i), cx, move |t, w, cx| {
                         t.show_gallery(vec![picture::Picture::Local(path.clone())], 0, w, cx)
                     })
@@ -1967,12 +2080,7 @@ impl Desktop {
                                     .rounded_t(px(8.))
                                     .overflow_hidden()
                                     .bg(rgb(fade_bg))
-                                    .child(
-                                        img(PathBuf::from(raw_path))
-                                            .size_full()
-                                            .rounded_t(px(8.))
-                                            .object_fit(ObjectFit::Cover),
-                                    )
+                                    .child(media_el)
                                     .child(fade_backdrop_overlay(fade_bg)),
                             )
                             .child(
@@ -1995,6 +2103,7 @@ impl Desktop {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(c.fg)),
                     )
+                    .children(ext_pill)
                     .child(remove_btn);
                     files = files.child(card);
                 } else {
@@ -2088,9 +2197,9 @@ impl Desktop {
                                 .text_left()
                                 .rounded_t(px(8.))
                                 .px(px(10.))
-                                .pt(px(9.))
+                                .pt(px(8.))
                                 .pb(px(6.))
-                                .gap(px(1.))
+                                .gap(px(0.5))
                                 .overflow_hidden()
                                 .bg(rgb(page_bg));
                             for ln in lines {
@@ -2098,12 +2207,11 @@ impl Desktop {
                                 page = page.child(
                                     div()
                                         .w_full()
-                                        .overflow_hidden()
                                         .whitespace_nowrap()
                                         .text_left()
                                         .font_family(mono_font.clone())
-                                        .text_size(px(6.2))
-                                        .line_height(px(8.))
+                                        .text_size(px(6.5))
+                                        .line_height(px(9.2))
                                         .font_weight(weight)
                                         .text_color(rgb(col_hex))
                                         .child(ln),
@@ -2130,6 +2238,7 @@ impl Desktop {
                         }
                     };
                     let floating_badge = file_card_icon(raw_path, light, scale);
+                    let ext_pill = file_ext_pill(raw_path, hover_a, light, c);
                     let card = tile(("attachment", i), cx, move |t, _, _| {
                         t.target = path.clone();
                         t.popup(Menu::Attachment)
@@ -2178,6 +2287,7 @@ impl Desktop {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(c.fg)),
                     )
+                    .children(ext_pill)
                     .child(remove_btn);
                     files = files.child(card);
                 }

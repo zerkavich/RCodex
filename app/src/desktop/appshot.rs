@@ -673,7 +673,8 @@ mod win {
             let a = if has_alpha { p[3] } else { 255 };
             frame.put_pixel(x, y, image::Rgba([p[0], p[1], p[2], a]));
         }
-        Some(Arc::new(RenderImage::new(vec![image::Frame::new(frame)])))
+        let blurred = super::progressive_blur_bgra(&frame);
+        Some(Arc::new(RenderImage::new(vec![image::Frame::new(blurred)])))
     }
 
     pub(super) fn capture_window(hwnd: isize, name: &str) -> Option<PathBuf> {
@@ -861,6 +862,114 @@ pub(super) fn store_file_preview(path: &str, preview: FilePreview) {
     cache.insert(path.to_owned(), preview);
 }
 
+/// Renders a BGRA `RenderImage` with subtle progressive soft blur (crisp top -> softly blurred bottom)
+/// matching official Codex's dreamy blurred attachment card backdrop.
+fn progressive_blur_bgra(bgra: &image::RgbaImage) -> image::RgbaImage {
+    let (sw, sh) = bgra.dimensions();
+    if sw == 0 || sh == 0 {
+        return bgra.clone();
+    }
+    // Cap preview backdrop resolution to <= 384x220 so blur takes < 2ms on background threads.
+    let (w, h, base) = if sw > 384 || sh > 220 {
+        let scale = (384.0 / sw as f32).min(220.0 / sh as f32);
+        let nw = ((sw as f32 * scale).round() as u32).max(16);
+        let nh = ((sh as f32 * scale).round() as u32).max(16);
+        let resized =
+            image::imageops::resize(bgra, nw, nh, image::imageops::FilterType::Triangle);
+        (nw, nh, resized)
+    } else {
+        (sw, sh, bgra.clone())
+    };
+    let box_blur = |src: &image::RgbaImage, radius: i32| -> image::RgbaImage {
+        let mut tmp = image::RgbaImage::new(w, h);
+        let iw = w as i32;
+        let ih = h as i32;
+        for y in 0..h {
+            for x in 0..w {
+                let mut acc = [0u32; 4];
+                let mut cnt = 0u32;
+                let x0 = (x as i32 - radius).max(0);
+                let x1 = (x as i32 + radius).min(iw - 1);
+                for sx in x0..=x1 {
+                    let p = src.get_pixel(sx as u32, y).0;
+                    acc[0] += p[0] as u32;
+                    acc[1] += p[1] as u32;
+                    acc[2] += p[2] as u32;
+                    acc[3] += p[3] as u32;
+                    cnt += 1;
+                }
+                tmp.put_pixel(
+                    x,
+                    y,
+                    image::Rgba([
+                        (acc[0] / cnt) as u8,
+                        (acc[1] / cnt) as u8,
+                        (acc[2] / cnt) as u8,
+                        (acc[3] / cnt) as u8,
+                    ]),
+                );
+            }
+        }
+        let mut dst = image::RgbaImage::new(w, h);
+        for y in 0..h {
+            let y0 = (y as i32 - radius).max(0);
+            let y1 = (y as i32 + radius).min(ih - 1);
+            for x in 0..w {
+                let mut acc = [0u32; 4];
+                let mut cnt = 0u32;
+                for sy in y0..=y1 {
+                    let p = tmp.get_pixel(x, sy as u32).0;
+                    acc[0] += p[0] as u32;
+                    acc[1] += p[1] as u32;
+                    acc[2] += p[2] as u32;
+                    acc[3] += p[3] as u32;
+                    cnt += 1;
+                }
+                dst.put_pixel(
+                    x,
+                    y,
+                    image::Rgba([
+                        (acc[0] / cnt) as u8,
+                        (acc[1] / cnt) as u8,
+                        (acc[2] / cnt) as u8,
+                        (acc[3] / cnt) as u8,
+                    ]),
+                );
+            }
+        }
+        dst
+    };
+    let soft = box_blur(&base, 1);
+    let deep = box_blur(&box_blur(&soft, 2), 2);
+    let mut out = image::RgbaImage::new(w, h);
+    for y in 0..h {
+        let frac = y as f32 / (h.saturating_sub(1).max(1)) as f32;
+        // Subtle 35% soft blur near top, ramping smoothly into full dreamy blur across lower 65%.
+        let t = ((frac - 0.12) / 0.68).clamp(0.0, 1.0);
+        let t_smooth = t * t * (3.0 - 2.0 * t);
+        for x in 0..w {
+            let a = soft.get_pixel(x, y).0;
+            let b = deep.get_pixel(x, y).0;
+            let mix = |u: u8, v: u8| -> u8 {
+                ((u as f32) * (1.0 - t_smooth) + (v as f32) * t_smooth)
+                    .round()
+                    .clamp(0.0, 255.0) as u8
+            };
+            out.put_pixel(
+                x,
+                y,
+                image::Rgba([
+                    mix(a[0], b[0]),
+                    mix(a[1], b[1]),
+                    mix(a[2], b[2]),
+                    mix(a[3], b[3]),
+                ]),
+            );
+        }
+    }
+    out
+}
+
 pub(super) fn compute_file_preview_blocking(path: &str, max_px: u32) -> FilePreview {
     let norm = normalize_win_path(path);
     let ext = Path::new(&norm)
@@ -868,6 +977,14 @@ pub(super) fn compute_file_preview_blocking(path: &str, max_px: u32) -> FilePrev
         .and_then(|e| e.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    if matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp") {
+        if let Ok(bytes) = std::fs::read(&norm)
+            && let Some(img) = decode_bgra_render_image_min(&bytes, 16, 16)
+        {
+            return FilePreview::Image(img);
+        }
+        return FilePreview::None;
+    }
     if ext == "pdf" {
         #[cfg(windows)]
         if let Some(thumb) = win::shell_thumbnail(&norm, max_px) {
@@ -1082,7 +1199,8 @@ fn decode_bgra_render_image_min(
     for (x, y, px) in rgba.enumerate_pixels() {
         bgra.put_pixel(x, y, image::Rgba([px.0[2], px.0[1], px.0[0], px.0[3]]));
     }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(bgra)])))
+    let blurred = progressive_blur_bgra(&bgra);
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(blurred)])))
 }
 
 fn run_tar_extract(archive: &str, args: &[&str]) -> Option<Vec<u8>> {
@@ -1331,6 +1449,58 @@ fn dedent_preview_lines(raw_lines: &[String]) -> Vec<String> {
         .collect()
 }
 
+fn decode_text_preview_bytes(buf: &[u8]) -> Option<String> {
+    if buf.starts_with(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = buf[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_le_bytes(*c))
+            .collect();
+        return Some(String::from_utf16_lossy(&units));
+    }
+    if buf.starts_with(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = buf[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| u16::from_be_bytes(*c))
+            .collect();
+        return Some(String::from_utf16_lossy(&units));
+    }
+    if buf.contains(&0) {
+        return None;
+    }
+    if let Ok(utf8) = std::str::from_utf8(buf) {
+        return Some(utf8.to_owned());
+    }
+    // Windows-1251 fallback for Cyrillic C++/Python/text source files.
+    const CP1251_HIGH: [char; 128] = [
+        '\u{0402}', '\u{0403}', '\u{201A}', '\u{0453}', '\u{201E}', '\u{2026}', '\u{2020}',
+        '\u{2021}', '\u{20AC}', '\u{2030}', '\u{0409}', '\u{2039}', '\u{040A}', '\u{040C}',
+        '\u{040B}', '\u{040F}', '\u{0452}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}',
+        '\u{2022}', '\u{2013}', '\u{2014}', ' ', '\u{2122}', '\u{0459}', '\u{203A}', '\u{045A}',
+        '\u{045C}', '\u{045B}', '\u{045F}', '\u{00A0}', '\u{040E}', '\u{045E}', '\u{0408}',
+        '\u{00A4}', '\u{0490}', '\u{00A6}', '\u{00A7}', '\u{0401}', '\u{00A9}', '\u{0404}',
+        '\u{00AB}', '\u{00AC}', '\u{00AD}', '\u{00AE}', '\u{0407}', '\u{00B0}', '\u{00B1}',
+        '\u{0406}', '\u{0456}', '\u{0491}', '\u{00B5}', '\u{00B6}', '\u{00B7}', '\u{0451}',
+        '\u{2116}', '\u{0454}', '\u{00BB}', '\u{0458}', '\u{0405}', '\u{0455}', '\u{0457}',
+        'А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж', 'З', 'И', 'Й', 'К', 'Л', 'М', 'Н', 'О', 'П', 'Р', 'С',
+        'Т', 'У', 'Ф', 'Х', 'Ц', 'Ч', 'Ш', 'Щ', 'Ъ', 'Ы', 'Ь', 'Э', 'Ю', 'Я', 'а', 'б', 'в', 'г',
+        'д', 'е', 'ж', 'з', 'и', 'й', 'к', 'л', 'м', 'н', 'о', 'п', 'р', 'с', 'т', 'у', 'ф', 'х',
+        'ц', 'ч', 'ш', 'щ', 'ъ', 'ы', 'ь', 'э', 'ю', 'я',
+    ];
+    let mut out = String::with_capacity(buf.len());
+    for &b in buf {
+        if b < 0x80 {
+            out.push(b as char);
+        } else {
+            out.push(CP1251_HIGH[(b - 0x80) as usize]);
+        }
+    }
+    Some(out)
+}
+
 fn read_preview_lines(path: &str) -> Option<Vec<String>> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > 8 * 1024 * 1024 {
@@ -1352,15 +1522,12 @@ fn read_preview_lines(path: &str) -> Option<Vec<String>> {
     let f = std::fs::File::open(path).ok()?;
     let mut buf = Vec::with_capacity(3072);
     f.take(3072).read_to_end(&mut buf).ok()?;
-    if buf.contains(&0) {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&buf);
+    let text = decode_text_preview_bytes(&buf)?;
     let expanded: Vec<String> = text
         .trim_start_matches('\u{feff}')
         .lines()
         .filter(|l| !l.trim().is_empty())
-        .take(13)
+        .take(11)
         .map(|l| l.replace('\t', "  "))
         .collect();
     if expanded.is_empty() {
@@ -1407,5 +1574,10 @@ mod tests {
             dedent_preview_lines(&["    fn main() {".into(), "      run();".into()]),
             vec!["fn main() {", "  run();"]
         );
+        // Windows-1251 Cyrillic fallback ("Привет") + UTF-16LE BOM ("Hi")
+        let cp1251 = [0xCFu8, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2];
+        assert_eq!(super::decode_text_preview_bytes(&cp1251).as_deref(), Some("Привет"));
+        let utf16 = [0xFFu8, 0xFE, b'H', 0, b'i', 0];
+        assert_eq!(super::decode_text_preview_bytes(&utf16).as_deref(), Some("Hi"));
     }
 }

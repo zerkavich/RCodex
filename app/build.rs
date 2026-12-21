@@ -26,6 +26,29 @@ const FILE_DOCX_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="4
 
 const FILE_XLSX_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><defs><linearGradient id="x0" x1="12" y1="15.5" x2="16" y2="22" gradientUnits="userSpaceOnUse"><stop stop-color="#166865"/><stop offset="1" stop-color="#328E44"/></linearGradient><linearGradient id="x1" x1="6.5" y1="10" x2="19.5" y2="14" gradientUnits="userSpaceOnUse"><stop stop-color="#2D814A"/><stop offset="1" stop-color="#4BA653"/></linearGradient><linearGradient id="x2" x1="6.5" y1="11" x2="6.5" y2="20" gradientUnits="userSpaceOnUse"><stop stop-color="#4A9D5A"/><stop offset="0.862" stop-color="#0F5A3B"/></linearGradient><linearGradient id="x3" x1="4.5" y1="6" x2="14" y2="6" gradientUnits="userSpaceOnUse"><stop stop-color="#CAE2A6"/><stop offset="0.415" stop-color="#75DC5E"/><stop offset="1" stop-color="#60B33C"/></linearGradient><linearGradient id="x4" x1="11.5" y1="6" x2="19.5" y2="6" gradientUnits="userSpaceOnUse"><stop stop-color="#AEE875"/><stop offset="1" stop-color="#7BE773"/></linearGradient></defs><path d="M4 5C4 3.34315 5.34315 2 7 2H18C19.1046 2 20 2.89543 20 4V20C20 21.1046 19.1046 22 18 22H7C5.34315 22 4 20.6569 4 19V5Z" fill="url(#x0)"/><path d="M4 10C4 9.17157 4.67157 8.5 5.5 8.5H11H13.5C12.6344 8.64426 12 9.39317 12 10.2707V13C12 14.1046 11.1046 15 10 15H7.25C6.14835 15 5.11099 15.5187 4.45 16.4L4 17V10Z" fill="url(#x1)"/><rect x="2" y="11" width="9" height="9" rx="1.75" fill="url(#x2)"/><path d="M4 5C4 3.34315 5.34315 2 7 2H17.5C18.8807 2 20 3.11929 20 4.5V7C20 7.82843 19.3284 8.5 18.5 8.5H7.23607C5.86566 8.5 4.61287 9.27427 4 10.5V5Z" fill="url(#x3)"/><path d="M12 4C12 2.89543 12.8954 2 14 2H18C19.1046 2 20 2.89543 20 4V6.5C20 7.60457 19.1046 8.5 18 8.5H14C12.8954 8.5 12 7.60457 12 6.5V4Z" fill="url(#x4)"/><path d="M4 17.8999L5.83786 15.2908L4.17241 12.8999H5.44167L6.52018 14.5063L7.57667 12.8999H8.83492L7.16214 15.3283L9 17.8999H7.69039L6.49817 16.1707L5.30227 17.8999H4Z" fill="white"/></svg>"##;
 
+// Polychrome language & web file icons (96x96 supersampled masters)
+const FILE_PYTHON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><defs><linearGradient id="pyb" x1="4" y1="3" x2="15" y2="14" gradientUnits="userSpaceOnUse"><stop stop-color="#387EB8"/><stop offset="1" stop-color="#366994"/></linearGradient><linearGradient id="pyy" x1="10" y1="10" x2="20" y2="21" gradientUnits="userSpaceOnUse"><stop stop-color="#FFE052"/><stop offset="1" stop-color="#FFC331"/></linearGradient></defs><path d="M11.9 2.5C7.6 2.5 7.9 4.35 7.9 4.35V6.3H12.05V6.9H6.2C6.2 6.9 3.4 6.58 3.4 11C3.4 15.42 5.85 15.25 5.85 15.25H7.3V13.2C7.3 13.2 7.22 10.75 9.7 10.75H13.85C13.85 10.75 16.15 10.79 16.15 8.55V4.85C16.15 4.85 16.5 2.5 11.9 2.5ZM9.65 3.9A0.85 0.85 0 1 1 9.65 5.6A0.85 0.85 0 1 1 9.65 3.9Z" fill="url(#pyb)"/><path d="M12.1 21.5C16.4 21.5 16.1 19.65 16.1 19.65V17.7H11.95V17.1H17.8C17.8 17.1 20.6 17.42 20.6 13C20.6 8.58 18.15 8.75 18.15 8.75H16.7V10.8C16.7 10.8 16.78 13.25 14.3 13.25H10.15C10.15 13.25 7.85 13.21 7.85 15.45V19.15C7.85 19.15 7.5 21.5 12.1 21.5ZM14.35 20.1A0.85 0.85 0 1 1 14.35 18.4A0.85 0.85 0 1 1 14.35 20.1Z" fill="url(#pyy)"/></svg>"##;
+
+const FILE_CPP_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><path d="M12 2L20.5 6.9V17.1L12 22L3.5 17.1V6.9L12 2Z" fill="#00599C"/><path d="M20.5 6.9L12 12L20.5 17.1V6.9Z" fill="#004482"/><path d="M12 12L3.5 17.1L12 22L20.5 17.1L12 12Z" fill="#004482" opacity="0.65"/><path d="M12 6.8C9.1 6.8 6.8 9.1 6.8 12C6.8 14.9 9.1 17.2 12 17.2C13.9 17.2 15.55 16.2 16.45 14.7L14.2 13.4C13.75 14.2 12.95 14.7 12 14.7C10.5 14.7 9.3 13.5 9.3 12C9.3 10.5 10.5 9.3 12 9.3C12.95 9.3 13.75 9.8 14.2 10.6L16.45 9.3C15.55 7.8 13.9 6.8 12 6.8Z" fill="white"/><path d="M15.4 11.45H16.3V10.55H17.15V11.45H18.05V12.3H17.15V13.2H16.3V12.3H15.4V11.45ZM18.55 11.45H19.45V10.55H20.3V11.45H21.2V12.3H20.3V13.2H19.45V12.3H18.55V11.45Z" fill="white"/></svg>"##;
+
+const FILE_C_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><path d="M12 2L20.5 6.9V17.1L12 22L3.5 17.1V6.9L12 2Z" fill="#3949AB"/><path d="M20.5 6.9L12 12L20.5 17.1V6.9Z" fill="#283593"/><path d="M12 6.6C9.0 6.6 6.6 9.0 6.6 12C6.6 15.0 9.0 17.4 12 17.4C14.0 17.4 15.75 16.35 16.7 14.75L14.35 13.4C13.9 14.25 13.0 14.8 12 14.8C10.45 14.8 9.2 13.55 9.2 12C9.2 10.45 10.45 9.2 12 9.2C13.0 9.2 13.9 9.75 14.35 10.6L16.7 9.25C15.75 7.65 14.0 6.6 12 6.6Z" fill="white"/></svg>"##;
+
+const FILE_RUST_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9.2" fill="#DE542C"/><circle cx="12" cy="12" r="6.8" fill="none" stroke="white" stroke-width="1.35" stroke-dasharray="2.4 1.6"/><path d="M8.5 16.2V8.2H12.4C14.1 8.2 15.1 9.05 15.1 10.5C15.1 11.65 14.45 12.4 13.4 12.7L15.4 16.2H13.3L11.55 13.05H10.35V16.2H8.5ZM10.35 11.55H12.15C12.85 11.55 13.25 11.18 13.25 10.55C13.25 9.95 12.85 9.6 12.15 9.6H10.35V11.55Z" fill="white"/></svg>"##;
+
+const FILE_JS_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="2.5" width="19" height="19" rx="3.2" fill="#F7DF1E"/><path d="M12.9 16.7C12.9 18.2 11.95 19.1 10.3 19.1C8.85 19.1 8.0 18.35 7.6 17.5L9.0 16.65C9.25 17.1 9.55 17.48 10.15 17.48C10.75 17.48 11.12 17.24 11.12 16.32V10.6H12.9V16.7ZM16.85 19.1C15.2 19.1 14.15 18.35 13.65 17.35L15.05 16.5C15.42 17.1 15.92 17.55 16.78 17.55C17.5 17.55 17.95 17.18 17.95 16.68C17.95 16.08 17.48 15.88 16.62 15.5L16.15 15.3C14.8 14.72 13.95 14.0 13.95 12.48C13.95 11.08 15.0 10.02 16.65 10.02C17.85 10.02 18.72 10.45 19.32 11.52L17.98 12.4C17.68 11.88 17.35 11.65 16.65 11.65C16.05 11.65 15.65 12.02 15.65 12.48C15.65 13.05 16.05 13.28 16.95 13.68L17.42 13.88C19.0 14.55 19.82 15.25 19.82 16.78C19.82 18.42 18.55 19.1 16.85 19.1Z" fill="#18181B"/></svg>"##;
+
+const FILE_TS_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><rect x="2.5" y="2.5" width="19" height="19" rx="3.2" fill="#3178C6"/><path d="M10.45 12.05V19H8.65V12.05H6.15V10.55H12.95V12.05H10.45ZM16.85 19.1C15.2 19.1 14.15 18.35 13.65 17.35L15.05 16.5C15.42 17.1 15.92 17.55 16.78 17.55C17.5 17.55 17.95 17.18 17.95 16.68C17.95 16.08 17.48 15.88 16.62 15.5L16.15 15.3C14.8 14.72 13.95 14.0 13.95 12.48C13.95 11.08 15.0 10.02 16.65 10.02C17.85 10.02 18.72 10.45 19.32 11.52L17.98 12.4C17.68 11.88 17.35 11.65 16.65 11.65C16.05 11.65 15.65 12.02 15.65 12.48C15.65 13.05 16.05 13.28 16.95 13.68L17.42 13.88C19.0 14.55 19.82 15.25 19.82 16.78C19.82 18.42 18.55 19.1 16.85 19.1Z" fill="white"/></svg>"##;
+
+const FILE_HTML_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><path d="M4 3L5.45 19.2L12 21L18.55 19.2L20 3H4Z" fill="#E34F26"/><path d="M12 4.35V19.65L17.3 18.2L18.55 4.35H12Z" fill="#EF652A"/><path d="M7.35 7.4H16.65L16.45 9.55H9.55L9.75 11.75H16.25L15.75 16.95L12 18L8.25 16.95L8.0 14.15H10.15L10.3 15.5L12 15.95L13.7 15.5L13.9 13.7H7.8L7.35 7.4Z" fill="white"/></svg>"##;
+
+const FILE_CSS_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><path d="M4 3L5.45 19.2L12 21L18.55 19.2L20 3H4Z" fill="#1572B6"/><path d="M12 4.35V19.65L17.3 18.2L18.55 4.35H12Z" fill="#33A9DC"/><path d="M7.35 7.4H16.65L16.45 9.55H11.95L16.25 11.35L15.75 16.95L12 18L8.25 16.95L8.0 14.15H10.15L10.3 15.5L12 15.95L13.7 15.5L13.9 13.5H8.0L7.85 11.45H12.1L7.55 9.55L7.35 7.4Z" fill="white"/></svg>"##;
+
+const FILE_PHP_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="12" rx="10.2" ry="6.6" fill="#777BB4"/><ellipse cx="12" cy="12" rx="9.1" ry="5.5" fill="none" stroke="white" stroke-opacity="0.32" stroke-width="0.7"/><path d="M5.2 15.1L6.25 9.6H8.6C9.75 9.6 10.35 10.25 10.15 11.35C9.95 12.5 9.1 13.2 7.9 13.2H6.85L6.5 15.1H5.2ZM7.1 12.1H7.85C8.4 12.1 8.75 11.8 8.85 11.3C8.92 10.88 8.65 10.65 8.1 10.65H7.38L7.1 12.1ZM10.45 13.7L11.5 8.2H12.78L12.45 9.95H13.45C14.35 9.95 14.8 10.45 14.62 11.4L14.18 13.7H12.9L13.3 11.65C13.38 11.2 13.22 10.98 12.8 10.98H12.25L11.72 13.7H10.45ZM14.85 15.1L15.9 9.6H18.25C19.4 9.6 20.0 10.25 19.8 11.35C19.6 12.5 18.75 13.2 17.55 13.2H16.5L16.15 15.1H14.85ZM16.75 12.1H17.5C18.05 12.1 18.4 11.8 18.5 11.3C18.57 10.88 18.3 10.65 17.75 10.65H17.03L16.75 12.1Z" fill="white"/></svg>"##;
+
+const FILE_JSON_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><path d="M8.5 4.2C6.4 4.2 5.4 5.3 5.4 7.3V9.7C5.4 10.8 4.8 11.5 3.6 11.8V12.2C4.8 12.5 5.4 13.2 5.4 14.3V16.7C5.4 18.7 6.4 19.8 8.5 19.8" stroke="#FBBF24" stroke-width="2.3" stroke-linecap="round"/><path d="M15.5 4.2C17.6 4.2 18.6 5.3 18.6 7.3V9.7C18.6 10.8 19.2 11.5 20.4 11.8V12.2C19.2 12.5 18.6 13.2 18.6 14.3V16.7C18.6 18.7 17.6 19.8 15.5 19.8" stroke="#F59E0B" stroke-width="2.3" stroke-linecap="round"/><circle cx="10.2" cy="12" r="1.25" fill="#FDE68A"/><circle cx="13.8" cy="12" r="1.25" fill="#FDE68A"/></svg>"##;
+
+const FILE_MD_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none"><rect x="2.2" y="5" width="19.6" height="14" rx="2.6" fill="#3B82F6"/><path d="M5.4 15.4V8.6H7.25L9.1 11.2L10.95 8.6H12.8V15.4H11.05V11.45L9.1 13.95L7.15 11.45V15.4H5.4ZM16.9 15.6L14.2 12.35H15.85V8.6H17.95V12.35H19.6L16.9 15.6Z" fill="white"/></svg>"##;
+
 fn build_emblem_masters(out: &std::path::Path) {
     println!("cargo:rerun-if-changed=src/emblems.rs");
     let dir = out.join("emblems");
@@ -58,12 +81,35 @@ fn build_emblem_masters(out: &std::path::Path) {
         file.to_str().unwrap().replace('\\', "/")
     };
     let viz_path = write_svg_master(VISUALIZE_ICON_SVG, "plugin_visualize.png");
-    let pdf_path = write_svg_master(FILE_PDF_SVG, "file_pdf.png");
-    let pptx_path = write_svg_master(FILE_PPTX_SVG, "file_pptx.png");
-    let docx_path = write_svg_master(FILE_DOCX_SVG, "file_docx.png");
-    let xlsx_path = write_svg_master(FILE_XLSX_SVG, "file_xlsx.png");
+    let file_masters: [(&str, &str, &str); 13] = [
+        ("FILE_PDF_PNG", FILE_PDF_SVG, "file_pdf.png"),
+        ("FILE_PPTX_PNG", FILE_PPTX_SVG, "file_pptx.png"),
+        ("FILE_DOCX_PNG", FILE_DOCX_SVG, "file_docx.png"),
+        ("FILE_XLSX_PNG", FILE_XLSX_SVG, "file_xlsx.png"),
+        ("FILE_PYTHON_PNG", FILE_PYTHON_SVG, "file_python.png"),
+        ("FILE_CPP_PNG", FILE_CPP_SVG, "file_cpp.png"),
+        ("FILE_C_PNG", FILE_C_SVG, "file_c.png"),
+        ("FILE_RUST_PNG", FILE_RUST_SVG, "file_rust.png"),
+        ("FILE_JS_PNG", FILE_JS_SVG, "file_js.png"),
+        ("FILE_TS_PNG", FILE_TS_SVG, "file_ts.png"),
+        ("FILE_HTML_PNG", FILE_HTML_SVG, "file_html.png"),
+        ("FILE_CSS_PNG", FILE_CSS_SVG, "file_css.png"),
+        ("FILE_PHP_PNG", FILE_PHP_SVG, "file_php.png"),
+    ];
+    let mut extra = String::new();
+    for (const_name, svg, file_name) in file_masters {
+        let p = write_svg_master(svg, file_name);
+        extra.push_str(&format!("const {const_name}: &[u8] = include_bytes!(\"{p}\");\n"));
+    }
+    for (const_name, svg, file_name) in [
+        ("FILE_JSON_PNG", FILE_JSON_SVG, "file_json.png"),
+        ("FILE_MD_PNG", FILE_MD_SVG, "file_md.png"),
+    ] {
+        let p = write_svg_master(svg, file_name);
+        extra.push_str(&format!("const {const_name}: &[u8] = include_bytes!(\"{p}\");\n"));
+    }
     let generated = format!(
-        "const EMBLEM_PNG_DARK: [&[u8]; AGENT_EMBLEM_COUNT] = [\n    {},\n];\nconst EMBLEM_PNG_LIGHT: [&[u8]; AGENT_EMBLEM_COUNT] = [\n    {},\n];\nconst VISUALIZE_ICON_PNG: &[u8] = include_bytes!(\"{viz_path}\");\nconst FILE_PDF_PNG: &[u8] = include_bytes!(\"{pdf_path}\");\nconst FILE_PPTX_PNG: &[u8] = include_bytes!(\"{pptx_path}\");\nconst FILE_DOCX_PNG: &[u8] = include_bytes!(\"{docx_path}\");\nconst FILE_XLSX_PNG: &[u8] = include_bytes!(\"{xlsx_path}\");\n",
+        "const EMBLEM_PNG_DARK: [&[u8]; AGENT_EMBLEM_COUNT] = [\n    {},\n];\nconst EMBLEM_PNG_LIGHT: [&[u8]; AGENT_EMBLEM_COUNT] = [\n    {},\n];\nconst VISUALIZE_ICON_PNG: &[u8] = include_bytes!(\"{viz_path}\");\n{extra}",
         dark_entries.join(",\n    "),
         light_entries.join(",\n    "),
     );

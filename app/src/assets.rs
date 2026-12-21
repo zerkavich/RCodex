@@ -127,10 +127,20 @@ pub enum FileIconKind {
     Pptx,
     Docx,
     Xlsx,
+    Python,
+    Cpp,
+    C,
+    Rust,
+    Js,
+    Ts,
+    Html,
+    Css,
+    Php,
+    Json,
+    Markdown,
 }
 
-/// Official Codex polychrome file icons (`FilePdf`, `FileMsPowerpoint`, `FileMsWord`, `FileMsExcel`)
-/// supersampled from 96x96 build-time masters.
+/// Polychrome file & language icons supersampled from 96x96 build-time masters.
 pub fn file_icon_image(kind: FileIconKind, device_px: u32) -> Arc<RenderImage> {
     type FileIconCache = Mutex<HashMap<(FileIconKind, u32), Arc<RenderImage>>>;
     let px = device_px.clamp(16, 96);
@@ -144,6 +154,17 @@ pub fn file_icon_image(kind: FileIconKind, device_px: u32) -> Arc<RenderImage> {
         FileIconKind::Pptx => FILE_PPTX_PNG,
         FileIconKind::Docx => FILE_DOCX_PNG,
         FileIconKind::Xlsx => FILE_XLSX_PNG,
+        FileIconKind::Python => FILE_PYTHON_PNG,
+        FileIconKind::Cpp => FILE_CPP_PNG,
+        FileIconKind::C => FILE_C_PNG,
+        FileIconKind::Rust => FILE_RUST_PNG,
+        FileIconKind::Js => FILE_JS_PNG,
+        FileIconKind::Ts => FILE_TS_PNG,
+        FileIconKind::Html => FILE_HTML_PNG,
+        FileIconKind::Css => FILE_CSS_PNG,
+        FileIconKind::Php => FILE_PHP_PNG,
+        FileIconKind::Json => FILE_JSON_PNG,
+        FileIconKind::Markdown => FILE_MD_PNG,
     };
     let master = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
         .expect("embedded file icon png")
@@ -307,6 +328,10 @@ fn drawing(name: &str) -> Option<&'static str> {
         "codex-folder" => {
             r#"<g transform="scale(1.2)" fill="currentColor" stroke="none"><path fill-rule="evenodd" clip-rule="evenodd" d="M1.66669 5C1.66669 3.61929 2.78598 2.5 4.16669 2.5H7.643C8.30604 2.5 8.94192 2.76339 9.41077 3.23223L10.1011 3.92259C10.2574 4.07887 10.4694 4.16667 10.6904 4.16667H15.8334C17.2141 4.16667 18.3334 5.28595 18.3334 6.66667V15C18.3334 16.3807 17.2141 17.5 15.8334 17.5H4.16669C2.78598 17.5 1.66669 16.3807 1.66669 15V5ZM4.16669 4.16667C3.70645 4.16667 3.33335 4.53976 3.33335 5V8.33333H16.6667V6.66667C16.6667 6.20643 16.2936 5.83333 15.8334 5.83333H10.6904C10.0273 5.83333 9.39145 5.56994 8.92261 5.1011L8.23225 4.41074C8.07597 4.25446 7.86401 4.16667 7.643 4.16667H4.16669ZM16.6667 10H3.33335V15C3.33335 15.4602 3.70645 15.8333 4.16669 15.8333H15.8334C16.2936 15.8333 16.6667 15.4602 16.6667 15V10Z"/></g>"#
         }
+        // Official Codex FileAudio (`QmvB`)
+        "codex-file-audio" => {
+            r#"<path fill="currentColor" stroke="none" d="M8 5C8.55228 5 9 5.44772 9 6V18C9 18.5523 8.55228 19 8 19C7.44772 19 7 18.5523 7 18V6C7 5.44772 7.44772 5 8 5ZM16 7C16.5523 7 17 7.44772 17 8V16C17 16.5523 16.5523 17 16 17C15.4477 17 15 16.5523 15 16V8C15 7.44772 15.4477 7 16 7ZM12 8.5C12.5523 8.5 13 8.94772 13 9.5V14.5C13 15.0523 12.5523 15.5 12 15.5C11.4477 15.5 11 15.0523 11 14.5V9.5C11 8.94772 11.4477 8.5 12 8.5ZM4 9.5C4.55228 9.5 5 9.94772 5 10.5V13.5C5 14.0523 4.55228 14.5 4 14.5C3.44772 14.5 3 14.0523 3 13.5V10.5C3 9.94772 3.44772 9.5 4 9.5ZM20 9.5C20.5523 9.5 21 9.94772 21 10.5V13.5C21 14.0523 20.5523 14.5 20 14.5C19.4477 14.5 19 14.0523 19 13.5V10.5C19 9.94772 19.4477 9.5 20 9.5Z"/>"#
+        }
         // Official Codex File (`e7MQ`)
         "codex-file-generic" => {
             r#"<path fill="currentColor" stroke="none" fill-rule="evenodd" clip-rule="evenodd" d="M7 2a3 3 0 0 0-3 3v14a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V8.828a3 3 0 0 0-.879-2.12l-3.828-3.83A3 3 0 0 0 13.172 2H7Zm5 2H7a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9h-3a3 3 0 0 1-3-3V4Zm5.586 4H15a1 1 0 0 1-1-1V4.414L17.586 8Z"/>"#
@@ -444,6 +469,17 @@ mod tests {
             super::FileIconKind::Pptx,
             super::FileIconKind::Docx,
             super::FileIconKind::Xlsx,
+            super::FileIconKind::Python,
+            super::FileIconKind::Cpp,
+            super::FileIconKind::C,
+            super::FileIconKind::Rust,
+            super::FileIconKind::Js,
+            super::FileIconKind::Ts,
+            super::FileIconKind::Html,
+            super::FileIconKind::Css,
+            super::FileIconKind::Php,
+            super::FileIconKind::Json,
+            super::FileIconKind::Markdown,
         ] {
             let fi = super::file_icon_image(kind, 26);
             assert_eq!(fi.size(0), gpui::size(gpui::DevicePixels(26), gpui::DevicePixels(26)));
