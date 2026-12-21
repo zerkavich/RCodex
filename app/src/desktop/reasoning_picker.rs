@@ -47,6 +47,27 @@ const EFFORT_ACCENT_DARK: u32 = 0x99ceff;
 const EFFORT_ACCENT_LIGHT: u32 = 0x004f99;
 const PURPLE_ULTRA: u32 = 0x924ff7;
 
+fn measure_effort_width(w: &Win, family: &str, text: &str, size_px: f32) -> f32 {
+    if text.is_empty() {
+        return 0.;
+    }
+    let run = TextRun {
+        len: text.len(),
+        font: font(family.to_owned()),
+        color: rgb(0xffffff).into(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = w.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        px(size_px),
+        &[run],
+        None,
+    );
+    f32::from(line.width).ceil()
+}
+
 /// Soft optical Gaussian blur-dissolve transition matching official
 /// `ModelPickerTriggerEffortText-A0zjPh` (`opacity + filter: blur(var(--blur-xs))`, 4px),
 /// with `whitespace_nowrap` (never ellipsizing) and zero halo at rest (`t >= 0.999`).
@@ -61,6 +82,7 @@ fn blur_morph_label(
     line_h: Option<f32>,
     weight: FontWeight,
     centered_w: Option<f32>,
+    clip: bool,
 ) -> AnyElement {
     let styled = |text: String, color: Rgba| {
         let mut el = div()
@@ -159,14 +181,17 @@ fn blur_morph_label(
     if let Some(w) = centered_w {
         div()
             .relative()
+            .flex_shrink_0()
             .w(px(w))
             .h(px(line_h.unwrap_or(size_px * 1.4)))
+            .when(clip, |s| s.overflow_hidden())
             .children(layers)
             .into_any_element()
     } else {
         div()
             .relative()
             .flex_shrink_0()
+            .when(clip, |s| s.overflow_hidden())
             .child(styled(curr, curr_color).opacity(0.))
             .children(layers)
             .into_any_element()
@@ -193,6 +218,7 @@ impl Desktop {
         model: &str,
         effort: String,
         zoom: f32,
+        w: &Win,
         cx: &mut Cx,
     ) -> Tile {
         let c = self.colors();
@@ -222,20 +248,36 @@ impl Desktop {
         } else {
             c.muted
         });
+        let t = self.motion.effort_label_t.clamp(0., 1.);
+        let font_size = 13. * zoom;
+        let line_h = (18. * zoom).ceil();
+        let animated_w = self
+            .motion
+            .effort_label_prev
+            .as_deref()
+            .filter(|_| t < 0.999)
+            .map(|prev| {
+                let family = self.prefs().fonts.body();
+                let prev_w = measure_effort_width(w, &family, prev, font_size);
+                let curr_w = measure_effort_width(w, &family, &curr_text, font_size);
+                (prev_w + (curr_w - prev_w) * t + 2.).ceil()
+            });
         let effort_slot = blur_morph_label(
             curr_text,
             curr_color,
             self.motion.effort_label_prev.clone(),
             prev_color,
-            self.motion.effort_label_t,
-            13. * zoom,
-            None,
+            t,
+            font_size,
+            Some(line_h),
             FontWeight::NORMAL,
-            None,
+            animated_w,
+            true,
         );
         row()
             .id("reasoning-picker")
             .cursor_pointer()
+            .overflow_hidden()
             .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.click_xy = (e.position().x.into(), e.position().y.into());
@@ -483,6 +525,7 @@ impl Desktop {
                 Some(24.),
                 FontWeight::SEMIBOLD,
                 Some(168.),
+                false,
             );
             let model_label = row()
                 .gap(px(3.))
@@ -791,14 +834,16 @@ impl Desktop {
 
         // Build model list panel layer
         let list_layer = if list_t > 0.005 {
+            let scroll_h = (list_h - 42.).max(80.);
+            let models_scrollable = (self.session.models.len() as f32 * 32.) > scroll_h;
             let mut list_scroll = col()
                 .id("reasoning-models-scroll")
                 .w_full()
-                .max_h(px((list_h - 40.).max(80.)))
+                .when(models_scrollable, |s| s.h_full().pr(px(11.)))
+                .when(!models_scrollable, |s| s.max_h(px(scroll_h)))
                 .overflow_y_scroll()
                 .track_scroll(&self.reasoning_picker.models_scroll)
-                .gap(px(2.))
-                .pr(px(4.));
+                .gap(px(2.));
             for (index, model) in self.session.models.iter().enumerate() {
                 let is_active = model.id == self.chat().info.model;
                 list_scroll = list_scroll.child(
@@ -857,14 +902,18 @@ impl Desktop {
                         .child(tr("Выбрать модель")),
                     )
                     .child(
-                        div()
+                        col()
                             .relative()
                             .w_full()
+                            .when(models_scrollable, |s| s.h(px(scroll_h)))
+                            .overflow_hidden()
                             .child(list_scroll)
-                            .child(typography::scrollbar(
-                                &self.reasoning_picker.models_scroll,
-                                light,
-                            )),
+                            .when(models_scrollable, |s| {
+                                s.child(typography::menu_scrollbar(
+                                    &self.reasoning_picker.models_scroll,
+                                    light,
+                                ))
+                            }),
                     )
                     .into_any_element(),
             )

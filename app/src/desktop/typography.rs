@@ -72,6 +72,20 @@ pub(super) fn scrollbar(handle: &ScrollHandle, light: bool) -> impl IntoElement 
         .viewport_from_layout()
 }
 
+pub(super) fn menu_scrollbar(handle: &ScrollHandle, light: bool) -> impl IntoElement {
+    let base = if light { 0x0000001e } else { 0xffffff26 };
+    let hover = if light { 0x00000038 } else { 0xffffff42 };
+    let active = if light { 0x00000052 } else { 0xffffff5e };
+    gpui_component::scroll::Scrollbar::vertical(handle)
+        .mode(gpui_base::ScrollbarMode::Always)
+        .styles(move |s| {
+            s.thumb(|t| t.width(px(4.5)).bg(rgba(base)).inset(px(2.)))
+                .thumb_hover(|t| t.width(px(4.5)).bg(rgba(hover)).inset(px(2.)))
+                .thumb_active(|t| t.width(px(4.5)).bg(rgba(active)).inset(px(2.)))
+        })
+        .viewport_from_layout()
+}
+
 #[cfg(test)]
 mod tests {
     use super::readable_mentions;

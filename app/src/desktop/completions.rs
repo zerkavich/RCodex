@@ -458,6 +458,8 @@ impl Desktop {
         } else {
             (self.last_bounds.1 - 220.).clamp(76., 320.)
         };
+        let inner_h = (h - 14.).max(40.);
+        let scrollable = !matches.is_empty() && (matches.len() as f32 * 29.) > inner_h;
         let mut box_ = col()
             .id("typeahead")
             .absolute()
@@ -466,9 +468,12 @@ impl Desktop {
             .mb(px(5.))
             .w(px(width))
             .max_h(px(h))
+            .overflow_hidden()
             .occlude()
             .shadow_lg()
-            .p(px(6.))
+            .py(px(6.))
+            .pl(px(6.))
+            .pr(px(if scrollable { 2. } else { 6. }))
             .rounded(px(16.))
             .bg(rgb(pop_bg))
             .border_1()
@@ -503,9 +508,9 @@ impl Desktop {
             let match_count = matches.len();
             let mut list = col()
                 .id("suggestions")
-                .max_h(px(h - 12.))
                 .w_full()
-                .pr(px(6.))
+                .when(scrollable, |s| s.h_full().pr(px(12.)))
+                .when(!scrollable, |s| s.max_h(px(inner_h)))
                 .overflow_y_scroll()
                 .track_scroll(&self.complete.scroll);
             let selected = self.complete.selected.min(match_count - 1);
@@ -567,11 +572,15 @@ impl Desktop {
                     });
                 list = list.child(entry);
             }
-            let show_fade = (match_count as f32 * 29.) > (h - 16.);
+            let show_fade = scrollable
+                && (self.complete.scroll.max_offset().y + self.complete.scroll.offset().y > px(4.)
+                    || self.complete.scroll.max_offset().y <= px(0.5));
             box_ = box_.child(
-                div()
+                col()
                     .relative()
                     .w_full()
+                    .when(scrollable, |s| s.h(px(inner_h)))
+                    .overflow_hidden()
                     .child(list)
                     .when(show_fade, |s| {
                         s.child(
@@ -579,7 +588,7 @@ impl Desktop {
                                 .absolute()
                                 .bottom_0()
                                 .left_0()
-                                .right(px(8.))
+                                .right(px(12.))
                                 .h(px(22.))
                                 .bg(linear_gradient(
                                     180.,
@@ -588,7 +597,9 @@ impl Desktop {
                                 )),
                         )
                     })
-                    .child(typography::scrollbar(&self.complete.scroll, light)),
+                    .when(scrollable, |s| {
+                        s.child(typography::menu_scrollbar(&self.complete.scroll, light))
+                    }),
             )
         }
         Some(box_)

@@ -2103,6 +2103,8 @@ impl Desktop {
         let is_add = menu == Menu::Add;
         let light = self.prefs().light;
         let add_bg = if light { 0xffffff } else { 0x2e2d2e };
+        let add_inner_h = (max_h - 14.).max(40.);
+        let add_scrollable = is_add && total > max_h + 1.;
         let pop_border = if is_add {
             if light {
                 rgba(0x00000018)
@@ -2123,11 +2125,18 @@ impl Desktop {
             })
             .w(px(menu_w))
             .max_h(px(max_h))
+            .when(is_add, |popup| {
+                popup
+                    .overflow_hidden()
+                    .py(px(6.))
+                    .pl(px(6.))
+                    .pr(px(if add_scrollable { 2. } else { 6. }))
+            })
+            .when(!is_add, |popup| popup.p(px(5.)))
             .rounded(px(if is_add { 16. } else { 14. }))
             .border_1()
             .border_color(pop_border)
             .bg(rgb(if is_add { add_bg } else { c.pop }))
-            .p(px(if is_add { 6. } else { 5. }))
             .shadow_lg()
             .text_size(px(13.4))
             .text_color(rgb(c.fg))
@@ -2148,22 +2157,24 @@ impl Desktop {
                 cx.notify()
             }));
         if is_add {
-            let inner_h = (max_h - 12.).max(40.);
-            let show_fade =
-                self.menu_keys.scroll.max_offset().y + self.menu_keys.scroll.offset().y > px(4.)
-                    || total > max_h + 4.;
+            let show_fade = add_scrollable
+                && (self.menu_keys.scroll.max_offset().y + self.menu_keys.scroll.offset().y
+                    > px(4.)
+                    || self.menu_keys.scroll.max_offset().y <= px(0.5));
             popup = popup.child(
-                div()
+                col()
                     .relative()
                     .w_full()
+                    .when(add_scrollable, |s| s.h(px(add_inner_h)))
+                    .overflow_hidden()
                     .child(
                         col()
                             .id("add-menu-scroll")
                             .w_full()
-                            .max_h(px(inner_h))
+                            .when(add_scrollable, |s| s.h_full().pr(px(12.)))
+                            .when(!add_scrollable, |s| s.max_h(px(add_inner_h)))
                             .overflow_y_scroll()
                             .track_scroll(&self.menu_keys.scroll)
-                            .pr(px(6.))
                             .children(children),
                     )
                     .when(show_fade, |s| {
@@ -2172,8 +2183,8 @@ impl Desktop {
                                 .absolute()
                                 .bottom_0()
                                 .left_0()
-                                .right(px(8.))
-                                .h(px(24.))
+                                .right(px(12.))
+                                .h(px(22.))
                                 .bg(linear_gradient(
                                     180.,
                                     linear_color_stop(rgba(add_bg << 8), 0.),
@@ -2181,7 +2192,9 @@ impl Desktop {
                                 )),
                         )
                     })
-                    .child(typography::scrollbar(&self.menu_keys.scroll, light)),
+                    .when(add_scrollable, |s| {
+                        s.child(typography::menu_scrollbar(&self.menu_keys.scroll, light))
+                    }),
             );
         } else {
             popup = popup

@@ -1914,7 +1914,7 @@ impl Desktop {
             controls = controls.child(self.hud_indicator(cx));
         }
         controls = controls
-            .child(self.reasoning_button(&model, effort, z, cx))
+            .child(self.reasoning_button(&model, effort, z, w, cx))
             .when(!follow, |s| {
                 s.child(
                     button(
