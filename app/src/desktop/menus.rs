@@ -732,26 +732,6 @@ impl Desktop {
                 } else {
                     tr("Аккаунт").into()
                 });
-                let (online, can_toggle) = self.hud_proxy_state();
-                if can_toggle {
-                    let (status, action) = if online {
-                        (tr("Вкл"), tr("Выключить"))
-                    } else {
-                        (tr("Выкл"), tr("Включить"))
-                    };
-                    item!(
-                        if online { "check" } else { "globe" },
-                        format!("{} · {status}", tr("Прокси v2.2")),
-                        action,
-                        move |t, w, cx| t.toggle_hud_proxy(online, w, cx)
-                    );
-                } else {
-                    heading!(if online {
-                        tr("Прокси v2.2 · Вкл")
-                    } else {
-                        tr("Прокси v2.2 · подключение…")
-                    });
-                }
                 if self.session.signed_in {
                     item!("user-round", tr("Profile"), "", |t, w, cx| t.show_modal(
                         Modal::Profile,

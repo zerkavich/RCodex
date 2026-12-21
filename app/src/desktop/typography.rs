@@ -46,23 +46,29 @@ fn unescape_markdown_display(source: &str) -> String {
                 i += 1;
             }
             let token = &content[start..i];
-            let at_eol = i == bytes.len();
+            let at_eol = content[i..].trim().is_empty();
             let path_like = is_windows_path_token(token);
             let mut chars = token.char_indices().peekable();
             while let Some((pos, ch)) = chars.next() {
                 if ch == '\\' {
+                    let prev_was_backslash = token[..pos].ends_with('\\');
                     if let Some(&(next_pos, next)) = chars.peek() {
                         let always_unescape =
                             next == '`' || (!path_like && matches!(next, '*' | '<' | '>' | '|'));
                         let md_punct = !path_like
                             && matches!(next, '_' | '[' | ']' | '(' | ')' | '#' | '~' | '-');
+                        let before_ellipsis = !path_like
+                            && !prev_was_backslash
+                            && (next == '…' || token[next_pos..].starts_with("..."));
                         if always_unescape || md_punct {
                             line.push(next);
-                            let _ = next_pos;
                             chars.next();
                             continue;
                         }
-                    } else if at_eol && !path_like && !token[..pos].ends_with('\\') {
+                        if before_ellipsis {
+                            continue;
+                        }
+                    } else if at_eol && !path_like && !prev_was_backslash {
                         // Trailing CommonMark hard line break backslash (e.g. `...отлично.\`).
                         continue;
                     }
@@ -187,8 +193,12 @@ mod tests {
             "...отлично.\n* *Ограничения по скорости:* *"
         );
         assert_eq!(readable_mentions("конец строки.\\").0, "конец строки.");
+        assert_eq!(readable_mentions("конец строки.\\   ").0, "конец строки.   ");
+        assert_eq!(readable_mentions("конец строки.\\…").0, "конец строки.…");
+        assert_eq!(readable_mentions("конец строки.\\...").0, "конец строки....");
         assert_eq!(readable_mentions(r"D:\CodexRust").0, r"D:\CodexRust");
         assert_eq!(readable_mentions(r"D:\CodexRust\").0, r"D:\CodexRust\");
+        assert_eq!(readable_mentions(r"D:\CodexRust\…").0, r"D:\CodexRust\…");
         assert_eq!(
             readable_mentions(r"D:\CodexRust\_meta\file[1].rs").0,
             r"D:\CodexRust\_meta\file[1].rs"

@@ -290,7 +290,7 @@ impl Desktop {
         let busy = t.active || chat.is_some_and(Chat::busy);
         let waiting = t.waiting || chat.is_some_and(|c| !c.requests.is_empty());
         let z = self.prefs().zoom;
-        let grp = SharedString::from(format!("history-{index}"));
+        let grp = SharedString::from(format!("history-{}", t.id));
         let title = t.title.clone();
         let hint = SharedString::from(format!("{}\n{}", title, t.cwd));
         let similar = self.repeated_titles.contains(&one_line(&title, 28));
@@ -301,8 +301,11 @@ impl Desktop {
         let pinned = self.prefs().pinned.contains(&t.id);
         let pin_id = t.id.clone();
         let archive_id = target;
+        let row_id = SharedString::from(format!("thread/{}", t.id));
+        let pin_el_id = SharedString::from(format!("thread-pin/{}", t.id));
+        let archive_el_id = SharedString::from(format!("thread-archive/{}", t.id));
 
-        let mut entry = tile(("thread", index), cx, move |t, w, cx| {
+        let mut entry = tile(row_id, cx, move |t, w, cx| {
             t.switch(id.clone(), w, cx)
         })
         .group(grp)
@@ -313,7 +316,7 @@ impl Desktop {
         .mb(px(1. * z))
         .rounded(px(10.))
         .pl(px(if indent { 32. } else { 8. }))
-        .pr(px(11.))
+        .pr(px(if is_hovered && can_manage { 5. } else { 11. }))
         .gap(px(5.))
         .when(selected, |s| {
             s.bg(c.chrome_selected()).text_color(rgb(c.fg))
@@ -342,7 +345,7 @@ impl Desktop {
                 cx.notify()
             }),
         )
-        .child(label(title).flex_1())
+        .child(label(title).flex_1().min_w_0().overflow_hidden())
         .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx));
         entry = self.ordered_row(entry, self.thread_group(t, indent), &t.id, &t.title, cx);
         if selected {
@@ -355,28 +358,12 @@ impl Desktop {
                 tr("Pin chat")
             };
             let actions = row()
-                .absolute()
-                .right(px(5.))
-                .top_0()
-                .bottom_0()
+                .flex_shrink_0()
                 .items_center()
                 .gap(px(2.))
-                .pl(px(10.))
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(rgba(0x00000000), 0.),
-                    linear_color_stop(
-                        if selected {
-                            c.chrome_selected()
-                        } else {
-                            c.chrome_hover()
-                        },
-                        0.38,
-                    ),
-                ))
-                .rounded_r(px(10.))
+                .pl(px(4.))
                 .child(
-                    tile(("thread-pin", index), cx, move |t, _, _| {
+                    tile(pin_el_id, cx, move |t, _, _| {
                         if t.session.prefs.pinned.contains(&pin_id) {
                             t.session.prefs.pinned.retain(|v| v != &pin_id);
                         } else {
@@ -396,7 +383,7 @@ impl Desktop {
                     .tooltip(move |w, cx| Tooltip::new(pin_tip).build(w, cx)),
                 )
                 .child(
-                    tile(("thread-archive", index), cx, move |t, w, cx| {
+                    tile(archive_el_id, cx, move |t, w, cx| {
                         t.target = archive_id.clone();
                         t.show_modal(Modal::ConfirmArchive, w, cx);
                     })

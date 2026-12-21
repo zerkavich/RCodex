@@ -405,17 +405,44 @@ impl Desktop {
                     .gap(px(4.))
                     .child(
                         row()
+                            .w_full()
+                            .min_h(px(22.))
+                            .items_center()
                             .justify_between()
-                            .child(format!(
-                                "{} {}K / {}K",
-                                tr("Контекст"),
-                                used / 1000,
-                                limit / 1000
-                            ))
+                            .gap(px(6.))
+                            .when(pinned, |s| {
+                                s.cursor(if dragging {
+                                    CursorStyle::ClosedHand
+                                } else {
+                                    CursorStyle::OpenHand
+                                })
+                                .rounded(px(6.))
+                                .hover(|h| h.bg(rgba(0xffffff0f)))
+                                .px(px(4.))
+                                .mx(px(-4.))
+                                .py(px(2.))
+                                .mt(px(-2.))
+                            })
+                            .child(
+                                row()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .when(pinned, |s| s.child(icon("grip-vertical", 12., c.muted)))
+                                    .child(format!(
+                                        "{} {}K / {}K",
+                                        tr("Контекст"),
+                                        used / 1000,
+                                        limit / 1000
+                                    )),
+                            )
                             .when(pinned, |s| {
                                 s.child(
                                     tile("hud-unpin", cx, |t, _, cx| t.hud_pin(cx))
                                         .size(px(18.))
+                                        .flex_shrink_0()
+                                        .cursor_pointer()
                                         .justify_center()
                                         .rounded(px(4.))
                                         .hover(|h| h.bg(rgba(0xffffff1a)))
@@ -452,7 +479,9 @@ impl Desktop {
                                 .bg(rgb(c.raised))
                                 .text_color(if online { rgb(0x86cfa0) } else { muted })
                                 .when(!can_toggle_proxy, |s| s.cursor_default().opacity(0.75))
-                                .when(can_toggle_proxy, |s| s.hover(|h| h.bg(rgba(0xffffff22))))
+                                .when(can_toggle_proxy, |s| {
+                                    s.cursor_pointer().hover(|h| h.bg(rgba(0xffffff22)))
+                                })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .tooltip(move |w, cx| Tooltip::new(proxy_tip).build(w, cx))
                                 .child(if online {
@@ -489,6 +518,7 @@ impl Desktop {
                         .rounded(px(3.))
                         .text_color(muted)
                         .text_size(px(10.))
+                        .cursor_pointer()
                         .hover(move |s| s.bg(rgba(0xffffff14)).text_color(rgb(c.fg)))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .tooltip(|w, cx| {

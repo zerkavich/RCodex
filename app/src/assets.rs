@@ -317,6 +317,9 @@ fn drawing(name: &str) -> Option<&'static str> {
         "pin-off" => {
             r#"<path d="M12 17v5M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89M2 2l20 20M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11" stroke-width="1.65"/>"#
         }
+        "grip-vertical" => {
+            r#"<circle cx="9" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.2" fill="currentColor" stroke="none"/>"#
+        }
         "bot" => {
             r#"<path d="M12 3v2.5M5.5 20.5c.8-3 3.2-4.5 6.5-4.5s5.7 1.5 6.5 4.5" stroke-width="1.65"/><rect x="6" y="5.5" width="12" height="8.5" rx="3" stroke-width="1.65"/><circle cx="9.8" cy="9.8" r="1.05" fill="currentColor" stroke="none"/><circle cx="14.2" cy="9.8" r="1.05" fill="currentColor" stroke="none"/>"#
         }
