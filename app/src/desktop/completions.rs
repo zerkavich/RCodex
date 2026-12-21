@@ -50,6 +50,7 @@ enum Pick {
     File(String),
     Mention(String, String),
     Agent(String),
+    Thread(String, String),
     AttachFiles,
     AttachAppshot(isize, String),
     ToggleGoal,
@@ -425,14 +426,15 @@ impl Desktop {
                 })
             }
 
-            // Section 4: Файлы и чаты
+            // Section 4: Файлы и чаты (matching files + past chat sessions like official Codex)
             let results = &self.session.matches;
+            let mut added_file_or_chat = false;
             if !q.is_empty()
                 && results.query == trigger.query
                 && results.root == self.chat().info.cwd
                 && !results.files.is_empty()
             {
-                for (rel, path) in results.files.iter().take(18) {
+                for (rel, path) in results.files.iter().take(12) {
                     items.push(Candidate {
                         section: "Файлы и чаты",
                         label: file_name(path),
@@ -443,9 +445,39 @@ impl Desktop {
                         plugin_icon: None,
                         appshot_icon: None,
                         pick: Pick::File(path.clone()),
-                    })
+                    });
+                    added_file_or_chat = true;
                 }
-            } else if q.is_empty() {
+            }
+            if !q.is_empty() {
+                for thread in self
+                    .session
+                    .threads
+                    .iter()
+                    .filter(|t| {
+                        t.id != self.session.active && !t.archived && matches(&t.title)
+                    })
+                    .take(10)
+                {
+                    let caption = thread.title.trim();
+                    if caption.is_empty() {
+                        continue;
+                    }
+                    items.push(Candidate {
+                        section: "Файлы и чаты",
+                        label: caption.to_owned(),
+                        detail: String::new(),
+                        right: String::new(),
+                        right_kbd: false,
+                        icon: Some(("message-circle", None)),
+                        plugin_icon: None,
+                        appshot_icon: None,
+                        pick: Pick::Thread(thread.id.clone(), caption.to_owned()),
+                    });
+                    added_file_or_chat = true;
+                }
+            }
+            if q.is_empty() && !added_file_or_chat {
                 items.push(Candidate {
                     section: "Файлы и чаты",
                     label: String::new(),
@@ -565,6 +597,13 @@ impl Desktop {
             }
             Pick::Agent(id) => {
                 self.insert_agent_mention(&id, w, cx);
+            }
+            Pick::Thread(id, title) => {
+                let path = format!("thread://{id}");
+                let items = &mut self.session.chat_mut().draft.skills;
+                if !items.iter().any(|x| x.1 == path) {
+                    items.push((title, path));
+                }
             }
             Pick::File(path) => self.attach(&[path.into()]),
             Pick::AttachFiles => self.picker(false, w, cx),

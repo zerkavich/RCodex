@@ -499,7 +499,7 @@ mod win {
         let (hwnd, title, exe_path, exe_stem) = state.found?;
         let name = friendly_app_name(&exe_stem, &title);
         let icon = extract_window_icon(hwnd, &exe_path, device_px);
-        let large_px = (device_px.saturating_mul(2)).clamp(32, 64);
+        let large_px = (device_px.saturating_mul(3)).clamp(48, 64);
         let large_icon = extract_window_icon(hwnd, &exe_path, large_px).or_else(|| icon.clone());
         Some(AppshotTarget {
             hwnd,
@@ -735,6 +735,180 @@ pub(super) fn file_shell_thumbnail(path: &str, max_px: u32) -> Option<Arc<Render
     thumb
 }
 
+#[derive(Clone)]
+pub(super) enum OfficePreview {
+    Image(Arc<RenderImage>),
+    Slide { title: String, lines: Vec<String> },
+    None,
+}
+
+fn extract_xml_text_nodes(xml: &str, tag: &str) -> Vec<String> {
+    let open = format!("<{tag}");
+    let close = format!("</{tag}>");
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(pos) = rest.find(&open) {
+        let after_open = &rest[pos + open.len()..];
+        let Some(gt) = after_open.find('>') else {
+            break;
+        };
+        if after_open[..gt].ends_with('/') {
+            rest = &after_open[gt + 1..];
+            continue;
+        }
+        let body = &after_open[gt + 1..];
+        let Some(end) = body.find(&close) else {
+            break;
+        };
+        let raw = body[..end]
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'");
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            out.push(trimmed.to_owned());
+        }
+        rest = &body[end + close.len()..];
+    }
+    out
+}
+
+fn decode_bgra_render_image(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let rgba = image::load_from_memory(bytes).ok()?.into_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut bgra = image::RgbaImage::new(w, h);
+    for (x, y, px) in rgba.enumerate_pixels() {
+        bgra.put_pixel(x, y, image::Rgba([px.0[2], px.0[1], px.0[0], px.0[3]]));
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(bgra)])))
+}
+
+fn run_tar_extract(archive: &str, args: &[&str]) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = std::process::Command::new("tar.exe")
+            .args(args)
+            .arg(archive)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        out.status.success().then_some(out.stdout)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (archive, args);
+        None
+    }
+}
+
+fn run_tar_extract_member(archive: &str, member: &str) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let out = std::process::Command::new("tar.exe")
+            .args(["-xOf", archive, member])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (archive, member);
+        None
+    }
+}
+
+fn load_office_preview(path: &str) -> OfficePreview {
+    let ext = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "pptx" | "docx" | "xlsx") {
+        return OfficePreview::None;
+    }
+    let Some(list_bytes) = run_tar_extract(path, &["-tf"]) else {
+        return OfficePreview::None;
+    };
+    let entries: Vec<String> = String::from_utf8_lossy(&list_bytes)
+        .lines()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .collect();
+    // 1) Embedded Office title/cover thumbnail (`docProps/thumbnail.jpeg` or `.png`)
+    if let Some(member) = entries.iter().find(|e| {
+        let low = e.to_ascii_lowercase();
+        low.starts_with("docprops/thumbnail.")
+            && (low.ends_with(".jpeg") || low.ends_with(".jpg") || low.ends_with(".png"))
+    }) && let Some(bytes) = run_tar_extract_member(path, member)
+        && let Some(img) = decode_bgra_render_image(&bytes)
+    {
+        return OfficePreview::Image(img);
+    }
+    // 2) First embedded slide/document cover image (`ppt/media/image*` or `word/media/image*`)
+    if let Some(member) = entries.iter().find(|e| {
+        let low = e.to_ascii_lowercase();
+        (low.starts_with("ppt/media/") || low.starts_with("word/media/"))
+            && (low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg"))
+    }) && let Some(bytes) = run_tar_extract_member(path, member)
+        && let Some(img) = decode_bgra_render_image(&bytes)
+    {
+        return OfficePreview::Image(img);
+    }
+    // 3) Real Slide 1 / Document Page 1 text from OOXML XML
+    let (xml_member, tag) = if ext == "pptx" {
+        ("ppt/slides/slide1.xml", "a:t")
+    } else if ext == "docx" {
+        ("word/document.xml", "w:t")
+    } else {
+        ("xl/sharedStrings.xml", "t")
+    };
+    if let Some(member) = entries
+        .iter()
+        .find(|e| e.eq_ignore_ascii_case(xml_member))
+        && let Some(bytes) = run_tar_extract_member(path, member)
+    {
+        let xml = String::from_utf8_lossy(&bytes);
+        let chunks = extract_xml_text_nodes(&xml, tag);
+        if !chunks.is_empty() {
+            let title = chunks[0].chars().take(48).collect();
+            let lines = chunks
+                .into_iter()
+                .skip(1)
+                .take(7)
+                .map(|s| s.chars().take(44).collect())
+                .collect();
+            return OfficePreview::Slide { title, lines };
+        }
+    }
+    OfficePreview::None
+}
+
+/// Cached real OOXML preview (`.pptx` title-slide thumbnail / cover photo / slide 1 text,
+/// `.docx` cover/paragraphs, `.xlsx` sheet strings).
+pub(super) fn file_office_preview(path: &str) -> OfficePreview {
+    static CACHE: LazyLock<Mutex<HashMap<String, OfficePreview>>> = LazyLock::new(Default::default);
+    {
+        let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = cache.get(path) {
+            return existing.clone();
+        }
+    }
+    let result = load_office_preview(path);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.insert(path.to_owned(), result.clone());
+    result
+}
+
 /// Cached miniature text/code preview lines for UTF-8 files (`.md`, `.cpp`, `.rs`, `.py`, etc.).
 pub(super) fn file_text_preview(path: &str) -> Option<Vec<String>> {
     type TextCache = Mutex<HashMap<String, Option<Vec<String>>>>;
@@ -795,7 +969,7 @@ fn read_preview_lines(path: &str) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::friendly_app_name;
+    use super::{extract_xml_text_nodes, friendly_app_name};
 
     #[test]
     fn maps_friendly_app_names_for_attach_menu() {
@@ -806,5 +980,10 @@ mod tests {
         );
         assert_eq!(friendly_app_name("Code", "menus.rs - Visual Studio Code"), "Visual Studio Code");
         assert_eq!(friendly_app_name("customapp", "Window"), "Customapp");
+        let xml = r#"<p:sld><a:t>Динамика твёрдого тела</a:t><a:t>Лекция 8 &amp; задачи</a:t></p:sld>"#;
+        assert_eq!(
+            extract_xml_text_nodes(xml, "a:t"),
+            vec!["Динамика твёрдого тела", "Лекция 8 & задачи"]
+        );
     }
 }

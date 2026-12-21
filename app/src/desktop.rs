@@ -620,6 +620,9 @@ pub struct Desktop {
     composer_footer_height: std::rc::Rc<std::cell::Cell<f32>>,
     composer_add_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     composer_access_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    composer_goal_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    composer_plan_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    editor_placeholder: &'static str,
     motion: animation::Motion,
     home: welcome::Mark,
     scope: palette::Scope,
@@ -782,6 +785,9 @@ impl Desktop {
             composer_footer_height: std::rc::Rc::new(std::cell::Cell::new(118.)),
             composer_add_bounds: Default::default(),
             composer_access_bounds: Default::default(),
+            composer_goal_bounds: Default::default(),
+            composer_plan_bounds: Default::default(),
+            editor_placeholder: tr("Поручите что угодно"),
             motion: Default::default(),
             home: Default::default(),
             scope: Default::default(),
@@ -1531,22 +1537,30 @@ impl Desktop {
         f32::from(self.chat_scroll.max_offset().y + self.chat_scroll.offset().y) < 45.
     }
     fn sync_editor(&mut self, w: &mut Win, cx: &mut Cx) {
+        let placeholder = if !self.chat().draft.skills.is_empty() {
+            ""
+        } else if self.session.is_new() && !self.chat().busy() {
+            tr("Поручите что угодно")
+        } else {
+            tr("Работайте с Codex")
+        };
         let key = (self.session.active.clone(), self.chat().draft_version);
         if key != self.pending_editor {
             self.pending_editor = key;
+            self.editor_placeholder = placeholder;
             let text = self.chat().draft.text.clone();
             let submit = self.prefs().enter_submits(&text);
-            let placeholder = tr(if self.session.is_new() && !self.chat().busy() {
-                "Поручите что угодно"
-            } else {
-                "Работайте с Codex"
-            });
             self.editor.update(cx, |s, c| {
                 let end = text.len();
                 s.set_placeholder(placeholder, w, c);
                 s.set_submit_on_enter(submit, c);
                 s.set_value(text, w, c);
                 s.set_selected_range(end..end, c)
+            })
+        } else if placeholder != self.editor_placeholder {
+            self.editor_placeholder = placeholder;
+            self.editor.update(cx, |s, c| {
+                s.set_placeholder(placeholder, w, c);
             })
         }
         self.update_revision(w, cx);

@@ -262,6 +262,96 @@ impl ChatSource {
     }
 }
 
+fn syntax_line_color(line: &str, ext: &str, light: bool) -> (u32, FontWeight) {
+    let trimmed = line.trim_start();
+    if ext == "md" || ext == "markdown" {
+        if trimmed.starts_with('#') {
+            return (if light { 0x111113 } else { 0xf4f4f5 }, FontWeight::SEMIBOLD);
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with('`') {
+            return (if light { 0x059669 } else { 0x34d399 }, FontWeight::NORMAL);
+        }
+        if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+            return (if light { 0x2563eb } else { 0x93c5fd }, FontWeight::NORMAL);
+        }
+        return (if light { 0x3f3f46 } else { 0xb4b4b8 }, FontWeight::NORMAL);
+    }
+    if trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') || (trimmed.starts_with('#') && matches!(ext, "py" | "sh" | "ps1" | "toml" | "yaml" | "yml")) {
+        return (if light { 0x15803d } else { 0x6a9955 }, FontWeight::NORMAL);
+    }
+    if trimmed.starts_with("#include")
+        || trimmed.starts_with("#define")
+        || trimmed.starts_with("#pragma")
+        || trimmed.starts_with("fn ")
+        || trimmed.starts_with("pub ")
+        || trimmed.starts_with("struct ")
+        || trimmed.starts_with("enum ")
+        || trimmed.starts_with("impl ")
+        || trimmed.starts_with("use ")
+        || trimmed.starts_with("def ")
+        || trimmed.starts_with("class ")
+        || trimmed.starts_with("import ")
+        || trimmed.starts_with("export ")
+        || trimmed.starts_with("const ")
+        || trimmed.starts_with("int ")
+        || trimmed.starts_with("void ")
+        || trimmed.starts_with("template")
+        || trimmed.starts_with("namespace ")
+    {
+        return (if light { 0x1d4ed8 } else { 0x7dcfff }, FontWeight::MEDIUM);
+    }
+    if matches!(ext, "json" | "toml" | "yaml" | "yml") && (trimmed.contains(':') || trimmed.contains('=')) {
+        return (if light { 0xb45309 } else { 0xe5c07b }, FontWeight::NORMAL);
+    }
+    if trimmed.contains('"') || trimmed.contains('\'') {
+        return (if light { 0x9a3412 } else { 0xce9178 }, FontWeight::NORMAL);
+    }
+    (if light { 0x27272a } else { 0xd4d4d8 }, FontWeight::NORMAL)
+}
+
+fn fade_backdrop_overlay(fade_bg: u32) -> Div {
+    // Dual-stage smooth vignette matching official Codex `maskImage`:
+    // transparent top -> soft mid-ramp -> 100% solid composer backdrop at bottom (zero hard edge).
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(px(74.))
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(rgba(fade_bg << 8), 0.),
+                    linear_color_stop(rgba((fade_bg << 8) | 0xc8), 1.),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(px(36.))
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(rgba(fade_bg << 8), 0.),
+                    linear_color_stop(rgba((fade_bg << 8) | 0xff), 1.),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .h(px(3.))
+                .bg(rgb(fade_bg)),
+        )
+}
+
 impl Desktop {
     pub(super) fn source_chat(&self, src: ChatSource) -> &Chat {
         match src {
@@ -1725,19 +1815,20 @@ impl Desktop {
         if !chat.draft.files.is_empty() {
             let fade_bg = c.compose;
             let page_bg = if light { 0xffffff } else { 0x161618 };
-            let page_bd = rgba(if light { 0x00000018 } else { 0xffffff18 });
+            let page_bd = rgba(if light { 0x00000014 } else { 0xffffff14 });
             let mono_font = self.prefs().fonts.mono();
             let mut files = row()
                 .id("draft-files")
                 .w_full()
                 .justify_start()
                 .items_end()
-                .gap(px(12.))
+                .gap(px(14.))
                 .overflow_x_scroll()
                 .flex_shrink_0()
-                .px(px(6.))
-                .pt(px(4.))
-                .pb(px(10.));
+                .pl(px(10.))
+                .pr(px(8.))
+                .pt(px(6.))
+                .pb(px(12.));
             for (i, raw_path) in chat.draft.files.iter().enumerate() {
                 let path = raw_path.clone();
                 let remove = raw_path.clone();
@@ -1765,33 +1856,21 @@ impl Desktop {
                 .hover(|s| s.bg(rgba(0x000000f0)))
                 .child(icon("x", 10.5, 0xffffff));
 
-                let fade_overlay = div()
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(62.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(rgba(fade_bg << 8), 0.),
-                        linear_color_stop(rgba((fade_bg << 8) | 0xff), 1.),
-                    ));
-
                 if let Some((app_name, app_icon)) = self.attached_appshots.get(raw_path) {
                     // Official Codex Appshot card (`function w` in webview.asar):
-                    // 192x108 preview fading smoothly into c.compose + floating 24px centered app icon + centered name
+                    // 192x102 screenshot fading softly to c.compose + unclipped 28px centered app icon + centered bold name
                     let floating_icon = if let Some(rendered) = app_icon.clone() {
                         gpui::img(rendered)
-                            .size(px(24.))
-                            .rounded(px(5.))
+                            .size(px(28.))
+                            .object_fit(ObjectFit::Contain)
                             .into_any_element()
                     } else {
                         row()
-                            .size(px(24.))
+                            .size(px(26.))
                             .rounded(px(6.))
                             .bg(rgb(c.raised))
                             .justify_center()
-                            .child(icon("monitor", 15., c.fg))
+                            .child(icon("monitor", 16., c.fg))
                             .into_any_element()
                     };
                     let card = tile(("attachment", i), cx, move |t, w, cx| {
@@ -1810,12 +1889,12 @@ impl Desktop {
                         div()
                             .relative()
                             .w(px(192.))
-                            .h(px(108.))
+                            .h(px(110.))
                             .child(
                                 div()
                                     .w(px(192.))
-                                    .h(px(96.))
-                                    .rounded(px(8.))
+                                    .h(px(100.))
+                                    .rounded_t(px(7.))
                                     .overflow_hidden()
                                     .bg(rgb(page_bg))
                                     .child(
@@ -1823,7 +1902,7 @@ impl Desktop {
                                             .size_full()
                                             .object_fit(ObjectFit::Cover),
                                     )
-                                    .child(fade_overlay),
+                                    .child(fade_backdrop_overlay(fade_bg)),
                             )
                             .child(
                                 row()
@@ -1837,12 +1916,12 @@ impl Desktop {
                     )
                     .child(
                         label(app_name.clone())
-                            .mt(px(4.))
+                            .mt(px(5.))
                             .w_full()
                             .text_center()
                             .text_size(px(13.))
                             .line_height(px(17.))
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(c.fg)),
                     )
                     .child(remove_btn);
@@ -1855,18 +1934,18 @@ impl Desktop {
                     let caption = preview_caption(raw_path).unwrap_or_else(|| file_name(raw_path));
                     let badge_el = if is_sketch {
                         row()
-                            .size(px(24.))
-                            .rounded(px(6.))
-                            .bg(rgba(0x14b8852c))
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .bg(rgba(0x14b88530))
                             .justify_center()
-                            .child(icon("sketch-squiggle", 15., 0x14b885))
+                            .child(icon("sketch-squiggle", 16., 0x14b885))
                     } else {
                         row()
-                            .size(px(24.))
-                            .rounded(px(6.))
-                            .bg(rgba(if light { 0x00000018 } else { 0xffffff22 }))
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .bg(rgba(if light { 0x0000001c } else { 0xffffff24 }))
                             .justify_center()
-                            .child(icon("image", 14., c.fg))
+                            .child(icon("image", 15., c.fg))
                     };
                     let card = tile(("attachment", i), cx, move |t, w, cx| {
                         t.show_gallery(vec![picture::Picture::Local(path.clone())], 0, w, cx)
@@ -1884,12 +1963,12 @@ impl Desktop {
                         div()
                             .relative()
                             .w(px(164.))
-                            .h(px(108.))
+                            .h(px(110.))
                             .child(
                                 div()
                                     .w(px(164.))
-                                    .h(px(96.))
-                                    .rounded(px(8.))
+                                    .h(px(100.))
+                                    .rounded_t(px(7.))
                                     .overflow_hidden()
                                     .bg(rgb(page_bg))
                                     .child(
@@ -1897,7 +1976,7 @@ impl Desktop {
                                             .size_full()
                                             .object_fit(ObjectFit::Cover),
                                     )
-                                    .child(fade_overlay),
+                                    .child(fade_backdrop_overlay(fade_bg)),
                             )
                             .child(
                                 row()
@@ -1911,7 +1990,7 @@ impl Desktop {
                     )
                     .child(
                         label(caption)
-                            .mt(px(4.))
+                            .mt(px(5.))
                             .w_full()
                             .text_center()
                             .text_size(px(12.5))
@@ -1922,12 +2001,26 @@ impl Desktop {
                     .child(remove_btn);
                     files = files.child(card);
                 } else {
-                    // Universal file preview card: real Windows Shell thumbnail (.pptx/.pdf/.docx)
-                    // OR real live UTF-8 code/markdown mini-page (.md/.cpp/.rs/.py/.json/...)
-                    // OR crisp miniature document wireframe, styled identically to the Appshot fade card.
+                    // Universal file preview card:
+                    // 1) Real Windows Shell thumbnail (.pdf/.pptx/.docx/etc.)
+                    // 2) Real OOXML embedded title-slide thumbnail / cover image / Slide 1 text (.pptx/.docx/.xlsx)
+                    // 3) Real syntax-tinted code/markdown mini-page (.cpp/.rs/.py/.md/.json/.toml/etc.)
+                    // 4) Sleek mini-document wireframe fallback
                     let (badge_tag, badge_sym, fg_hex, bg_rgba) = file_badge_style(raw_path, light);
-                    let shell_thumb = appshot::file_shell_thumbnail(raw_path, 240);
-                    let text_lines = if shell_thumb.is_none() {
+                    let ext_low = Path::new(raw_path)
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or_default()
+                        .to_ascii_lowercase();
+                    let shell_thumb = appshot::file_shell_thumbnail(raw_path, 256);
+                    let office_prev = if shell_thumb.is_none() {
+                        appshot::file_office_preview(raw_path)
+                    } else {
+                        appshot::OfficePreview::None
+                    };
+                    let text_lines = if shell_thumb.is_none()
+                        && matches!(office_prev, appshot::OfficePreview::None)
+                    {
                         appshot::file_text_preview(raw_path)
                     } else {
                         None
@@ -1937,14 +2030,59 @@ impl Desktop {
                             .size_full()
                             .object_fit(ObjectFit::Cover)
                             .into_any_element()
+                    } else if let appshot::OfficePreview::Image(thumb) = office_prev {
+                        img(thumb)
+                            .size_full()
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element()
+                    } else if let appshot::OfficePreview::Slide { title, lines } = office_prev {
+                        let mut slide = col()
+                            .size_full()
+                            .p(px(9.))
+                            .gap(px(4.))
+                            .overflow_hidden()
+                            .bg(rgb(page_bg))
+                            .child(
+                                div()
+                                    .w(px(28.))
+                                    .h(px(3.))
+                                    .rounded_full()
+                                    .bg(rgb(fg_hex)),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_size(px(10.))
+                                    .line_height(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(rgb(c.fg))
+                                    .child(title),
+                            );
+                        for ln in lines.into_iter().take(5) {
+                            slide = slide.child(
+                                div()
+                                    .w_full()
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .text_size(px(8.5))
+                                    .line_height(px(11.))
+                                    .text_color(rgb(c.subtle))
+                                    .child(ln),
+                            );
+                        }
+                        slide.into_any_element()
                     } else if let Some(lines) = text_lines {
                         let mut page = col()
                             .size_full()
-                            .p(px(7.))
+                            .px(px(8.))
+                            .py(px(7.))
                             .gap(px(1.5))
                             .overflow_hidden()
                             .bg(rgb(page_bg));
                         for ln in lines {
+                            let (col_hex, weight) = syntax_line_color(&ln, &ext_low, light);
                             page = page.child(
                                 div()
                                     .w_full()
@@ -1953,22 +2091,23 @@ impl Desktop {
                                     .font_family(mono_font.clone())
                                     .text_size(px(8.5))
                                     .line_height(px(10.5))
-                                    .text_color(rgb(c.subtle))
+                                    .font_weight(weight)
+                                    .text_color(rgb(col_hex))
                                     .child(ln),
                             );
                         }
                         page.into_any_element()
                     } else {
                         let line_col = rgba(if light { 0x00000014 } else { 0xffffff16 });
-                        let accent_col = rgba((fg_hex << 8) | 0x44);
+                        let accent_col = rgba((fg_hex << 8) | 0x55);
                         col()
                             .size_full()
                             .p(px(10.))
                             .gap(px(5.))
                             .bg(rgb(page_bg))
-                            .child(div().w(px(52.)).h(px(5.)).rounded_full().bg(accent_col))
+                            .child(div().w(px(56.)).h(px(5.)).rounded_full().bg(accent_col))
                             .child(div().w_full().h(px(4.)).rounded_full().bg(line_col))
-                            .child(div().w(px(116.)).h(px(4.)).rounded_full().bg(line_col))
+                            .child(div().w(px(118.)).h(px(4.)).rounded_full().bg(line_col))
                             .child(div().w(px(94.)).h(px(4.)).rounded_full().bg(line_col))
                             .child(div().w(px(124.)).h(px(4.)).rounded_full().bg(line_col))
                             .into_any_element()
@@ -1976,11 +2115,11 @@ impl Desktop {
                     let floating_badge = row()
                         .h(px(24.))
                         .min_w(px(24.))
-                        .px(px(if badge_tag.is_some() { 6. } else { 0. }))
+                        .px(px(if badge_tag.is_some() { 6.5 } else { 0. }))
                         .rounded(px(6.))
                         .bg(rgba(bg_rgba))
                         .border_1()
-                        .border_color(rgba((fg_hex << 8) | 0x40))
+                        .border_color(rgba((fg_hex << 8) | 0x50))
                         .justify_center()
                         .child(if let Some(tag) = badge_tag {
                             div()
@@ -1990,7 +2129,7 @@ impl Desktop {
                                 .child(tag)
                                 .into_any_element()
                         } else {
-                            icon(badge_sym, 14.5, fg_hex).into_any_element()
+                            icon(badge_sym, 15., fg_hex).into_any_element()
                         });
                     let card = tile(("attachment", i), cx, move |t, _, _| {
                         t.target = path.clone();
@@ -1999,7 +2138,7 @@ impl Desktop {
                     .flex_col()
                     .items_center()
                     .flex_shrink_0()
-                    .w(px(156.))
+                    .w(px(164.))
                     .relative()
                     .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
                         t.motion.set_hover(hcb.clone(), *inside);
@@ -2008,19 +2147,21 @@ impl Desktop {
                     .child(
                         div()
                             .relative()
-                            .w(px(156.))
-                            .h(px(108.))
+                            .w(px(164.))
+                            .h(px(110.))
                             .child(
                                 div()
-                                    .w(px(156.))
-                                    .h(px(96.))
-                                    .rounded(px(8.))
+                                    .w(px(164.))
+                                    .h(px(100.))
+                                    .rounded_t(px(7.))
                                     .overflow_hidden()
-                                    .border_1()
+                                    .border_t_1()
+                                    .border_l_1()
+                                    .border_r_1()
                                     .border_color(page_bd)
                                     .bg(rgb(page_bg))
                                     .child(preview_body)
-                                    .child(fade_overlay),
+                                    .child(fade_backdrop_overlay(fade_bg)),
                             )
                             .child(
                                 row()
@@ -2034,7 +2175,7 @@ impl Desktop {
                     )
                     .child(
                         label(file_name(raw_path))
-                            .mt(px(4.))
+                            .mt(px(5.))
                             .w_full()
                             .text_center()
                             .text_size(px(12.5))
@@ -2157,8 +2298,27 @@ impl Desktop {
                             .text_color(rgb(txt_color))
                             .child(display),
                     )
+                } else if path.starts_with("thread://") {
+                    let thr_color = if light { 0x0285ff } else { 0x339cff };
+                    tile(("skill", i), cx, move |t, _, _| {
+                        t.session.chat_mut().draft.skills.remove(i);
+                    })
+                    .flex_shrink_0()
+                    .h(px(token_h))
+                    .max_w(px(260.))
+                    .px(px(3.))
+                    .gap(px(5.))
+                    .rounded(px(6.))
+                    .hover(move |s| s.bg(token_hover))
+                    .child(icon("message-circle", 15., thr_color))
+                    .child(
+                        label(name.clone())
+                            .text_size(px(14. * z))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(thr_color)),
+                    )
                 } else {
-                    let skill_color = if light { 0x7c3aed } else { 0xa78bfa };
+                    let skill_color = if light { 0x0285ff } else { 0x339cff };
                     let nice = self
                         .session
                         .extensions
@@ -2173,10 +2333,10 @@ impl Desktop {
                     .flex_shrink_0()
                     .h(px(token_h))
                     .px(px(3.))
-                    .gap(px(4.))
+                    .gap(px(5.))
                     .rounded(px(6.))
                     .hover(move |s| s.bg(token_hover))
-                    .child(icon("skill-cube", 14.5, skill_color))
+                    .child(icon("skill-cube", 15., skill_color))
                     .child(
                         div()
                             .whitespace_nowrap()
@@ -2348,13 +2508,43 @@ impl Desktop {
                     .bg(rgba(if light { 0x0000001a } else { 0xffffff1c })),
             );
         }
+        let tip_bg = if light { 0xffffff } else { 0x1f1f21 };
+        let tip_bd = rgba(if light { 0x00000018 } else { 0xffffff1c });
         if goal_active {
             let gkey = SharedString::from("composer-goal-pill");
             let gcb = gkey.clone();
             let g_hov = self.motion.hover_progress(&gkey);
             let g_bg = animation::fade_rgba(rgb(add_fill), g_hov);
+            let g_bounds = self.composer_goal_bounds.clone();
+            let g_tip = (g_hov > 0.08)
+                .then(|| self.composer_goal_bounds.get())
+                .flatten()
+                .map(|b| {
+                    deferred(
+                        anchored()
+                            .anchor(Anchor::BottomCenter)
+                            .position(point(b.center().x, b.top() - px(6.)))
+                            .snap_to_window_with_margin(px(8.))
+                            .child(
+                                div()
+                                    .opacity(g_hov)
+                                    .rounded_full()
+                                    .bg(rgb(tip_bg))
+                                    .border_1()
+                                    .border_color(tip_bd)
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .shadow_md()
+                                    .whitespace_nowrap()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(c.fg))
+                                    .child(tr("Четкая цель")),
+                            ),
+                    )
+                });
             controls = controls.child(
                 tile("exit-goal", cx, |t, w, cx| t.toggle_goal_mode(w, cx))
+                    .relative()
                     .h(px(26.))
                     .px(px(8.))
                     .rounded_full()
@@ -2367,6 +2557,13 @@ impl Desktop {
                         t.motion.set_hover(gcb.clone(), *inside);
                         cx.notify();
                     }))
+                    .child(
+                        canvas(|_, _, _| (), move |bounds, _, _, _| g_bounds.set(Some(bounds)))
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                    )
                     .child(icon(
                         if g_hov > 0.15 {
                             "circle-x-filled"
@@ -2377,7 +2574,7 @@ impl Desktop {
                         if g_hov > 0.15 { c.subtle } else { c.muted },
                     ))
                     .child(tr("Цель"))
-                    .tooltip(|w, cx| Tooltip::new(tr("Четкая цель")).build(w, cx)),
+                    .children(g_tip),
             );
         }
         if plan_active {
@@ -2385,8 +2582,36 @@ impl Desktop {
             let pcb = pkey.clone();
             let p_hov = self.motion.hover_progress(&pkey);
             let p_bg = animation::fade_rgba(rgb(add_fill), p_hov);
+            let p_bounds = self.composer_plan_bounds.clone();
+            let p_tip = (p_hov > 0.08)
+                .then(|| self.composer_plan_bounds.get())
+                .flatten()
+                .map(|b| {
+                    deferred(
+                        anchored()
+                            .anchor(Anchor::BottomCenter)
+                            .position(point(b.center().x, b.top() - px(6.)))
+                            .snap_to_window_with_margin(px(8.))
+                            .child(
+                                div()
+                                    .opacity(p_hov)
+                                    .rounded_full()
+                                    .bg(rgb(tip_bg))
+                                    .border_1()
+                                    .border_color(tip_bd)
+                                    .px(px(10.))
+                                    .py(px(4.))
+                                    .shadow_md()
+                                    .whitespace_nowrap()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(c.fg))
+                                    .child(tr("Выключить режим «План»")),
+                            ),
+                    )
+                });
             controls = controls.child(
                 tile("exit-planning", cx, |t, w, cx| t.toggle_planning(w, cx))
+                    .relative()
                     .h(px(26.))
                     .px(px(8.))
                     .rounded_full()
@@ -2399,6 +2624,13 @@ impl Desktop {
                         t.motion.set_hover(pcb.clone(), *inside);
                         cx.notify();
                     }))
+                    .child(
+                        canvas(|_, _, _| (), move |bounds, _, _, _| p_bounds.set(Some(bounds)))
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                    )
                     .child(icon(
                         if p_hov > 0.15 {
                             "circle-x-filled"
@@ -2409,7 +2641,7 @@ impl Desktop {
                         if p_hov > 0.15 { c.subtle } else { c.muted },
                     ))
                     .child(tr("План"))
-                    .tooltip(|w, cx| Tooltip::new(tr("Выключить режим «План»")).build(w, cx)),
+                    .children(p_tip),
             );
         }
         controls = controls

@@ -1161,6 +1161,7 @@ impl Draft {
             }
         }
         let mut mention_prefixes = Vec::new();
+        let mut thread_refs = Vec::new();
         for (name, path) in &self.skills {
             if path.starts_with("mcp://") || path.starts_with("agent://") {
                 let tok = format!("@{name}");
@@ -1169,6 +1170,8 @@ impl Draft {
                 {
                     mention_prefixes.push(tok);
                 }
+            } else if let Some(tid) = path.strip_prefix("thread://") {
+                thread_refs.push(format!("Referenced chat \"{name}\" (codex://threads/{tid})"));
             }
         }
         if !mention_prefixes.is_empty() {
@@ -1179,11 +1182,21 @@ impl Draft {
                 text = format!("{prefix} {text}");
             }
         }
+        for tref in thread_refs {
+            if text.is_empty() {
+                text = tref;
+            } else {
+                text.push_str(&format!("\n\n{tref}"));
+            }
+        }
         if !text.is_empty() {
             content.insert(0, json!({"type":"text","text":text,"text_elements":[]}))
         }
         for (name, path) in &self.skills {
-            if path.starts_with("mcp://") || path.starts_with("agent://") {
+            if path.starts_with("mcp://")
+                || path.starts_with("agent://")
+                || path.starts_with("thread://")
+            {
                 continue;
             }
             let kind = if path.starts_with("app://") || path.starts_with("plugin://") {
@@ -1658,6 +1671,7 @@ mod draft_tests {
                 ("Browser".into(), "plugin://browser@openai-bundled".into()),
                 ("context-mode".into(), "mcp://context-mode".into()),
                 ("junior".into(), "agent://junior".into()),
+                ("Полировать UI".into(), "thread://thr_42".into()),
                 ("humanizer-ru".into(), r"D:\skills\humanizer-ru\SKILL.md".into()),
             ],
         };
@@ -1665,7 +1679,10 @@ mod draft_tests {
         let items = arr.as_array().unwrap();
         assert_eq!(items.len(), 3);
         assert_eq!(items[0]["type"], "text");
-        assert_eq!(items[0]["text"], "@context-mode @junior check layout");
+        assert_eq!(
+            items[0]["text"],
+            "@context-mode @junior check layout\n\nReferenced chat \"Полировать UI\" (codex://threads/thr_42)"
+        );
         assert_eq!(items[1]["type"], "mention");
         assert_eq!(items[1]["path"], "plugin://browser@openai-bundled");
         assert_eq!(items[2]["type"], "skill");
