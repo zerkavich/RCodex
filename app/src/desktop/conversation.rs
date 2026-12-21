@@ -1336,8 +1336,41 @@ impl Desktop {
                 } else {
                     text_el.into_any_element()
                 };
+                let bubble_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>> =
+                    std::rc::Rc::new(std::cell::Cell::new(None));
                 let mut shown = col().gap(px(7.)).child(text_wrap);
                 if excerpt.is_some() {
+                    let click_bounds = bubble_bounds.clone();
+                    let chevron = icon("chevron-down", 13., c.muted);
+                    let chevron = if let Some((seq, target_open)) = bubble_anim {
+                        let chev_id =
+                            SharedString::from(format!("user-chev/{motion_key}/{seq}"));
+                        chevron
+                            .with_animation(
+                                chev_id,
+                                Animation::new(Duration::from_millis(240))
+                                    .with_easing(|t| 1. - (1. - t).powi(3)),
+                                move |el, delta| {
+                                    let deg = if target_open {
+                                        180. * delta
+                                    } else {
+                                        180. * (1. - delta)
+                                    };
+                                    el.with_transformation(Transformation::rotate(radians(
+                                        deg.to_radians(),
+                                    )))
+                                },
+                            )
+                            .into_any_element()
+                    } else if expanded {
+                        chevron
+                            .with_transformation(Transformation::rotate(radians(
+                                std::f32::consts::PI,
+                            )))
+                            .into_any_element()
+                    } else {
+                        chevron.into_any_element()
+                    };
                     shown = shown.child(
                         tile(("show-user", id_ix), cx, move |t, _, _| {
                             let was_open = t.source_chat_mut(src).expanded.contains(&key);
@@ -1348,6 +1381,41 @@ impl Desktop {
                                 expanded_set.insert(key.clone());
                             }
                             t.motion.toggle_user_bubble(&motion_key, was_open);
+                            if was_open
+                                && let Some(bb) = click_bounds.get()
+                            {
+                                match src {
+                                    ChatSource::Main => {
+                                        let vb = t.chat_scroll.bounds();
+                                        if bb.top() < vb.top() {
+                                            let above = f32::from(vb.top() - bb.top());
+                                            let cur_pos = -f32::from(t.chat_scroll.offset().y);
+                                            let target_pos = (cur_pos - (above + 14.)).max(0.);
+                                            t.session.chat_mut().auto_scroll = false;
+                                            t.motion.chat_wheel.scroll_to_pos(
+                                                &t.chat_scroll,
+                                                target_pos,
+                                                t.motion.reduced,
+                                            );
+                                        }
+                                    }
+                                    ChatSource::Subagent => {
+                                        let vb = t.side.scroll.bounds();
+                                        if bb.top() < vb.top() {
+                                            let above = f32::from(vb.top() - bb.top());
+                                            let max_y =
+                                                f32::from(t.side.scroll.max_offset().y).max(0.);
+                                            let cur_pos = -f32::from(t.side.scroll.offset().y);
+                                            let target_pos =
+                                                (cur_pos - (above + 14.)).clamp(0., max_y);
+                                            t.side.scroll.set_offset(point(
+                                                t.side.scroll.offset().x,
+                                                px(-target_pos),
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
                         })
                         .self_start()
                         .text_size(px(13. * z))
@@ -1360,19 +1428,12 @@ impl Desktop {
                         } else {
                             tr("Show more")
                         })
-                        .child(icon(
-                            if expanded {
-                                "chevron-up"
-                            } else {
-                                "chevron-down"
-                            },
-                            13.,
-                            c.muted,
-                        )),
+                        .child(chevron),
                     )
                 }
                 inner = inner.items_end().child(
                     div()
+                        .relative()
                         .bg(rgb(bubble_bg))
                         .text_color(rgb(if long { c.fg } else { 0xe8e9ec }))
                         .px(px(16.))
@@ -1381,6 +1442,15 @@ impl Desktop {
                         .rounded(px(20.))
                         .max_w(px(width * 0.70))
                         .min_w(px(24.))
+                        .when(long, |s| {
+                            s.child(
+                                canvas(|_, _, _| (), move |b, _, _, _| bubble_bounds.set(Some(b)))
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .size_full(),
+                            )
+                        })
                         .child(shown),
                 )
             }

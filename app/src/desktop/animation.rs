@@ -145,6 +145,26 @@ impl SmoothScroll {
         self.target_pos.map(|pos| -pos)
     }
 
+    pub(super) fn scroll_to_pos(&mut self, handle: &ScrollHandle, target_pos: f32, reduced: bool) {
+        let max_y = f32::from(handle.max_offset().y).max(0.);
+        let target = target_pos.clamp(0., max_y);
+        if reduced || max_y <= 0.5 {
+            let clamped_y = -target;
+            if (f32::from(handle.offset().y) - clamped_y).abs() >= SCROLL_EPS {
+                handle.set_offset(point(handle.offset().x, px(clamped_y)));
+            }
+            self.cancel();
+            return;
+        }
+        let cur = (-f32::from(handle.offset().y)).clamp(0., max_y);
+        if (target - cur).abs() < SCROLL_EPS {
+            self.cancel();
+            return;
+        }
+        self.target_pos = Some(target);
+        self.last_step = Some(Instant::now());
+    }
+
     fn advance_pos(current: f32, target: f32, max_y: f32, dt: f32, reduced: bool) -> (f32, bool) {
         let max_y = max_y.max(0.);
         let cur = current.clamp(0., max_y);
@@ -353,11 +373,6 @@ impl Motion {
             .get(key)
             .map(|item| item.1)
             .unwrap_or(if open { 1. } else { 0. })
-    }
-    pub(super) fn ui_disclosure_moving(&self, key: &str) -> bool {
-        self.ui_disclosures
-            .get(key)
-            .is_some_and(|item| item.0.moving())
     }
     pub(super) fn toggle_user_bubble(&mut self, key: &str, was_open: bool) {
         let next_gen = self

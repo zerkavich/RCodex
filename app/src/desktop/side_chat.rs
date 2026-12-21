@@ -6,7 +6,7 @@ use gpui_component::Sizable;
 pub(super) struct SidePane {
     pub slot: String,
     pub input: Entity<TextareaState>,
-    scroll: ScrollHandle,
+    pub(super) scroll: ScrollHandle,
     tabs: ScrollHandle,
     revision: u64,
     loaded: u64,

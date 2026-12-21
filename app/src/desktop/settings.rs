@@ -1080,7 +1080,31 @@ impl Desktop {
                                     .text_color(rgb(c.fg)),
                             )
                             .child(savings_line(tr("Сегодня:"), day_sav, snap.today.images))
-                            .child(savings_line(tr("Сессия:"), ses_sav, snap.session.images)),
+                            .child(savings_line(tr("Сессия:"), ses_sav, snap.session.images))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex_shrink_0()
+                                    .pt(px(2.))
+                                    .child(
+                                        label(format!(
+                                            "{} {} {} · {}: {}  ·  {} {} {} · {}: {}",
+                                            tr("Сегодня:"),
+                                            tr("Запись в кэш"),
+                                            crate::hud::format_tokens(snap.today.cache_write),
+                                            crate::hud::IMAGE_MODEL_SLUG,
+                                            snap.today.images,
+                                            tr("Сессия:"),
+                                            tr("Запись в кэш"),
+                                            crate::hud::format_tokens(snap.session.cache_write),
+                                            crate::hud::IMAGE_MODEL_SLUG,
+                                            snap.session.images,
+                                        ))
+                                        .text_size(px(11.5))
+                                        .line_height(px(16.))
+                                        .text_color(rgb(c.muted)),
+                                    ),
+                            ),
                     );
 
                     // Unified compact pricing table (`Модель | Ввод $ | Выход $ | Чтение кэша $ | Запись в кэш $`)
@@ -1114,10 +1138,17 @@ impl Desktop {
                                 .child(tr("Запись в кэш $")),
                         );
 
+                    let diff_accent = if self.prefs().light {
+                        0x004f99
+                    } else {
+                        0x99ceff
+                    };
                     let model_rows = slugs.into_iter().enumerate().map(|(idx, slug)| {
                         let is_sel = slug == selected_slug;
                         let is_ovr = pricing.overrides.contains_key(&slug);
                         let rates = pricing.rates_for(&slug);
+                        let [in_diff, out_diff, read_diff, write_diff] =
+                            pricing.rates_diff(&slug);
                         let fmt = |val: Option<f64>| {
                             val.map(crate::hud::format_rate)
                                 .unwrap_or_else(|| "—".to_owned())
@@ -1161,6 +1192,7 @@ impl Desktop {
                                 .w(px(76.))
                                 .flex_shrink_0()
                                 .text_right()
+                                .when(in_diff, |s| s.text_color(rgb(diff_accent)))
                                 .child(fmt(rates.map(|r| r.input))),
                         )
                         .child(
@@ -1168,6 +1200,7 @@ impl Desktop {
                                 .w(px(76.))
                                 .flex_shrink_0()
                                 .text_right()
+                                .when(out_diff, |s| s.text_color(rgb(diff_accent)))
                                 .child(fmt(rates.map(|r| r.output))),
                         )
                         .child(
@@ -1175,6 +1208,7 @@ impl Desktop {
                                 .w(px(100.))
                                 .flex_shrink_0()
                                 .text_right()
+                                .when(read_diff, |s| s.text_color(rgb(diff_accent)))
                                 .child(fmt(rates.map(|r| r.cache_read))),
                         )
                         .child(
@@ -1182,6 +1216,7 @@ impl Desktop {
                                 .w(px(102.))
                                 .flex_shrink_0()
                                 .text_right()
+                                .when(write_diff, |s| s.text_color(rgb(diff_accent)))
                                 .child(fmt(rates.map(|r| r.cache_write))),
                         )
                     });

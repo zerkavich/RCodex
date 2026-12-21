@@ -139,6 +139,19 @@ pub fn format_usd(v: f64) -> String {
     }
 }
 
+/// Formats a token count compactly without units (`842`, `1.25K`, `45.3K`, `1.45M`).
+pub fn format_tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.2}M", n as f64 / 1_000_000.0)
+    } else if n >= 10_000 {
+        format!("{:.1}K", n as f64 / 1_000.0)
+    } else if n >= 1_000 {
+        format!("{:.2}K", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
 /// Active base tariff mode selected in `Page::Usage`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -283,6 +296,24 @@ impl PricingConfig {
     pub fn reset_model(&mut self, model: &str) {
         self.overrides.remove(&model.trim().to_ascii_lowercase());
     }
+
+    /// Returns which rate columns (`[input, output, cache_read, cache_write]`)
+    /// differ from the base tariff of the selected mode (`Official` or `Custom`).
+    pub fn rates_diff(&self, model: &str) -> [bool; 4] {
+        let diff = |actual: Option<f64>, base: Option<f64>| match (actual, base) {
+            (Some(a), Some(b)) => (a - b).abs() > 1e-9,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        let actual = self.rates_for(model);
+        let base = self.base_rates_for(model);
+        [
+            diff(actual.map(|r| r.input), base.map(|b| b.input)),
+            diff(actual.map(|r| r.output), base.map(|b| b.output)),
+            diff(actual.map(|r| r.cache_read), base.map(|b| b.cache_read)),
+            diff(actual.map(|r| r.cache_write), base.map(|b| b.cache_write)),
+        ]
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -309,6 +340,11 @@ pub struct ModelTotals {
 }
 
 impl ModelTotals {
+    pub fn cache_write_tokens(&self) -> u64 {
+        self.normal_cache_write
+            .saturating_add(self.long_cache_write)
+    }
+
     pub fn cost_with(&self, model: &str, cfg: &PricingConfig) -> Option<f64> {
         let r = cfg.rates_for(model)?;
         let normal = (self.normal_uncached as f64 * r.input

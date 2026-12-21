@@ -230,6 +230,16 @@ impl Desktop {
             .map(ModelRates::format_slash)
             .unwrap_or_else(|| "—".to_owned());
         let online = self.session.proxy_connected();
+        let (proxy_online, can_toggle_proxy) = self.hud_proxy_state();
+        let proxy_tip = if !can_toggle_proxy {
+            if proxy_online {
+                tr("Прокси v2.2 · Вкл")
+            } else {
+                tr("Прокси v2.2 · подключение…")
+            }
+        } else {
+            tr("Переключить прокси")
+        };
         let runway = if day_cost > 0. && day_unpriced == 0 {
             format!("{:.0} {}", 20. / day_cost, tr("дн. на $20"))
         } else {
@@ -258,19 +268,17 @@ impl Desktop {
                 day.long_hits
             )
         };
-        let info = focused.map_or_else(
-            || {
-                if segments.is_empty() {
-                    tr("Сегодня запросов ещё нет").to_owned()
-                } else {
-                    format!(
-                        "{} · {}",
-                        tr("Наведите на сегмент"),
-                        crate::i18n::model_count(segments.len())
-                    )
-                }
-            },
-            |segment| {
+        let format_segment_summary = |segment: &ModelSegment<'_>| -> (String, Option<String>) {
+            let head = if segment.images > 0 && segment.cache_write == 0 && segment.name == IMAGE_MODEL_SLUG {
+                format!(
+                    "{} · {} {} · ${:.4} ({:.0}%)",
+                    segment.name,
+                    segment.images,
+                    tr("изобр."),
+                    segment.cost,
+                    segment.share * 100.
+                )
+            } else {
                 format!(
                     "{} · {} {} · ${:.4} ({:.0}%)",
                     segment.name,
@@ -279,7 +287,35 @@ impl Desktop {
                     segment.cost,
                     segment.share * 100.
                 )
+            };
+            let mut extras = Vec::new();
+            if segment.cache_write > 0 {
+                extras.push(format!(
+                    "{}: {}",
+                    tr("Запись в кэш"),
+                    crate::hud::format_tokens(segment.cache_write)
+                ));
+            }
+            if segment.images > 0 && segment.name != IMAGE_MODEL_SLUG {
+                extras.push(format!("{} {}", segment.images, tr("изобр.")));
+            }
+            let detail = (!extras.is_empty()).then(|| extras.join(" · "));
+            (head, detail)
+        };
+        let (info, info_detail) = focused.map_or_else(
+            || {
+                let text = if segments.is_empty() {
+                    tr("Сегодня запросов ещё нет").to_owned()
+                } else {
+                    format!(
+                        "{} · {}",
+                        tr("Наведите на сегмент"),
+                        crate::i18n::model_count(segments.len())
+                    )
+                };
+                (text, None)
             },
+            format_segment_summary,
         );
         let chart = row()
             .w_full()
@@ -290,6 +326,13 @@ impl Desktop {
             .children(segments.iter().map(|segment| {
                 let name = segment.name.to_owned();
                 let color = model_color(segment.name);
+                let (seg_head, seg_detail) = format_segment_summary(segment);
+                let mut tip = seg_head;
+                if segment.images > 0 && segment.name == IMAGE_MODEL_SLUG {
+                    // image count already in seg_head
+                } else if let Some(d) = seg_detail {
+                    tip = format!("{tip} · {d}");
+                }
                 div()
                     .id(SharedString::from(format!("hud-model/{name}")))
                     .h_full()
@@ -299,6 +342,7 @@ impl Desktop {
                     .rounded(px(4.))
                     .bg(rgb(color))
                     .hover(move |s| s.bg(rgb(color + 0x202020)))
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                     .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
                         if *inside {
                             t.hud.model_hover = Some(name.clone());
@@ -398,16 +442,24 @@ impl Desktop {
                                 cache(day)
                             ))
                             .child(
-                                div()
-                                    .px(px(4.))
-                                    .rounded(px(3.))
-                                    .bg(rgb(c.raised))
-                                    .text_color(if online { rgb(0x86cfa0) } else { muted })
-                                    .child(if online {
-                                        tr("Прокси ON")
-                                    } else {
-                                        tr("Прокси OFF")
-                                    }),
+                                tile("hud-toggle-proxy", cx, move |t, w, cx| {
+                                    if can_toggle_proxy {
+                                        t.toggle_hud_proxy(proxy_online, w, cx);
+                                    }
+                                })
+                                .px(px(4.))
+                                .rounded(px(3.))
+                                .bg(rgb(c.raised))
+                                .text_color(if online { rgb(0x86cfa0) } else { muted })
+                                .when(!can_toggle_proxy, |s| s.cursor_default().opacity(0.75))
+                                .when(can_toggle_proxy, |s| s.hover(|h| h.bg(rgba(0xffffff22))))
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .tooltip(move |w, cx| Tooltip::new(proxy_tip).build(w, cx))
+                                .child(if online {
+                                    tr("Прокси ON")
+                                } else {
+                                    tr("Прокси OFF")
+                                }),
                             ),
                     ),
             )
@@ -423,7 +475,27 @@ impl Desktop {
                             .child(format!("{} ${:.4}", tr("Сессия"), session_cost)),
                     )
                     .child(label(meta).text_color(muted).text_size(px(10.5)))
-                    .child(label(tariff_label).text_color(muted).text_size(px(10.)))
+                    .child(
+                        tile("hud-open-usage", cx, |t, w, cx| {
+                            t.hud.hover = [false; 2];
+                            t.hud.close = None;
+                            t.show_modal(Modal::Settings, w, cx);
+                            t.select_page(settings::Page::Usage, cx);
+                        })
+                        .self_start()
+                        .max_w_full()
+                        .px(px(3.))
+                        .mx(px(-3.))
+                        .rounded(px(3.))
+                        .text_color(muted)
+                        .text_size(px(10.))
+                        .hover(move |s| s.bg(rgba(0xffffff14)).text_color(rgb(c.fg)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .tooltip(|w, cx| {
+                            Tooltip::new(tr("Открыть настройки прайсинга")).build(w, cx)
+                        })
+                        .child(label(tariff_label)),
+                    )
                     .when(day_unpriced > 0, |s| {
                         s.child(
                             label(format!("{} · {}", tr("Без тарифа"), day_unpriced))
@@ -442,7 +514,10 @@ impl Desktop {
                 col()
                     .gap(px(4.))
                     .child(chart)
-                    .child(label(info).text_size(px(10.5)).text_color(muted)),
+                    .child(label(info).text_size(px(10.5)).text_color(muted))
+                    .when_some(info_detail, |s, detail| {
+                        s.child(label(detail).text_size(px(10.)).text_color(muted))
+                    }),
             );
         let panel = if self.motion.reduced || self.hud.pinned_pos.is_some() {
             panel.into_any_element()
@@ -713,6 +788,8 @@ impl Desktop {
 struct ModelSegment<'a> {
     name: &'a str,
     requests: u64,
+    cache_write: u64,
+    images: u64,
     cost: f64,
     share: f64,
 }
@@ -731,6 +808,8 @@ fn model_segments<'a>(
             ModelSegment {
                 name,
                 requests: model.requests,
+                cache_write: model.cache_write_tokens(),
+                images: 0,
                 cost,
                 share: if day_cost > 0. {
                     cost
@@ -745,6 +824,8 @@ fn model_segments<'a>(
         segments.push(ModelSegment {
             name: IMAGE_MODEL_SLUG,
             requests: day.images,
+            cache_write: 0,
+            images: day.images,
             cost: img_cost,
             share: if day_cost > 0. {
                 img_cost
