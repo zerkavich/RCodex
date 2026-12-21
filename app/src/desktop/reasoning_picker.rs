@@ -5,6 +5,7 @@ use std::{cell::Cell, rc::Rc};
 pub(super) struct Picker {
     pub(super) button: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) track: Rc<Cell<Option<Bounds<Pixels>>>>,
+    opened_anchor: Option<Bounds<Pixels>>,
     models_scroll: ScrollHandle,
     drag: Option<f32>,
     thumb_hovered: bool,
@@ -42,7 +43,96 @@ const THUMB_EXPANDED: f32 = 32.;
 const THUMB_INSET: f32 = THUMB_REST / 2.;
 const TRACK_PAD_X: f32 = (THUMB_EXPANDED - THUMB_REST) / 2.;
 const BLUE_FILL: u32 = 0x0285ff;
+const EFFORT_ACCENT_DARK: u32 = 0x99ceff;
+const EFFORT_ACCENT_LIGHT: u32 = 0x004f99;
 const PURPLE_ULTRA: u32 = 0x924ff7;
+
+/// Soft optical blur-dissolve transition matching official `ModelPickerTriggerEffortText-A0zjPh`
+/// (`opacity + filter: blur(var(--blur-xs))`), with zero halo at rest (`t >= 0.999`).
+#[allow(clippy::too_many_arguments)]
+fn blur_morph_label(
+    curr: String,
+    curr_color: Rgba,
+    prev: Option<String>,
+    prev_color: Rgba,
+    t: f32,
+    dir: f32,
+    size_px: f32,
+    line_h: Option<f32>,
+    weight: FontWeight,
+) -> AnyElement {
+    let styled = |text: String, color: Rgba| {
+        let mut el = label(text)
+            .text_color(color)
+            .text_size(px(size_px))
+            .font_weight(weight);
+        if let Some(lh) = line_h {
+            el = el.line_height(px(lh));
+        }
+        el
+    };
+    let t = t.clamp(0., 1.);
+    let Some(prev_text) = prev.filter(|_| t < 0.999) else {
+        return styled(curr, curr_color).into_any_element();
+    };
+    let in_blur = (1. - t).powf(1.35);
+    let out_blur = t.powf(1.35);
+    let in_spread = 2.4 * in_blur;
+    let out_spread = 2.4 * out_blur;
+    let in_dx = dir * 4.5 * (1. - t);
+    let out_dx = -dir * 4.5 * t;
+    let in_halo_a = (t * in_blur * 0.38).clamp(0., 0.35);
+    let out_halo_a = ((1. - t) * out_blur * 0.38).clamp(0., 0.35);
+    let mut slot = div().relative();
+    if in_halo_a > 0.01 {
+        slot = slot
+            .child(
+                styled(curr.clone(), curr_color)
+                    .absolute()
+                    .top(px(-0.6 * in_blur))
+                    .left(px(in_dx - in_spread))
+                    .opacity(in_halo_a),
+            )
+            .child(
+                styled(curr.clone(), curr_color)
+                    .absolute()
+                    .top(px(0.6 * in_blur))
+                    .left(px(in_dx + in_spread))
+                    .opacity(in_halo_a),
+            );
+    }
+    slot = slot.child(
+        styled(curr, curr_color)
+            .relative()
+            .left(px(in_dx))
+            .opacity(t.powf(0.85)),
+    );
+    if out_halo_a > 0.01 {
+        slot = slot
+            .child(
+                styled(prev_text.clone(), prev_color)
+                    .absolute()
+                    .top(px(-0.6 * out_blur))
+                    .left(px(out_dx - out_spread))
+                    .opacity(out_halo_a),
+            )
+            .child(
+                styled(prev_text.clone(), prev_color)
+                    .absolute()
+                    .top(px(0.6 * out_blur))
+                    .left(px(out_dx + out_spread))
+                    .opacity(out_halo_a),
+            );
+    }
+    slot.child(
+        styled(prev_text, prev_color)
+            .absolute()
+            .top_0()
+            .left(px(out_dx))
+            .opacity((1. - t).powf(1.15)),
+    )
+    .into_any_element()
+}
 
 fn ratio_at(track: Bounds<Pixels>, x: Pixels) -> f32 {
     let inner_w = (f32::from(track.size.width) - TRACK_PAD_X * 2.).max(THUMB_REST);
@@ -83,48 +173,27 @@ impl Desktop {
         } else {
             self.motion.effort_label_curr.clone()
         };
-        let curr_color = if self.motion.effort_label_curr_ultra {
+        let curr_color = rgb(if self.motion.effort_label_curr_ultra {
             PURPLE_ULTRA
         } else {
             c.muted
-        };
-        let t = self.motion.effort_label_t.clamp(0., 1.);
-        let dir = self.motion.effort_label_dir;
-        let effort_slot = if let Some(prev_text) = &self.motion.effort_label_prev
-            && t < 0.999
-        {
-            let prev_color = if self.motion.effort_label_prev_ultra {
-                PURPLE_ULTRA
-            } else {
-                c.muted
-            };
-            div()
-                .relative()
-                .overflow_hidden()
-                .child(
-                    label(curr_text)
-                        .relative()
-                        .left(px(dir * 7. * (1. - t)))
-                        .opacity(t)
-                        .text_color(rgb(curr_color))
-                        .text_size(px(13. * zoom)),
-                )
-                .child(
-                    label(prev_text.clone())
-                        .absolute()
-                        .top_0()
-                        .left(px(-dir * 7. * t))
-                        .opacity(1. - t)
-                        .text_color(rgb(prev_color))
-                        .text_size(px(13. * zoom)),
-                )
-                .into_any_element()
+        });
+        let prev_color = rgb(if self.motion.effort_label_prev_ultra {
+            PURPLE_ULTRA
         } else {
-            label(curr_text)
-                .text_color(rgb(curr_color))
-                .text_size(px(13. * zoom))
-                .into_any_element()
-        };
+            c.muted
+        });
+        let effort_slot = blur_morph_label(
+            curr_text,
+            curr_color,
+            self.motion.effort_label_prev.clone(),
+            prev_color,
+            self.motion.effort_label_t,
+            self.motion.effort_label_dir,
+            13. * zoom,
+            None,
+            FontWeight::NORMAL,
+        );
         row()
             .id("reasoning-picker")
             .cursor_pointer()
@@ -134,8 +203,10 @@ impl Desktop {
                 this.reasoning_picker.drag = None;
                 this.reasoning_picker.thumb_hovered = false;
                 if matches!(this.menu, Some(Menu::Reasoning | Menu::ReasoningModels)) {
+                    this.reasoning_picker.opened_anchor = None;
                     this.menu = None;
                 } else {
+                    this.reasoning_picker.opened_anchor = this.reasoning_picker.button.get();
                     this.popup(Menu::Reasoning);
                 }
                 cx.notify();
@@ -312,140 +383,68 @@ impl Desktop {
         (ratio, false)
     }
 
-    pub(super) fn reasoning_view(&self, menu: Menu, w: &Win, cx: &mut Cx) -> Option<Deferred> {
-        let anchor = self.reasoning_picker.button.get()?;
+    pub(super) fn reasoning_view(&self, _menu: Menu, w: &Win, cx: &mut Cx) -> Option<Deferred> {
+        let live_anchor = self.reasoning_picker.button.get()?;
+        let pos_anchor = self.reasoning_picker.opened_anchor.unwrap_or(live_anchor);
         let locked = self.session.profile().locked_model();
         let model = self.session.model();
-        let model_list = menu == Menu::ReasoningModels;
         let enter = self.motion.menu_opacity;
+        let list_t = self.motion.reasoning_list_t.clamp(0., 1.);
         let light = self.prefs().light;
         let c = self.colors();
         let card_border = rgba(if light { 0x00000018 } else { 0xffffff1c });
-        let mut card = col()
-            .id("reasoning-card")
-            .relative()
-            .top(px(6. * (1. - enter)))
-            .opacity(enter)
-            .w(px(CARD_WIDTH))
-            .max_h(px((f32::from(w.viewport_size().height) - 55.)
-                .clamp(140., if model_list { 280. } else { 320. })))
-            .when(self.menu.is_some(), |card| card.occlude())
-            .rounded(px(18.))
-            .bg(rgb(c.pop))
-            .border_1()
-            .border_color(card_border)
-            .text_color(rgb(c.fg))
-            .shadow_lg()
-            .px(px(if model_list { 6. } else { 12. }))
-            .pt(px(if model_list { 6. } else { 10. }))
-            .pb(px(if model_list { 6. } else { 12. }))
-            .gap(px(if model_list { 2. } else { 0. }))
-            .on_mouse_down_out(cx.listener(|t, event: &MouseDownEvent, _, cx| {
-                if t.menu.is_none() {
-                    return;
-                }
-                if t.reasoning_picker
-                    .button
-                    .get()
-                    .is_some_and(|bounds| bounds.contains(&event.position))
-                {
-                    return;
-                }
-                t.reasoning_picker.drag = None;
-                t.reasoning_picker.thumb_hovered = false;
-                t.menu = None;
-                cx.notify();
-            }));
-        if model_list {
-            card = card.child(
-                tile("reasoning-back", cx, |t, _, _| {
-                    t.menu = Some(Menu::Reasoning)
-                })
-                .gap(px(6.))
-                .h(px(28.))
-                .flex_shrink_0()
-                .px(px(7.))
-                .text_size(px(12.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(c.subtle))
-                .rounded(px(8.))
-                .hover(move |s| s.bg(rgb(c.pop_hover)).text_color(rgb(c.fg)))
-                .child(icon("chevron-left", 14., c.muted))
-                .child(tr("Выбрать модель")),
-            );
-            let mut list_scroll = col()
-                .id("reasoning-models-scroll")
-                .w_full()
-                .max_h(px(228.))
-                .overflow_y_scroll()
-                .track_scroll(&self.reasoning_picker.models_scroll)
-                .gap(px(2.))
-                .pr(px(4.));
-            for (index, model) in self.session.models.iter().enumerate() {
-                let is_active = model.id == self.chat().info.model;
-                list_scroll = list_scroll.child(
-                    tile(("reasoning-model-choice", index), cx, move |t, _, _| {
-                        t.select_picker_model(index)
-                    })
-                    .h(px(30.))
-                    .flex_shrink_0()
-                    .px(px(8.))
-                    .gap(px(6.))
-                    .text_size(px(13.))
-                    .rounded(px(8.))
-                    .when(index == self.reasoning_picker.selected, |s| {
-                        s.bg(rgb(c.pop_hover))
-                    })
-                    .hover(move |s| s.bg(rgb(c.pop_hover)))
-                    .child(
-                        label(name(&model.label).to_owned())
-                            .flex_1()
-                            .when(is_active, |s| s.font_weight(FontWeight::SEMIBOLD)),
-                    )
-                    .when(model.is_default && !is_active, |s| {
-                        s.child(
-                            label(tr("По умолчанию"))
-                                .flex_shrink_0()
-                                .text_size(px(11.))
-                                .text_color(rgb(c.muted)),
-                        )
-                    })
-                    .when(is_active, |s| {
-                        s.child(icon("check", 14., BLUE_FILL))
-                    }),
-                );
-            }
-            card = card.child(
-                div()
-                    .relative()
-                    .w_full()
-                    .child(list_scroll)
-                    .child(typography::scrollbar(&self.reasoning_picker.models_scroll, light)),
-            );
-        } else {
-            let effort = locked.map_or(self.chat().info.effort.as_str(), |(_, effort)| effort);
+
+        let effort = locked.map_or(self.chat().info.effort.as_str(), |(_, effort)| effort);
+        let selected = model
+            .and_then(|m| {
+                self.reasoning_picker
+                    .drag
+                    .and_then(|r| m.efforts.get(step_for_ratio(r, m.efforts.len())))
+            })
+            .map_or(effort, String::as_str);
+        let ultra_selected = is_ultra_effort(selected);
+        let has_slider = model.is_some_and(|m| locked.is_none() && !m.efforts.is_empty());
+
+        let max_card_h = (f32::from(w.viewport_size().height) - 55.).clamp(140., 316.);
+        let slider_h = 66.
+            + if has_slider { 44. } else { 0. }
+            + if ultra_selected { 24. } else { 0. };
+        let list_rows_h = (self.session.models.len() as f32 * 32.).min(228.);
+        let list_h = (42. + list_rows_h).min(max_card_h);
+        let card_h = slider_h + (list_h - slider_h) * list_t;
+
+        // Build slider panel layer
+        let slider_layer = if list_t < 0.995 {
             let model_name = model
                 .filter(|m| m.id == self.chat().info.model)
                 .map(|m| m.label.clone())
                 .unwrap_or_else(|| {
                     display_model(locked.map_or(self.chat().info.model.as_str(), |(id, _)| id))
                 });
-            let selected = model
-                .and_then(|m| {
-                    self.reasoning_picker
-                        .drag
-                        .and_then(|r| m.efforts.get(step_for_ratio(r, m.efforts.len())))
-                })
-                .map_or(effort, String::as_str);
             let can_choose = locked.is_none() && !self.session.models.is_empty();
-            let ultra_selected = is_ultra_effort(selected);
             let ultra_blend = self.motion.effort_ultra_blend;
-            let header_effort_color = animation::lerp_rgb(c.fg, PURPLE_ULTRA, ultra_blend);
-            let effort_label = label(effort_label(selected))
-                .text_size(px(16.))
-                .line_height(px(24.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(header_effort_color);
+            let accent_blue = if light {
+                EFFORT_ACCENT_LIGHT
+            } else {
+                EFFORT_ACCENT_DARK
+            };
+            let header_effort_color = animation::lerp_rgb(accent_blue, PURPLE_ULTRA, ultra_blend);
+            let prev_header_color = rgb(if self.motion.effort_label_prev_ultra {
+                PURPLE_ULTRA
+            } else {
+                accent_blue
+            });
+            let effort_el = blur_morph_label(
+                effort_label(selected),
+                header_effort_color,
+                self.motion.effort_label_prev.clone(),
+                prev_header_color,
+                self.motion.effort_label_t,
+                self.motion.effort_label_dir,
+                16.,
+                Some(24.),
+                FontWeight::SEMIBOLD,
+            );
             let model_label = row()
                 .gap(px(3.))
                 .justify_center()
@@ -462,7 +461,7 @@ impl Desktop {
                 .py(px(2.))
                 .gap(px(1.))
                 .rounded(px(8.))
-                .child(effort_label)
+                .child(effort_el)
                 .child(model_label);
             let mut header = row().relative().justify_center().child(if can_choose {
                 header_content
@@ -478,8 +477,8 @@ impl Desktop {
             } else {
                 header_content.into_any_element()
             });
-            if let Some(model) = model
-                .filter(|m| locked.is_none() && should_show_reset(m, selected))
+            if let Some(model) =
+                model.filter(|m| locked.is_none() && should_show_reset(m, selected))
             {
                 let reset = model.default_effort.clone();
                 header = header.child(
@@ -499,7 +498,16 @@ impl Desktop {
                     .child(icon("rotate-ccw", 15., c.muted)),
                 );
             }
-            card = card.child(header);
+            let mut pane = col()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(-10. * list_t))
+                .opacity((1. - list_t * 1.4).clamp(0., 1.))
+                .px(px(12.))
+                .pt(px(10.))
+                .pb(px(12.))
+                .child(header);
             if let Some(model) = model.filter(|m| locked.is_none() && !m.efforts.is_empty()) {
                 let track = self.reasoning_picker.track.clone();
                 let count = model.efforts.len();
@@ -510,7 +518,7 @@ impl Desktop {
                     1.
                 };
                 let anim_phase = self.motion.effort_anim_phase;
-                card = card.child(
+                pane = pane.child(
                     div()
                         .id("reasoning-slider")
                         .relative()
@@ -574,7 +582,6 @@ impl Desktop {
                                     let fill_w = (end - track_left + px(TRACK_RADIUS))
                                         .clamp(px(TRACK_HEIGHT), track_w);
 
-                                    // Unfilled track capsule (24px tall, 12px radius)
                                     let track_bg = rgba(if light { 0x00000014 } else { 0xffffff1a });
                                     let track_bd = rgba(if light { 0x0000001c } else { 0xffffff22 });
                                     w.paint_quad(gpui::quad(
@@ -586,7 +593,6 @@ impl Desktop {
                                         gpui::BorderStyle::Solid,
                                     ));
 
-                                    // Filled track capsule: standard #0285ff blue, smoothly blending into #0285ff -> #924ff7 ONLY on Ultra
                                     let fill_bounds = Bounds::new(
                                         track_bounds.origin,
                                         size(fill_w, px(TRACK_HEIGHT)),
@@ -610,7 +616,6 @@ impl Desktop {
                                             .corner_radii(px(TRACK_RADIUS)),
                                     );
 
-                                    // Twinkling star particles inside the Ultra gradient fill
                                     if ultra_blend > 0.01 {
                                         const STARS: [(f32, f32, f32, f32); 14] = [
                                             (0.07, 0.72, 2.0, 0.2),
@@ -675,7 +680,6 @@ impl Desktop {
                                         }
                                     }
 
-                                    // 4px step ticks (fade out smoothly when Ultra starfield is active; hidden under thumb)
                                     let tick_vis = (1. - ultra_blend).clamp(0., 1.);
                                     if tick_vis > 0.02 {
                                         for i in 0..count {
@@ -707,7 +711,6 @@ impl Desktop {
                                         }
                                     }
 
-                                    // White circular thumb: 28px resting, expanding smoothly to 32px on hover/press without edge clipping
                                     let thumb_d = THUMB_REST * thumb_scale;
                                     let thumb_r = thumb_d / 2.;
                                     let thumb_bounds = Bounds::new(
@@ -729,7 +732,7 @@ impl Desktop {
                 );
             }
             if ultra_selected {
-                card = card.child(
+                pane = pane.child(
                     row()
                         .w_full()
                         .justify_center()
@@ -740,14 +743,133 @@ impl Desktop {
                         .child(tr("Быстрее расходует лимит")),
                 );
             }
-        }
+            Some(pane.into_any_element())
+        } else {
+            None
+        };
+
+        // Build model list panel layer
+        let list_layer = if list_t > 0.005 {
+            let mut list_scroll = col()
+                .id("reasoning-models-scroll")
+                .w_full()
+                .max_h(px((list_h - 40.).max(80.)))
+                .overflow_y_scroll()
+                .track_scroll(&self.reasoning_picker.models_scroll)
+                .gap(px(2.))
+                .pr(px(4.));
+            for (index, model) in self.session.models.iter().enumerate() {
+                let is_active = model.id == self.chat().info.model;
+                list_scroll = list_scroll.child(
+                    tile(("reasoning-model-choice", index), cx, move |t, _, _| {
+                        t.select_picker_model(index)
+                    })
+                    .h(px(30.))
+                    .flex_shrink_0()
+                    .px(px(8.))
+                    .gap(px(6.))
+                    .text_size(px(13.))
+                    .rounded(px(8.))
+                    .when(index == self.reasoning_picker.selected, |s| {
+                        s.bg(rgb(c.pop_hover))
+                    })
+                    .hover(move |s| s.bg(rgb(c.pop_hover)))
+                    .child(
+                        label(name(&model.label).to_owned())
+                            .flex_1()
+                            .when(is_active, |s| s.font_weight(FontWeight::SEMIBOLD)),
+                    )
+                    .when(model.is_default && !is_active, |s| {
+                        s.child(
+                            label(tr("По умолчанию"))
+                                .flex_shrink_0()
+                                .text_size(px(11.))
+                                .text_color(rgb(c.muted)),
+                        )
+                    })
+                    .when(is_active, |s| s.child(icon("check", 14., BLUE_FILL))),
+                );
+            }
+            Some(
+                col()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(10. * (1. - list_t)))
+                    .opacity(((list_t - 0.12) / 0.88).clamp(0., 1.))
+                    .p(px(6.))
+                    .gap(px(2.))
+                    .child(
+                        tile("reasoning-back", cx, |t, _, _| {
+                            t.menu = Some(Menu::Reasoning)
+                        })
+                        .gap(px(6.))
+                        .h(px(28.))
+                        .flex_shrink_0()
+                        .px(px(7.))
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(c.subtle))
+                        .rounded(px(8.))
+                        .hover(move |s| s.bg(rgb(c.pop_hover)).text_color(rgb(c.fg)))
+                        .child(icon("chevron-left", 14., c.muted))
+                        .child(tr("Выбрать модель")),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w_full()
+                            .child(list_scroll)
+                            .child(typography::scrollbar(
+                                &self.reasoning_picker.models_scroll,
+                                light,
+                            )),
+                    )
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
+
+        let card = col()
+            .id("reasoning-card")
+            .relative()
+            .top(px(6. * (1. - enter)))
+            .opacity(enter)
+            .w(px(CARD_WIDTH))
+            .h(px(card_h))
+            .overflow_hidden()
+            .when(self.menu.is_some(), |card| card.occlude())
+            .rounded(px(18.))
+            .bg(rgb(c.pop))
+            .border_1()
+            .border_color(card_border)
+            .text_color(rgb(c.fg))
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|t, event: &MouseDownEvent, _, cx| {
+                if t.menu.is_none() {
+                    return;
+                }
+                if t.reasoning_picker
+                    .button
+                    .get()
+                    .is_some_and(|bounds| bounds.contains(&event.position))
+                {
+                    return;
+                }
+                t.reasoning_picker.drag = None;
+                t.reasoning_picker.thumb_hovered = false;
+                t.reasoning_picker.opened_anchor = None;
+                t.menu = None;
+                cx.notify();
+            }))
+            .children(slider_layer)
+            .children(list_layer);
+
         Some(deferred(
             anchored()
                 .anchor(Anchor::BottomCenter)
-                .position(point(
-                    anchor.center().x,
-                    anchor.top() - px(if model_list { 8. } else { 6. }),
-                ))
+                .position(point(pos_anchor.center().x, pos_anchor.top() - px(6.)))
                 .snap_to_window_with_margin(px(8.))
                 .child(card),
         ))

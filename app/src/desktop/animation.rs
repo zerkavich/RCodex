@@ -225,6 +225,7 @@ pub(super) struct Motion {
     thumb_scale: Track,
     ultra_tint: Track,
     effort_label_track: Track,
+    reasoning_list: Track,
     pub(super) context_percent: f32,
     pub(super) effort_ratio: f32,
     pub(super) effort_thumb_scale: f32,
@@ -236,6 +237,7 @@ pub(super) struct Motion {
     pub(super) effort_label_prev: Option<String>,
     pub(super) effort_label_curr_ultra: bool,
     pub(super) effort_label_prev_ultra: bool,
+    pub(super) reasoning_list_t: f32,
     effort_step_prev: Option<usize>,
     effort_anim_origin: Option<Instant>,
     previous_menu: Option<Menu>,
@@ -491,6 +493,8 @@ impl Desktop {
             if let Some(next) = self.menu {
                 if !same_reasoning && fx.retained_menu != Some(next) {
                     fx.menu.snap(0.);
+                    fx.reasoning_list
+                        .snap((next == Menu::ReasoningModels) as u8 as f32);
                 }
                 fx.retained_menu = Some(next);
             }
@@ -565,9 +569,19 @@ impl Desktop {
             fx.effort_label_track.snap(0.);
             fx.effort_label_t = 0.;
         }
+        let list_target = matches!(
+            self.menu.or(fx.retained_menu),
+            Some(Menu::ReasoningModels)
+        ) as u8 as f32;
+        fx.reasoning_list_t = fx.reasoning_list.set(
+            now,
+            list_target,
+            motion::Curve::Snappy(280),
+            reduced,
+        );
         fx.effort_label_t = fx
             .effort_label_track
-            .set(now, 1., motion::Curve::Snappy(180), reduced);
+            .set(now, 1., motion::Curve::Snappy(210), reduced);
         if fx.effort_label_t >= 0.999 {
             fx.effort_label_prev = None;
         }
@@ -634,6 +648,7 @@ impl Desktop {
             &fx.thumb_scale,
             &fx.ultra_tint,
             &fx.effort_label_track,
+            &fx.reasoning_list,
         ]
         .into_iter()
         .any(Track::moving)

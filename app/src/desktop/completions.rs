@@ -49,12 +49,14 @@ enum Pick {
     Command(&'static str),
     File(String),
     Mention(String, String),
+    Agent(String),
 }
 #[derive(Clone)]
 struct Candidate {
     label: String,
     detail: String,
-    icon: &'static str,
+    right: String,
+    icon: Option<&'static str>,
     pick: Pick,
 }
 #[derive(Default)]
@@ -214,7 +216,8 @@ impl Desktop {
                     items.push(Candidate {
                         label: command.into(),
                         detail: detail.into(),
-                        icon,
+                        right: String::new(),
+                        icon: Some(icon),
                         pick: Pick::Command(command),
                     })
                 }
@@ -232,7 +235,8 @@ impl Desktop {
                     items.push(Candidate {
                         label: file_name(path),
                         detail: rel.clone(),
-                        icon: "file",
+                        right: String::new(),
+                        icon: Some("file"),
                         pick: Pick::File(path.clone()),
                     })
                 }
@@ -245,22 +249,72 @@ impl Desktop {
                 .filter(|v| matches(&v.name))
             {
                 items.push(Candidate {
-                    label: x.name.clone(),
+                    label: integrations::localized_plugin_name(&x.name),
                     detail: x.description.clone(),
-                    icon: if x.path.starts_with("app://") {
+                    right: String::new(),
+                    icon: Some(if x.path.starts_with("app://") {
                         "blocks"
                     } else {
-                        "puzzle"
-                    },
+                        integrations::plugin_icon(&x.name)
+                    }),
                     pick: Pick::Mention(x.name.clone(), x.path.clone()),
                 })
             }
+            for agent in self
+                .session
+                .extensions
+                .agents
+                .iter()
+                .filter(|a| matches(&a.id) || matches(&a.title))
+            {
+                items.push(Candidate {
+                    label: agent.title.clone(),
+                    detail: agent.description.clone(),
+                    right: tr("Агенты").to_owned(),
+                    icon: None,
+                    pick: Pick::Agent(agent.id.clone()),
+                })
+            }
         }
-        for skill in self.session.skills.iter().filter(|s| matches(&s.name)) {
+        for skill in self.session.skills.iter().filter(|s| {
+            matches(&s.name)
+                || matches(&s.description)
+                || matches(&crate::session::extensions::humanize_slug(&s.name))
+        }) {
+            let meta = self
+                .session
+                .extensions
+                .skills
+                .iter()
+                .find(|inst| inst.path == skill.path);
+            let nice_skill = meta
+                .filter(|m| !m.title.is_empty())
+                .map(|m| m.title.clone())
+                .unwrap_or_else(|| crate::session::extensions::humanize_slug(&skill.name));
+            let (display_label, source_right) = match meta {
+                Some(m) if m.source == "Plugin" && !m.plugin.is_empty() => {
+                    let (plug_short, market) =
+                        m.plugin.split_once('@').unwrap_or((&m.plugin, ""));
+                    let plug_title = crate::session::extensions::humanize_slug(plug_short);
+                    let src = if market == "openai-bundled" || market == "openai-primary-runtime" {
+                        tr("Встроенный").to_owned()
+                    } else {
+                        format!("{} {plug_title}", tr("Из"))
+                    };
+                    (format!("{plug_title}: {nice_skill}"), src)
+                }
+                Some(m) if m.source == "System" => (nice_skill, tr("Встроенный").to_owned()),
+                Some(m) if m.source == "Project" => (nice_skill, tr("Проект").to_owned()),
+                Some(m) if m.source == "Managed" => {
+                    (nice_skill, tr("Установлено администратором").to_owned())
+                }
+                _ => (nice_skill, tr("Локальный файл").to_owned()),
+            };
             items.push(Candidate {
-                label: format!("${}", skill.name),
+                label: display_label,
                 detail: skill.description.clone(),
-                icon: "sparkles",
+                right: source_right,
+                icon: Some("skill-cube"),
                 pick: Pick::Mention(skill.name.clone(), skill.path.clone()),
             })
         }
@@ -269,6 +323,8 @@ impl Desktop {
                 let v = c.label.trim_start_matches('$').to_lowercase();
                 (v != q, !v.starts_with(&q))
             })
+        } else if trigger.channel == '$' {
+            items.sort_by_cached_key(|c| c.label.to_lowercase());
         }
         items.truncate(60);
         items
@@ -317,6 +373,9 @@ impl Desktop {
                 if !items.iter().any(|x| x.1 == path) {
                     items.push((name, path))
                 }
+            }
+            Pick::Agent(id) => {
+                self.insert_text(format!("@{id} "), w, cx);
             }
             Pick::File(path) => self.attach(&[path.into()]),
         }
@@ -373,28 +432,32 @@ impl Desktop {
             return None;
         }
         let c = self.colors();
+        let light = self.prefs().light;
+        let pop_bg = if light { 0xffffff } else { 0x232224 };
+        let pop_border = rgba(if light { 0x00000018 } else { 0xffffff1a });
+        let row_hover = rgba(if light { 0x0000000c } else { 0xffffff12 });
         let matches = self.candidates();
         let new = self.session.is_new() && !self.chat().busy();
         let h = if new {
-            (self.last_bounds.1 * 0.5 - 102.).clamp(76., 278.)
+            (self.last_bounds.1 * 0.5 - 102.).clamp(76., 320.)
         } else {
-            (self.last_bounds.1 - 276.).clamp(76., 315.)
+            (self.last_bounds.1 - 240.).clamp(76., 360.)
         };
         let mut box_ = col()
             .id("typeahead")
             .absolute()
             .left_0()
             .bottom(relative(1.))
-            .mb(px(7.))
-            .w(px(width.min(490.)))
+            .mb(px(8.))
+            .w(px(width))
             .max_h(px(h))
             .occlude()
             .shadow_lg()
-            .p(px(5.))
-            .rounded(px(15.))
-            .bg(rgb(c.pop))
+            .p(px(6.))
+            .rounded(px(18.))
+            .bg(rgb(pop_bg))
             .border_1()
-            .border_color(rgb(c.badge))
+            .border_color(pop_border)
             .on_mouse_down(MouseButton::Left, |_, w, cx| {
                 w.prevent_default();
                 cx.stop_propagation()
@@ -414,55 +477,94 @@ impl Desktop {
                         || self.session.matches.loading);
             box_ = box_.child(
                 label(if waiting {
-                    "Searching…"
+                    tr("Поиск…")
                 } else {
-                    "No matches"
+                    tr("Ничего не найдено")
                 })
                 .p(px(10.))
                 .text_color(rgb(c.muted)),
             );
         } else {
+            let match_count = matches.len();
             let mut list = col()
                 .id("suggestions")
                 .max_h(px(h - 12.))
                 .w_full()
+                .pr(px(6.))
                 .overflow_y_scroll()
                 .track_scroll(&self.complete.scroll);
-            let selected = self.complete.selected.min(matches.len() - 1);
+            let selected = self.complete.selected.min(match_count - 1);
             let serial = self.complete.serial;
             for (i, item) in matches.into_iter().enumerate() {
                 let pick = item.pick;
-                list = list.child(
-                    tile(("suggestion", i), cx, move |t, w, cx| {
-                        t.accept_candidate(serial, pick.clone(), w, cx)
-                    })
-                    .w_full()
-                    .flex_shrink_0()
-                    .h(px(39.))
-                    .rounded(px(9.))
-                    .gap(px(9.))
-                    .px(px(10.))
-                    .when(i == selected, |s| s.bg(rgb(c.badge)))
-                    .hover(move |s| s.bg(rgb(c.hover)))
-                    .child(icon(item.icon, 15., c.subtle))
+                let mut entry = tile(("suggestion", i), cx, move |t, w, cx| {
+                    t.accept_candidate(serial, pick.clone(), w, cx)
+                })
+                .w_full()
+                .flex_shrink_0()
+                .h(px(34.))
+                .rounded(px(10.))
+                .gap(px(9.))
+                .px(px(10.))
+                .when(i == selected, |s| s.bg(row_hover))
+                .hover(move |s| s.bg(row_hover));
+                if let Some(sym) = item.icon {
+                    entry = entry.child(
+                        row()
+                            .size(px(18.))
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(icon(sym, 15.5, c.muted)),
+                    );
+                }
+                entry = entry
                     .child(
                         label(item.label)
-                            .max_w(px(width * 0.44))
                             .text_size(px(13.5))
-                            .font_weight(FontWeight::MEDIUM),
+                            .text_color(rgb(c.fg))
+                            .when(item.detail.is_empty(), |s| s.flex_1()),
                     )
-                    .child(
-                        label(item.detail)
-                            .flex_1()
-                            .text_size(px(12.5))
-                            .text_color(rgb(c.muted)),
-                    )
-                    .when(i == selected, |s| {
-                        s.child(icon("corner-down-left", 13., c.muted))
-                    }),
-                )
+                    .when(!item.detail.is_empty(), |s| {
+                        s.child(
+                            label(item.detail)
+                                .flex_1()
+                                .text_size(px(13.))
+                                .text_color(rgb(c.muted)),
+                        )
+                    })
+                    .when(!item.right.is_empty(), |s| {
+                        s.child(
+                            label(item.right)
+                                .flex_shrink_0()
+                                .text_size(px(12.5))
+                                .text_color(rgb(c.muted)),
+                        )
+                    });
+                list = list.child(entry);
             }
-            box_ = box_.child(list)
+            let show_fade = (match_count as f32 * 34.) > (h - 16.);
+            box_ = box_.child(
+                div()
+                    .relative()
+                    .w_full()
+                    .child(list)
+                    .when(show_fade, |s| {
+                        s.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right(px(8.))
+                                .h(px(22.))
+                                .bg(linear_gradient(
+                                    180.,
+                                    linear_color_stop(rgba(pop_bg << 8), 0.),
+                                    linear_color_stop(rgba((pop_bg << 8) | 0xf2), 1.),
+                                )),
+                        )
+                    })
+                    .child(typography::scrollbar(&self.complete.scroll, light)),
+            )
         }
         Some(box_)
     }

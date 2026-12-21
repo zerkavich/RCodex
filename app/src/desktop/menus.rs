@@ -1234,77 +1234,78 @@ impl Desktop {
                 ));
             }
             Menu::Add => {
+                let light = self.prefs().light;
+                let row_hover = rgba(if light { 0x0000000c } else { 0xffffff12 });
+                let kbd_bg = rgba(if light { 0x00000010 } else { 0xffffff12 });
+                let add_heading = |text: &str, top_gap: f32| -> AnyElement {
+                    label(text.to_owned())
+                        .h(px(26.))
+                        .mt(px(top_gap))
+                        .pt(px(3.))
+                        .mx(px(10.))
+                        .text_size(px(12.5))
+                        .text_color(rgb(c.muted))
+                        .flex_shrink_0()
+                        .into_any_element()
+                };
                 let add_row = |num: usize,
                                selected: bool,
-                               img: &'static str,
-                               tint: Option<u32>,
+                               img: Option<(&'static str, u32)>,
                                title: String,
                                desc: String,
-                               right_text: String,
-                               right_accent: Option<u32>,
+                               right_kbd: String,
                                action: MenuAction,
                                cx: &mut Cx|
                  -> AnyElement {
-                    let badge_el: AnyElement = if let Some(color) = tint {
-                        row()
-                            .size(px(24.))
-                            .rounded(px(7.))
-                            .justify_center()
-                            .flex_shrink_0()
-                            .bg(rgba((color << 8) | 0x26))
-                            .child(icon(img, 14., color))
-                            .into_any_element()
-                    } else {
-                        row()
-                            .size(px(24.))
-                            .justify_center()
-                            .flex_shrink_0()
-                            .child(icon(img, 15.5, c.subtle))
-                            .into_any_element()
-                    };
-                    tile(("menu-option", num), cx, move |t, w, cx| action(t, w, cx))
-                        .when(selected, |s| s.bg(rgb(c.pop_hover)))
+                    let mut entry = tile(("menu-option", num), cx, move |t, w, cx| action(t, w, cx))
+                        .when(selected, |s| s.bg(row_hover))
                         .gap(px(9.))
                         .w_full()
-                        .h(px(36.))
-                        .px(px(8.))
+                        .h(px(34.))
+                        .px(px(10.))
                         .flex_shrink_0()
                         .rounded(px(10.))
-                        .hover(move |s| s.bg(rgb(c.pop_hover)))
-                        .child(badge_el)
+                        .hover(move |s| s.bg(row_hover));
+                    if let Some((sym, col_hex)) = img {
+                        entry = entry.child(
+                            row()
+                                .size(px(18.))
+                                .justify_center()
+                                .flex_shrink_0()
+                                .child(icon(sym, 16., col_hex)),
+                        );
+                    }
+                    entry
                         .child(
                             label(title)
-                                .text_size(px(13.2))
+                                .text_size(px(13.5))
+                                .text_color(rgb(c.fg))
                                 .when(desc.is_empty(), |s| s.flex_1()),
                         )
                         .when(!desc.is_empty(), |s| {
                             s.child(
                                 label(desc)
                                     .flex_1()
-                                    .text_size(px(12.))
+                                    .text_size(px(13.))
                                     .text_color(rgb(c.muted)),
                             )
                         })
-                        .when(!right_text.is_empty(), |s| {
+                        .when(!right_kbd.is_empty(), |s| {
                             s.child(
-                                label(right_text)
+                                label(right_kbd)
                                     .flex_shrink_0()
                                     .text_size(px(11.5))
-                                    .text_color(rgb(right_accent.unwrap_or(c.muted)))
-                                    .rounded(px(6.))
-                                    .px(px(6.))
+                                    .text_color(rgb(c.fg))
+                                    .rounded_full()
+                                    .px(px(8.))
                                     .py(px(2.))
-                                    .bg(if let Some(col_hex) = right_accent {
-                                        rgba((col_hex << 8) | 0x22)
-                                    } else {
-                                        rgb(c.pop_border)
-                                    }),
+                                    .bg(kbd_bg),
                             )
                         })
                         .into_any_element()
                 };
                 macro_rules! push_add {
-                    ($icon:expr, $tint:expr, $title:expr, $desc:expr, $right:expr, $right_accent:expr, $action:expr) => {{
+                    ($icon:expr, $title:expr, $desc:expr, $right:expr, $action:expr) => {{
                         let num = children.len();
                         let index = self.menu_keys.callbacks.borrow().len();
                         let action: MenuAction = Rc::new($action);
@@ -1317,101 +1318,91 @@ impl Desktop {
                             num,
                             selected,
                             $icon,
-                            $tint,
                             ($title).to_string(),
                             ($desc).to_string(),
                             ($right).to_string(),
-                            $right_accent,
                             action,
                             cx,
                         ));
-                        total += 36.;
+                        total += 34.;
                     }};
                 }
 
-                // Section 1: Add (Добавить)
-                heading!(tr("Add"));
+                // Section 1: Добавить
+                children.push(add_heading(tr("Добавить"), 0.));
+                total += 26.;
                 push_add!(
-                    "paperclip",
-                    None,
+                    Some(("paperclip", c.subtle)),
                     tr("Файлы и папки"),
-                    tr("Прикрепите файлы к сообщению"),
+                    "",
                     self.hint("Ctrl+U"),
-                    None,
                     |t, w, cx| t.picker(false, w, cx)
-                );
-                let plan_on = self.chat().planning == Some(true);
-                push_add!(
-                    if plan_on { "check" } else { "list-checks" },
-                    plan_on.then_some(c.good),
-                    tr("Режим планирования"),
-                    if plan_on {
-                        tr("Выключить режим «План»")
-                    } else {
-                        tr("Спланируйте изменения перед выполнением")
-                    },
-                    if plan_on {
-                        format!("{} · {}", tr("Вкл"), self.hint("Shift+Tab"))
-                    } else {
-                        self.hint("Shift+Tab")
-                    },
-                    plan_on.then_some(c.good),
-                    |t, w, cx| t.toggle_planning(w, cx)
                 );
                 if self.session.stored() {
                     let goal_active = self.chat().goal.is_some();
                     push_add!(
-                        "target",
-                        goal_active.then_some(0x3b82f6),
+                        Some(("target", if goal_active { 0x60a5fa } else { c.subtle })),
                         tr("Цель"),
                         tr("Поставьте цель, к которой будете двигаться"),
-                        if goal_active { tr("Активно") } else { "" },
-                        goal_active.then_some(0x3b82f6),
+                        "",
                         |t, w, cx| t.show_modal(Modal::Goal, w, cx)
                     );
                 }
+                let plan_on = self.chat().planning == Some(true);
                 push_add!(
-                    "git-branch",
-                    None,
+                    Some(("plan-lightbulb", if plan_on { 0x60a5fa } else { c.subtle })),
+                    tr("Режим планирования"),
+                    if plan_on {
+                        tr("Выключить режим «План»")
+                    } else {
+                        tr("Режим планирования включен")
+                    },
+                    "",
+                    |t, w, cx| t.toggle_planning(w, cx)
+                );
+                push_add!(
+                    Some(("git-branch", c.subtle)),
                     "Cascade",
                     tr("Автоэскалация по тесту"),
                     "",
-                    None,
                     |t, w, cx| t.open_hud_solver("cascade", w, cx)
                 );
                 push_add!(
-                    "layers",
-                    None,
+                    Some(("layers", c.subtle)),
                     "Best-of-3",
                     tr("3 попытки с выбором лучшей"),
                     "",
-                    None,
                     |t, w, cx| t.open_hud_solver("best-of-3", w, cx)
                 );
-                if self.session.can_side_chat() {
-                    push_add!(
-                        "messages-square",
-                        None,
-                        tr("Открыть дополнительный чат"),
-                        tr("Задайте уточнение в боковой панели"),
-                        self.hint("Ctrl+Alt+S"),
-                        None,
-                        |t, w, cx| t.show_side_chat(false, w, cx)
-                    );
-                }
                 if self.browser.current().is_some_and(|t| !t.url.is_empty()) {
                     push_add!(
-                        "globe",
-                        None,
+                        Some(("globe", c.subtle)),
                         tr("Добавить текущий URL"),
                         "",
                         "",
-                        None,
                         |t, w, cx| t.attach_url(w, cx)
                     );
                 }
 
-                // Section 2: Plugins & MCP (Плагины)
+                // Section 2: Плагины
+                let mut ordered_plugins: Vec<_> = self
+                    .session
+                    .plugins
+                    .iter()
+                    .chain(&self.session.catalog.apps)
+                    .filter(|m| !m.name.eq_ignore_ascii_case("plan"))
+                    .collect();
+                ordered_plugins.sort_by_key(|m| {
+                    let rank = match m.name.to_ascii_lowercase().as_str() {
+                        "browser" => 0u8,
+                        "computer use" | "computer-use" => 1,
+                        "visualize" => 2,
+                        "context-mode" => 3,
+                        "ponytail" => 4,
+                        _ => 5,
+                    };
+                    (rank, m.name.to_lowercase())
+                });
                 let extra_servers: Vec<_> = self
                     .session
                     .extensions
@@ -1425,138 +1416,94 @@ impl Desktop {
                             .any(|p| p.name.eq_ignore_ascii_case(&srv.name))
                     })
                     .collect();
-                let has_plugins = !self.session.plugins.is_empty()
-                    || !self.session.catalog.apps.is_empty()
-                    || !extra_servers.is_empty();
-                bar!();
-                heading!(tr("Плагины"));
-                if has_plugins {
-                    // Prioritize context-mode first, then remaining plugins and apps
-                    let mut ordered_plugins: Vec<_> = self
-                        .session
-                        .plugins
-                        .iter()
-                        .chain(&self.session.catalog.apps)
-                        .collect();
-                    ordered_plugins.sort_by_key(|m| {
-                        let is_ctx = m.name.eq_ignore_ascii_case("context-mode");
-                        (!is_ctx, m.name.to_lowercase())
-                    });
+                if !ordered_plugins.is_empty() || !extra_servers.is_empty() {
+                    children.push(add_heading(tr("Плагины"), 8.));
+                    total += 34.;
                     for plug in ordered_plugins {
                         let pname = plug.name.clone();
                         let ppath = plug.path.clone();
-                        let attached = self
-                            .chat()
-                            .draft
-                            .skills
-                            .iter()
-                            .any(|(_, p)| p == &ppath);
-                        let tint = plug.brand_color.or_else(|| {
-                            plug.name
-                                .eq_ignore_ascii_case("context-mode")
-                                .then_some(0xf59e0b)
-                        });
-                        let right = if attached {
-                            "✓".to_owned()
-                        } else if plug.path.starts_with("app://") {
-                            tr("Приложения").to_owned()
-                        } else {
-                            String::new()
+                        let display = integrations::localized_plugin_name(&plug.name);
+                        let icon_color = match plug.name.to_ascii_lowercase().as_str() {
+                            "browser" => 0x3b82f6,
+                            "computer use" | "computer-use" => 0x60a5fa,
+                            "visualize" => 0x38bdf8,
+                            "context-mode" => 0xf59e0b,
+                            "ponytail" => c.fg,
+                            _ => plug.brand_color.unwrap_or(c.subtle),
                         };
                         push_add!(
-                            integrations::plugin_icon(&plug.name),
-                            tint,
-                            plug.name,
+                            Some((integrations::plugin_icon(&plug.name), icon_color)),
+                            display,
                             plug.description,
-                            right,
-                            attached.then_some(c.good),
+                            "",
                             move |t, w, cx| t.insert_plugin_or_mcp(&pname, &ppath, w, cx)
                         );
                     }
                     for srv in extra_servers {
                         let sname = srv.name.clone();
                         let spath = format!("mcp://{}", srv.name);
-                        let tool_desc = if srv.tools.is_empty() {
+                        let desc = if srv.tools.is_empty() {
                             tr(&srv.runtime).to_owned()
                         } else {
-                            format!("{} · {} tools", tr(&srv.runtime), srv.tools.len())
+                            format!("MCP · {} tools", srv.tools.len())
                         };
-                        let connected = srv.runtime == "Connected";
                         push_add!(
-                            "mcp-badge",
-                            Some(MCP_ACCENT),
+                            Some(("mcp-badge", MCP_ACCENT)),
                             srv.name,
-                            tool_desc,
-                            "MCP",
-                            Some(if connected { c.good } else { MCP_ACCENT }),
+                            desc,
+                            "",
                             move |t, w, cx| t.insert_plugin_or_mcp(&sname, &spath, w, cx)
                         );
                     }
                 }
-                push_add!(
-                    "puzzle",
-                    None,
-                    tr("Управление плагинами…"),
-                    "",
-                    "",
-                    None,
-                    |t, w, cx| t.open_integrations_page(settings::Page::Plugins, w, cx)
-                );
 
-                // Section 3: Skills (Скиллы)
-                bar!();
-                heading!(tr("Скиллы"));
-                let mut ordered_skills: Vec<_> = self.session.skills.iter().collect();
-                ordered_skills.sort_by_key(|sk| {
-                    let scope = self
-                        .session
-                        .extensions
-                        .skills
-                        .iter()
-                        .find(|inst| inst.path == sk.path)
-                        .map(|inst| inst.source.as_str())
-                        .unwrap_or("Personal");
-                    let rank = match scope {
-                        "Project" => 0u8,
-                        "Personal" => 1,
-                        "Plugin" => 2,
-                        _ => 3,
-                    };
-                    (rank, sk.name.to_lowercase())
-                });
-                for skill in ordered_skills {
-                    let sname = skill.name.clone();
-                    let spath = skill.path.clone();
-                    let attached = self
-                        .chat()
-                        .draft
-                        .skills
-                        .iter()
-                        .any(|(_, p)| p == &spath);
-                    let badge_txt = if attached {
-                        format!("✓ ${}", skill.name)
-                    } else {
-                        format!("${}", skill.name)
-                    };
-                    push_add!(
-                        "blocks",
-                        Some(c.purple),
-                        skill.name,
-                        skill.description,
-                        badge_txt,
-                        attached.then_some(c.good),
-                        move |t, w, cx| t.insert_skill_token(&sname, &spath, w, cx)
-                    );
+                // Section 3: Агенты (custom agents from ~/.codex/agents/*.toml, icon-free like original)
+                if !self.session.extensions.agents.is_empty() {
+                    children.push(add_heading(tr("Агенты"), 8.));
+                    total += 34.;
+                    for agent in &self.session.extensions.agents {
+                        let aid = agent.id.clone();
+                        push_add!(
+                            None,
+                            agent.title,
+                            agent.description,
+                            "",
+                            move |t, w, cx| t.insert_agent_mention(&aid, w, cx)
+                        );
+                    }
                 }
-                push_add!(
-                    "blocks",
-                    None,
-                    tr("Управление скиллами…"),
-                    "",
-                    "",
-                    None,
-                    |t, w, cx| t.open_integrations_page(settings::Page::Skills, w, cx)
+
+                // Section 4: Файлы и чаты
+                children.push(add_heading(tr("Файлы и чаты"), 8.));
+                total += 34.;
+                let num = children.len();
+                let index = self.menu_keys.callbacks.borrow().len();
+                let search_action: MenuAction =
+                    Rc::new(|t, w, cx| t.show_modal(Modal::Search, w, cx));
+                self.menu_keys
+                    .callbacks
+                    .borrow_mut()
+                    .push((num, Rc::clone(&search_action)));
+                let selected = self.menu_keys.selected == Some(index);
+                children.push(
+                    tile(("menu-option", num), cx, move |t, w, cx| {
+                        search_action(t, w, cx)
+                    })
+                    .when(selected, |s| s.bg(row_hover))
+                    .w_full()
+                    .h(px(32.))
+                    .px(px(10.))
+                    .flex_shrink_0()
+                    .rounded(px(10.))
+                    .hover(move |s| s.bg(row_hover))
+                    .child(
+                        label(tr("Введите запрос для поиска файлов или чатов"))
+                            .text_size(px(13.))
+                            .text_color(rgb(c.muted)),
+                    )
+                    .into_any_element(),
                 );
+                total += 32.;
             }
             Menu::Location => {
                 heading!(tr("Where should this chat run?"));
@@ -2096,12 +2043,10 @@ impl Desktop {
         let enter = self.motion.menu_opacity;
         let dy = if y < self.menu_xy.1 { 5. } else { -5. };
         let is_add = menu == Menu::Add;
+        let light = self.prefs().light;
+        let add_bg = if light { 0xffffff } else { 0x232224 };
         let pop_border = if is_add {
-            rgba(if self.prefs().light {
-                0x00000018
-            } else {
-                0xffffff1c
-            })
+            rgba(if light { 0x00000018 } else { 0xffffff1a })
         } else {
             rgb(c.pop_border)
         };
@@ -2116,10 +2061,10 @@ impl Desktop {
             })
             .w(px(menu_w))
             .max_h(px(max_h))
-            .rounded(px(if is_add { 16. } else { 14. }))
+            .rounded(px(if is_add { 18. } else { 14. }))
             .border_1()
             .border_color(pop_border)
-            .bg(rgb(c.pop))
+            .bg(rgb(if is_add { add_bg } else { c.pop }))
             .p(px(if is_add { 6. } else { 5. }))
             .shadow_lg()
             .text_size(px(13.4))
@@ -2142,6 +2087,9 @@ impl Desktop {
             }));
         if is_add {
             let inner_h = (max_h - 12.).max(40.);
+            let show_fade =
+                self.menu_keys.scroll.max_offset().y + self.menu_keys.scroll.offset().y > px(4.)
+                    || total > max_h + 4.;
             popup = popup.child(
                 div()
                     .relative()
@@ -2153,13 +2101,25 @@ impl Desktop {
                             .max_h(px(inner_h))
                             .overflow_y_scroll()
                             .track_scroll(&self.menu_keys.scroll)
-                            .pr(px(5.))
+                            .pr(px(6.))
                             .children(children),
                     )
-                    .child(typography::scrollbar(
-                        &self.menu_keys.scroll,
-                        self.prefs().light,
-                    )),
+                    .when(show_fade, |s| {
+                        s.child(
+                            div()
+                                .absolute()
+                                .bottom_0()
+                                .left_0()
+                                .right(px(8.))
+                                .h(px(24.))
+                                .bg(linear_gradient(
+                                    180.,
+                                    linear_color_stop(rgba(add_bg << 8), 0.),
+                                    linear_color_stop(rgba((add_bg << 8) | 0xf2), 1.),
+                                )),
+                        )
+                    })
+                    .child(typography::scrollbar(&self.menu_keys.scroll, light)),
             );
         } else {
             popup = popup

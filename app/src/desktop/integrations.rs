@@ -307,26 +307,9 @@ impl Desktop {
         self.show_modal(Modal::Settings, w, cx);
         self.select_page(page, cx);
     }
-    pub(super) fn insert_skill_token(
-        &mut self,
-        name: &str,
-        path: &str,
-        w: &mut Win,
-        cx: &mut Cx,
-    ) {
-        let valid = self
-            .session
-            .skills
-            .iter()
-            .any(|m| m.name == name && m.path == path);
-        if !valid {
-            return;
-        }
-        let token = format!("${name}");
+    pub(super) fn insert_agent_mention(&mut self, agent_id: &str, w: &mut Win, cx: &mut Cx) {
+        let token = format!("@{agent_id}");
         let chat = self.session.chat_mut();
-        if !chat.draft.skills.iter().any(|v| v.1 == path) {
-            chat.draft.skills.push((name.to_owned(), path.to_owned()));
-        }
         if !chat.draft.text.split_whitespace().any(|w| w == token) {
             if !chat.draft.text.is_empty() && !chat.draft.text.ends_with([' ', '\n', '\t']) {
                 chat.draft.text.push(' ');
@@ -1182,13 +1165,21 @@ impl Desktop {
     }
 }
 
+pub(super) fn localized_plugin_name(name: &str) -> String {
+    match name.to_ascii_lowercase().as_str() {
+        "browser" => tr("Браузер").to_owned(),
+        "computer use" | "computer-use" => tr("Компьютер").to_owned(),
+        _ => name.to_owned(),
+    }
+}
+
 pub(super) fn plugin_icon(name: &str) -> &'static str {
     match name.to_ascii_lowercase().as_str() {
         "context-mode" => "mcp-badge",
-        "browser" | "chrome" => "globe",
-        "computer use" | "computer-use" => "monitor",
+        "browser" | "chrome" | "браузер" => "globe",
+        "computer use" | "computer-use" | "компьютер" => "monitor",
         "visualize" => "sparkles",
-        "plan" => "list-checks",
+        "plan" => "plan-lightbulb",
         "documents" | "pdf" | "latex" => "file-text",
         "spreadsheets" => "table",
         "presentations" => "layout-grid",

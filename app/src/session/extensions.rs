@@ -98,9 +98,16 @@ impl Server {
         })
     }
 }
+#[derive(Clone, Default)]
+pub struct CustomAgent {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+}
 #[derive(Default)]
 pub struct Inventory {
     pub skills: Vec<Installed>,
+    pub agents: Vec<CustomAgent>,
     pub cwd: String,
     pub problems: usize,
     pub changing: Option<String>,
@@ -695,6 +702,10 @@ pub(crate) fn discover_local_config(
             let short_desc = s(ui, "shortDescription");
             let long_desc = s(ui, "longDescription");
             let top_desc = s(&manifest, "description");
+            // Skip internal/headless runtime glue plugins that lack a user-facing interface block.
+            if ui.is_null() || (display.is_empty() && short_desc.is_empty()) {
+                continue;
+            }
             let summary = if !short_desc.is_empty() {
                 short_desc
             } else if !top_desc.is_empty() {
@@ -702,10 +713,6 @@ pub(crate) fn discover_local_config(
             } else {
                 long_desc
             };
-            // Skip internal/headless runtime glue plugins with no display metadata.
-            if display.is_empty() && summary.is_empty() {
-                continue;
-            }
             let title = if display.is_empty() { short } else { display };
             let color = parse_hex_color(s(ui, "brandColor"))
                 .or_else(|| default_plugin_color(short));
@@ -855,6 +862,88 @@ fn scan_skills_root(
     }
 }
 
+pub(crate) fn humanize_slug(raw: &str) -> String {
+    raw.split(['-', '_', ' '])
+        .filter(|part| !part.is_empty())
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "cli" => "CLI".to_owned(),
+            "url" => "URL".to_owned(),
+            "pdf" => "PDF".to_owned(),
+            "ai" => "AI".to_owned(),
+            "mcp" => "MCP".to_owned(),
+            "ui" => "UI".to_owned(),
+            "pr" => "PR".to_owned(),
+            "ru" => "Ru".to_owned(),
+            "with" | "and" | "or" | "of" | "to" | "for" | "in" | "the" => part.to_lowercase(),
+            _ => {
+                let mut ch = part.chars();
+                match ch.next() {
+                    Some(first) => first.to_uppercase().to_string() + ch.as_str(),
+                    None => String::new(),
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+pub(crate) fn discover_local_agents(cwd: &str, codex_home: &Path) -> Vec<CustomAgent> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    let mut dirs = Vec::new();
+    if !cwd.is_empty() {
+        dirs.push(Path::new(cwd).join(".codex/agents"));
+    }
+    dirs.push(codex_home.join("agents"));
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file()
+                || path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_none_or(|ext| !ext.eq_ignore_ascii_case("toml"))
+            {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(tbl) = raw.trim_start_matches('\u{feff}').parse::<toml::Table>() else {
+                continue;
+            };
+            let fallback_id = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            let id = tbl
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(fallback_id);
+            if id.is_empty() || !seen.insert(id.to_ascii_lowercase()) {
+                continue;
+            }
+            let desc = tbl
+                .get("description")
+                .and_then(toml::Value::as_str)
+                .map(|d| one_line(d, 220))
+                .unwrap_or_default();
+            out.push(CustomAgent {
+                id: id.to_owned(),
+                title: humanize_slug(id),
+                description: desc,
+            });
+        }
+    }
+    out.sort_by_cached_key(|a| a.title.to_lowercase());
+    out
+}
+
 pub(crate) fn discover_local_skills(
     cwd: &str,
     codex_home: &Path,
@@ -878,6 +967,7 @@ pub(crate) fn discover_local_skills(
             scan_skills_root(&u_skills, "Personal", "", disabled, &mut seen, &mut found);
             scan_skills_root(&u_skills.join(".system"), "System", "", disabled, &mut seen, &mut found);
         }
+        scan_skills_root(&uh.join(".agents/skills"), "Personal", "", disabled, &mut seen, &mut found);
     }
     for (plugin_id, dir) in plugin_skill_dirs {
         scan_skills_root(dir, "Plugin", plugin_id, disabled, &mut seen, &mut found);
@@ -890,6 +980,13 @@ impl Session {
     pub(crate) fn merge_local_extensions(&mut self) {
         self.merge_local_plugins_and_mcp();
         self.merge_local_skills();
+        self.merge_local_agents();
+    }
+
+    pub(crate) fn merge_local_agents(&mut self) {
+        let home = crate::transport::codex_home();
+        let cwd = self.skills_folder();
+        self.extensions.agents = discover_local_agents(&cwd, &home);
     }
 
     pub(crate) fn merge_local_plugins_and_mcp(&mut self) {
@@ -1130,5 +1227,17 @@ command = "node_repl.exe"
         assert!(by_name["openai-docs"].enabled);
         assert_eq!(by_name["ctx-stats"].source, "Plugin");
         assert_eq!(by_name["ctx-stats"].plugin, "context-mode@context-mode");
+
+        fs::create_dir_all(home.join("agents")).unwrap();
+        fs::write(
+            home.join("agents/sol_flash_builder.toml"),
+            "name = \"sol_flash_builder\"\ndescription = \"Implement bundle\"\n",
+        )
+        .unwrap();
+        let agents = discover_local_agents(proj.to_str().unwrap(), &home);
+        assert_eq!(agents.len(), 1);
+        assert_eq!(agents[0].id, "sol_flash_builder");
+        assert_eq!(agents[0].title, "Sol Flash Builder");
+        assert_eq!(agents[0].description, "Implement bundle");
     }
 }

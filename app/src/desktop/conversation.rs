@@ -1808,7 +1808,10 @@ impl Desktop {
                         let opening = t.menu != Some(Menu::Add);
                         t.popup(Menu::Add);
                         if opening && !t.session.client.is_fixture() {
-                            if t.session.plugins.is_empty() && t.session.skills.is_empty() {
+                            if t.session.plugins.is_empty()
+                                || t.session.skills.is_empty()
+                                || t.session.extensions.agents.is_empty()
+                            {
                                 t.session.merge_local_extensions();
                             }
                             if t.session.ready {
