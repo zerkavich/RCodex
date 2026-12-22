@@ -556,22 +556,25 @@ impl Desktop {
                     )
                 })
                 .child(space());
-            if width > 660. && self.panel.is_none() {
+            if self.panel.is_none() {
+                let pinned = &self.prefs().pinned_header_buttons;
                 let cwd = self.cwd();
-                let show_quick = width > 780. && !cwd.is_empty() && Path::new(&cwd).is_dir();
-                if show_quick {
-                    let code_dir = cwd.clone();
-                    let exp_dir = cwd.clone();
-                    top = top
-                        .child(button(
+                let has_dir = !cwd.is_empty() && Path::new(&cwd).is_dir();
+                if width > 560. {
+                    if pinned.iter().any(|k| k == "vscode") && has_dir {
+                        let code_dir = cwd.clone();
+                        top = top.child(button(
                             "header-open-vscode",
-                            "file-code",
+                            "vscode",
                             tr("Открыть в VS Code"),
                             c,
                             cx,
                             move |t, _, cx| t.open_in_vscode(Path::new(&code_dir), cx),
-                        ))
-                        .child(button(
+                        ));
+                    }
+                    if pinned.iter().any(|k| k == "explorer") && has_dir {
+                        let exp_dir = cwd.clone();
+                        top = top.child(button(
                             "header-open-explorer",
                             "folder-open",
                             tr("Открыть в Проводнике"),
@@ -579,45 +582,60 @@ impl Desktop {
                             cx,
                             move |t, _, cx| t.open_in_explorer(Path::new(&exp_dir), cx),
                         ));
+                    }
+                    if pinned.iter().any(|k| k == "review") {
+                        top = top.child(button(
+                            "git",
+                            "git-branch",
+                            self.hint(tr("Review changes  Ctrl+Shift+G")),
+                            c,
+                            cx,
+                            |t, w, cx| t.open_panel(Panel::Review, w, cx),
+                        ));
+                    }
+                    if pinned.iter().any(|k| k == "terminal") {
+                        top = top.child(button(
+                            "shell",
+                            "square-terminal",
+                            self.hint(tr("Terminal  Ctrl+J")),
+                            c,
+                            cx,
+                            |t, w, cx| t.open_panel(Panel::Terminal, w, cx),
+                        ));
+                    }
+                    if pinned.iter().any(|k| k == "browser") {
+                        top = top.child(button(
+                            "browse",
+                            "globe",
+                            self.hint(tr("Browser  Ctrl+Shift+B")),
+                            c,
+                            cx,
+                            |t, w, cx| t.open_panel(Panel::Browser, w, cx),
+                        ));
+                    }
+                    if pinned.iter().any(|k| k == "share") {
+                        top = top.child(button(
+                            "share",
+                            "upload",
+                            tr("Share or copy"),
+                            c,
+                            cx,
+                            |t, _, _| t.popup(Menu::Share),
+                        ));
+                    }
                 }
-                top = top
-                    .child(button(
-                        "git",
-                        "git-branch",
-                        self.hint(tr("Review changes  Ctrl+Shift+G")),
-                        c,
-                        cx,
-                        |t, w, cx| t.open_panel(Panel::Review, w, cx),
-                    ))
-                    .child(button(
-                        "shell",
-                        "square-terminal",
-                        self.hint(tr("Terminal  Ctrl+J")),
-                        c,
-                        cx,
-                        |t, w, cx| t.open_panel(Panel::Terminal, w, cx),
-                    ))
-                    .child(button(
-                        "browse",
-                        "globe",
-                        self.hint(tr("Browser  Ctrl+Shift+B")),
-                        c,
-                        cx,
-                        |t, w, cx| t.open_panel(Panel::Browser, w, cx),
-                    ));
             }
             top = top
                 .child(button(
-                    "share",
-                    "upload",
-                    tr("Share or copy"),
+                    "header-more",
+                    "ellipsis",
+                    tr("Действия чата и закрепление кнопок"),
                     c,
                     cx,
-                    |t, _, _| t.popup(Menu::Share),
+                    |t, _, _| t.popup(Menu::HeaderActions),
                 ))
                 .when(self.panel.is_none(), |s| {
-                    s.child(self.panel_menu_button("panels", c, cx))
-                        .child(self.right_panel_toggle("right-panel-toggle", c, cx))
+                    s.child(self.right_panel_toggle("right-panel-toggle", c, cx))
                 });
         }
         pane = pane.child(top);
@@ -2197,8 +2215,11 @@ impl Desktop {
         let scale = self.last_scale;
         let chat = self.chat();
         let anchor = self.composer_bounds.clone();
-        let drop_accent = self.prefs().accent;
-        let drop_bg = if light { 0xeef4ff } else { 0x1b2434 };
+        let drop_accent = if light { 0x0285ff } else { 0x7ab8ff };
+        let drop_bg = if light { 0xf4f8ff } else { 0x161b24 };
+        let file_drag_active = self
+            .file_drag_at
+            .is_some_and(|at| at.elapsed() < Duration::from_millis(450));
         let mut compose = col()
             .w(px(width))
             .flex_shrink_0()
@@ -2217,8 +2238,13 @@ impl Desktop {
             .drag_over::<ExternalPaths>(move |s, _, _, _| {
                 s.bg(rgb(drop_bg))
                     .border_2()
+                    .border_dashed()
                     .border_color(rgb(drop_accent))
             })
+            .on_drag_move::<ExternalPaths>(cx.listener(|this, _, _, cx| {
+                this.file_drag_at = Some(std::time::Instant::now());
+                cx.notify();
+            }))
             .on_drop(cx.listener(|this, files: &ExternalPaths, w, cx| {
                 cx.stop_propagation();
                 this.handle_dropped_paths(files.paths(), w, cx);
@@ -3281,6 +3307,36 @@ impl Desktop {
                 .w_full()
                 .flex_shrink_0()
                 .child(compose.child(controls))
+                .when(file_drag_active, |s| {
+                    let overlay_bg = rgba(if light { 0xf5f8ffe8 } else { 0x141820e6 });
+                    let overlay_bd = rgba(if light { 0x0285ff99 } else { 0x7ab8ff88 });
+                    let overlay_fg = if light { 0x0f172a } else { 0xe5e7eb };
+                    s.child(
+                        row()
+                            .id("composer-drop-overlay")
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(20.))
+                            .bg(overlay_bg)
+                            .border_2()
+                            .border_dashed()
+                            .border_color(overlay_bd)
+                            .justify_center()
+                            .items_center()
+                            .gap(px(8.))
+                            .on_drop(cx.listener(|this, files: &ExternalPaths, w, cx| {
+                                cx.stop_propagation();
+                                this.handle_dropped_paths(files.paths(), w, cx);
+                            }))
+                            .child(icon("upload", 17., if light { 0x0285ff } else { 0x7ab8ff }))
+                            .child(
+                                label(tr("Перетащите файлы или изображения"))
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(overlay_fg)),
+                            ),
+                    )
+                })
                 .child(
                     canvas(
                         |_, _, _| (),

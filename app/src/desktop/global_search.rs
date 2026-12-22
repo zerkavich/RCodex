@@ -584,51 +584,47 @@ impl Desktop {
 
     pub(super) fn global_search_dialog(&self, width: f32, height: f32, cx: &mut Cx) -> Tile {
         let c = self.colors();
-        let w = (width - 64.).clamp(360., 700.);
+        let light = self.prefs().light;
+        let w = (width - 40.).clamp(360., 600.);
         let max_h = (height - 120.).clamp(240., 520.);
+        let match_mark = |active: bool| -> HighlightStyle {
+            let (bg, fg) = if light {
+                if active {
+                    (0x0285ff2e, c.fg)
+                } else {
+                    (0x0285ff1a, c.fg)
+                }
+            } else if active {
+                (0x99ceff3a, 0xffffff)
+            } else {
+                (0x99ceff22, c.fg)
+            };
+            HighlightStyle {
+                color: Some(rgb(fg).into()),
+                background_color: Some(rgba(bg).into()),
+                ..Default::default()
+            }
+        };
         let mut card = col()
             .id("global-search-modal")
             .w(px(w))
             .max_h(px(max_h))
-            .p(px(16.))
-            .gap(px(10.))
-            .rounded(px(16.))
+            .rounded(px(14.))
             .bg(rgb(c.pop))
             .border_1()
             .border_color(rgb(c.pop_border))
             .shadow_lg()
+            .overflow_hidden()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 row()
                     .w_full()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(icon("search", 16., c.muted))
-                    .child(
-                        label(tr("Поиск по всем чатам"))
-                            .text_size(px(14.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(c.fg)),
-                    )
-                    .child(space())
-                    .child(
-                        label("Ctrl+Shift+F")
-                            .text_size(px(11.5))
-                            .text_color(rgb(c.muted)),
-                    ),
-            )
-            .child(
-                row()
-                    .w_full()
                     .flex_shrink_0()
-                    .rounded(px(10.))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .gap(px(8.))
-                    .bg(rgb(c.bg))
-                    .border_1()
-                    .border_color(rgb(c.border))
-                    .child(icon("search", 15., c.muted))
+                    .h(px(48.))
+                    .px(px(14.))
+                    .gap(px(10.))
+                    .items_center()
+                    .child(icon("search", 16., c.muted))
                     .child(
                         div().min_w_0().flex_1().child(
                             Input::new(&self.query)
@@ -636,24 +632,40 @@ impl Desktop {
                                 .bordered(false)
                                 .aria_label(tr("Поиск по содержимому всех чатов")),
                         ),
+                    )
+                    .child(
+                        label("Ctrl+Shift+F")
+                            .flex_shrink_0()
+                            .px(px(6.))
+                            .py(px(2.))
+                            .rounded(px(5.))
+                            .bg(rgb(c.raised))
+                            .border_1()
+                            .border_color(rgb(c.border))
+                            .text_size(px(11.))
+                            .text_color(rgb(c.muted)),
                     ),
-            );
+            )
+            .child(line(c));
 
         let mut list = col()
             .id("global-search-results")
             .w_full()
             .flex_1()
             .min_h(px(120.))
+            .max_h(px((max_h - 94.).max(140.)))
             .overflow_y_scroll()
             .track_scroll(&self.results_scroll)
-            .gap(px(4.));
+            .px(px(8.))
+            .py(px(6.))
+            .gap(px(2.));
 
         if self.global_search.busy {
             list = list.child(
                 row()
                     .w_full()
                     .justify_center()
-                    .py(px(28.))
+                    .py(px(32.))
                     .child(
                         label(tr("Поиск…"))
                             .text_size(px(13.))
@@ -665,7 +677,7 @@ impl Desktop {
                 row()
                     .w_full()
                     .justify_center()
-                    .py(px(28.))
+                    .py(px(32.))
                     .child(
                         label(tr("Введите текст для поиска по всем локальным чатам"))
                             .text_size(px(13.))
@@ -677,7 +689,7 @@ impl Desktop {
                 row()
                     .w_full()
                     .justify_center()
-                    .py(px(28.))
+                    .py(px(32.))
                     .child(
                         label(tr("Совпадений не найдено"))
                             .text_size(px(13.))
@@ -695,7 +707,7 @@ impl Desktop {
                     (true, true) => String::new(),
                 };
                 let snippet_el = StyledText::new(hit.snippet.clone())
-                    .with_highlights([(hit.highlight.clone(), find_chat::mark(selected))]);
+                    .with_highlights([(hit.highlight.clone(), match_mark(selected))]);
                 let item = tile(("gsearch-hit", i), cx, move |t, w, cx| {
                     t.open_global_search_hit(clicked.clone(), w, cx)
                 })
@@ -743,15 +755,47 @@ impl Desktop {
                 list = list.child(item);
             }
         }
-        card = card.child(list);
-        if self.global_search.truncated {
-            card = card.child(
-                label(tr("Показаны первые совпадения. Уточните запрос."))
+        card = card
+            .child(
+                col()
+                    .w_full()
+                    .relative()
+                    .child(list)
+                    .child(typography::scrollbar(&self.results_scroll, light)),
+            )
+            .child(line(c))
+            .child(
+                row()
+                    .w_full()
+                    .flex_shrink_0()
+                    .h(px(36.))
+                    .px(px(14.))
+                    .items_center()
+                    .gap(px(10.))
                     .text_size(px(11.5))
-                    .text_color(rgb(c.muted)),
+                    .text_color(rgb(c.muted))
+                    .child(label(tr("Поиск по всем чатам")))
+                    .when(self.global_search.truncated, |s| {
+                        s.child(label("·")).child(label(tr("Показаны первые совпадения")))
+                    })
+                    .child(space())
+                    .child(label("Enter — открыть · Esc — закрыть")),
             );
-        }
-        card
+        row()
+            .id("modal-backdrop")
+            .absolute()
+            .inset_0()
+            .size_full()
+            .justify_center()
+            .items_center()
+            .opacity(self.motion.dialog_opacity)
+            .bg(rgba(0x00000065))
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|t, _, w, cx| t.dismiss(w, cx)),
+            )
+            .child(card)
     }
 }
 

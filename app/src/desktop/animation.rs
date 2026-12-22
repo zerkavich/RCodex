@@ -610,8 +610,20 @@ impl Desktop {
         if fx.effort_label_t >= 0.999 {
             fx.effort_label_prev = None;
         }
-        let ultra_sparkles_active =
-            self.menu == Some(Menu::Reasoning) && fx.effort_ultra_blend > 0.01 && !reduced;
+        let file_drag_active = if let Some(at) = self.file_drag_at {
+            if at.elapsed() >= Duration::from_millis(450) {
+                self.file_drag_at = None;
+                false
+            } else {
+                true
+            }
+        } else {
+            false
+        };
+        let hold_animating = self.reasoning_picker.tick_hold(now, reduced);
+        let ultra_sparkles_active = self.menu == Some(Menu::Reasoning)
+            && (fx.effort_ultra_blend > 0.01 || self.reasoning_picker.is_holding())
+            && !reduced;
         if ultra_sparkles_active {
             let origin = *fx.effort_anim_origin.get_or_insert(now);
             fx.effort_anim_phase = now.saturating_duration_since(origin).as_secs_f32();
@@ -680,6 +692,8 @@ impl Desktop {
         .into_iter()
         .any(Track::moving)
             || ultra_sparkles_active
+            || hold_animating
+            || file_drag_active
             || !fx.disclosures.is_empty()
             || !fx.ui_disclosures.is_empty()
             || !fx.user_bubbles.is_empty()

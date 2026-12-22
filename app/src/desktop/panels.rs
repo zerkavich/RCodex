@@ -768,7 +768,7 @@ impl Desktop {
                             let term_dir = cwd.clone();
                             s.child(button(
                                 "review-open-vscode",
-                                "file-code",
+                                "vscode",
                                 tr("Открыть в VS Code"),
                                 c,
                                 cx,

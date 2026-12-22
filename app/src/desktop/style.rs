@@ -1216,9 +1216,17 @@ impl Render for Desktop {
                 }
             }))
             .drag_over::<ExternalPaths>({
-                let drop_accent = self.prefs().accent;
-                move |s, _, _, _| s.border_2().border_color(rgba((drop_accent << 8) | 0x99))
+                let drop_accent = if self.prefs().light { 0x0285ff } else { 0x7ab8ff };
+                move |s, _, _, _| {
+                    s.border_2()
+                        .border_dashed()
+                        .border_color(rgba((drop_accent << 8) | 0x88))
+                }
             })
+            .on_drag_move::<ExternalPaths>(cx.listener(|this, _, _, cx| {
+                this.file_drag_at = Some(std::time::Instant::now());
+                cx.notify();
+            }))
             .on_drop(cx.listener(|this, files: &ExternalPaths, w, cx| {
                 this.handle_dropped_paths(files.paths(), w, cx);
             }))

@@ -12,7 +12,7 @@ pub(super) fn menu_width(menu: Menu) -> f32 {
         Menu::Location | Menu::Speed | Menu::Working | Menu::ConfirmFull => 340.,
         Menu::Add => 540.,
         Menu::MarkRead | Menu::Activity | Menu::Sort => 294.,
-        Menu::Panels | Menu::View => 290.,
+        Menu::Panels | Menu::View | Menu::HeaderActions => 296.,
         Menu::Limits | Menu::Account | Menu::Models | Menu::Access | Menu::ComposerAccess => 282.,
         _ => 242.,
     }
@@ -981,7 +981,7 @@ impl Desktop {
                         let path = Path::new(&t.target).to_owned();
                         t.open_in_explorer(&path, cx)
                     });
-                    item!("file-code", tr("Открыть в VS Code"), "", |t, _, cx| {
+                    item!("vscode", tr("Открыть в VS Code"), "", |t, _, cx| {
                         let path = Path::new(&t.target).to_owned();
                         t.open_in_vscode(&path, cx)
                     });
@@ -1215,6 +1215,110 @@ impl Desktop {
                     "Ctrl+N",
                     |t, w, cx| t.new_chat(String::new(), w, cx)
                 );
+            }
+            Menu::HeaderActions => {
+                let cwd = self.cwd();
+                let has_dir = !cwd.is_empty() && Path::new(&cwd).is_dir();
+                heading!(tr("Действия шапки"));
+                let specs: &[(&str, &str, &str, bool)] = &[
+                    ("vscode", "vscode", "Открыть в VS Code", has_dir),
+                    ("explorer", "folder-open", "Открыть в Проводнике", has_dir),
+                    ("review", "git-branch", "Review / Изменения", true),
+                    ("terminal", "square-terminal", "Терминал", true),
+                    ("browser", "globe", "Браузер", true),
+                    ("share", "upload", "Поделиться / Копировать", true),
+                ];
+                for (i, (key, sym, label_text, enabled)) in specs.iter().enumerate() {
+                    let key_s = (*key).to_owned();
+                    let pin_key = key_s.clone();
+                    let pinned = prefs.pinned_header_buttons.iter().any(|p| p == key);
+                    let enabled = *enabled;
+                    let sym = *sym;
+                    let tip_pin = if pinned {
+                        tr("Убрать из шапки")
+                    } else {
+                        tr("Закрепить в шапке")
+                    };
+                    let row_el = row()
+                        .w_full()
+                        .h(px(34.))
+                        .flex_shrink_0()
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(4.))
+                        .rounded(px(7.))
+                        .child(
+                            tile(("header-act", i), cx, move |t, w, cx| {
+                                t.menu = None;
+                                match key_s.as_str() {
+                                    "vscode" => {
+                                        let dir = t.cwd();
+                                        if !dir.is_empty() {
+                                            t.open_in_vscode(Path::new(&dir), cx);
+                                        }
+                                    }
+                                    "explorer" => {
+                                        let dir = t.cwd();
+                                        if !dir.is_empty() {
+                                            t.open_in_explorer(Path::new(&dir), cx);
+                                        }
+                                    }
+                                    "review" => t.open_panel(Panel::Review, w, cx),
+                                    "terminal" => t.open_panel(Panel::Terminal, w, cx),
+                                    "browser" => t.open_panel(Panel::Browser, w, cx),
+                                    "share" => t.popup(Menu::Share),
+                                    _ => {}
+                                }
+                            })
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(30.))
+                            .px(px(6.))
+                            .gap(px(9.))
+                            .rounded(px(6.))
+                            .when(!enabled, |s| s.opacity(0.45))
+                            .hover(move |s| s.bg(rgb(c.pop_hover)))
+                            .child(icon(sym, 15., c.subtle))
+                            .child(
+                                label(tr(label_text))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(13.))
+                                    .text_color(rgb(c.fg)),
+                            ),
+                        )
+                        .child(
+                            tile(("header-pin", i), cx, move |t, _, _| {
+                                let pins = &mut t.session.prefs.pinned_header_buttons;
+                                if let Some(pos) = pins.iter().position(|p| p == &pin_key) {
+                                    pins.remove(pos);
+                                } else {
+                                    pins.push(pin_key.clone());
+                                }
+                                t.session.save();
+                                t.menu = Some(Menu::HeaderActions);
+                            })
+                            .size(px(26.))
+                            .flex_shrink_0()
+                            .justify_center()
+                            .rounded(px(6.))
+                            .when(pinned, |s| s.bg(rgb(c.badge)))
+                            .hover(move |s| s.bg(rgb(c.pop_hover)))
+                            .child(icon(
+                                if pinned { "pin" } else { "pin-off" },
+                                13.5,
+                                if pinned { c.fg } else { c.muted },
+                            ))
+                            .tooltip(move |w, cx| Tooltip::new(tip_pin).build(w, cx)),
+                        );
+                    children.push(row_el.into_any_element());
+                    total += 34.;
+                }
+                bar!();
+                item!("list-tree", tr("Все панели…"), "", |t, _, _| {
+                    t.popup(Menu::Panels)
+                });
             }
             Menu::Share => {
                 if self.session.stored() {

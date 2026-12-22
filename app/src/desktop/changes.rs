@@ -856,6 +856,9 @@ impl Desktop {
                 None,
             ));
 
+        let ask_id = open_id.clone();
+        let open_panel_id = open_id.clone();
+        let file_open_target = edit.file().to_owned();
         col()
             .w_full()
             .mt(px(6.))
@@ -870,7 +873,7 @@ impl Desktop {
                     .w_full()
                     .h(px(34.))
                     .px(px(12.))
-                    .gap(px(8.))
+                    .gap(px(6.))
                     .bg(rgb(header_bg))
                     .border_b_1()
                     .border_color(c.surface_border())
@@ -889,6 +892,41 @@ impl Desktop {
                         .tooltip(|w, cx| Tooltip::new(tr("View changes")).build(w, cx)),
                     )
                     .child(space())
+                    .child(
+                        tile(
+                            ("inline-diff-ask", id_ix * 512 + file_idx),
+                            cx,
+                            move |t, w, cx| t.ask_about_edit(&ask_id, Some(file_idx), w, cx),
+                        )
+                        .size(px(24.))
+                        .rounded_md()
+                        .justify_center()
+                        .hover(move |s| s.bg(rgb(c.hover)))
+                        .child(icon("message-square", 13.5, c.muted))
+                        .tooltip(|w, cx| Tooltip::new(tr("Спросить про diff")).build(w, cx)),
+                    )
+                    .child(
+                        tile(
+                            ("inline-diff-open-file", id_ix * 512 + file_idx),
+                            cx,
+                            move |t, w, cx| {
+                                if let Some((path, _)) =
+                                    workspace::links::target(Path::new(&t.cwd()), &file_open_target)
+                                {
+                                    t.panel = Some(Panel::Files);
+                                    t.open_files(Some(path), w, cx);
+                                } else {
+                                    t.inspect_edit(&open_panel_id, Some(file_idx), w, cx);
+                                }
+                            },
+                        )
+                        .size(px(24.))
+                        .rounded_md()
+                        .justify_center()
+                        .hover(move |s| s.bg(rgb(c.hover)))
+                        .child(icon("arrow-up-right", 13.5, c.muted))
+                        .tooltip(|w, cx| Tooltip::new(tr("Открыть файл")).build(w, cx)),
+                    )
                     .child(
                         tile(
                             ("inline-diff-copy", id_ix * 512 + file_idx),
@@ -1060,6 +1098,16 @@ impl Desktop {
                 move |t, w, cx| t.check_edit(&item, undo, w, cx),
             ))
         }
+        let ask_focus = focus.clone();
+        header = header.child(arrow(
+            id_ix,
+            3,
+            tr("Спросить про diff"),
+            "message-square",
+            c,
+            cx,
+            move |t, w, cx| t.ask_about_edit(&ask_focus, None, w, cx),
+        ));
         header = header.child(arrow(
             id_ix,
             1,
@@ -1125,6 +1173,7 @@ impl Desktop {
                     .map(|(p, n)| (p.to_owned(), n.to_owned()))
                     .unwrap_or_else(|| (String::new(), path.clone()));
                 let source = message.id.clone();
+                let ask_source = message.id.clone();
                 let symbol = match edit.kind {
                     Kind::Add => "file-plus",
                     Kind::Delete => "file-minus",
@@ -1164,6 +1213,18 @@ impl Desktop {
                     .when(!edit.complete, |s| {
                         s.child(label(tr("Partial")).text_size(px(12.)).text_color(rgb(c.muted)))
                     })
+                    .child(
+                        tile(("edit-file-ask", id_ix * 512 + i), cx, move |t, w, cx| {
+                            t.ask_about_edit(&ask_source, Some(i), w, cx)
+                        })
+                        .size(px(22.))
+                        .flex_shrink_0()
+                        .rounded_md()
+                        .justify_center()
+                        .hover(move |s| s.bg(rgb(c.badge)))
+                        .child(icon("message-square", 12.5, c.muted))
+                        .tooltip(|w, cx| Tooltip::new(tr("Спросить про diff")).build(w, cx)),
+                    )
                     .child(stats(edit.added, edit.removed, c))
                     .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
                 );

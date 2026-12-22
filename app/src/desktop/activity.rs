@@ -691,6 +691,7 @@ impl Desktop {
             if open || shell_p > 0.005 {
                 let cmd = msg.command.as_deref().unwrap_or("");
                 let copy_id = msg.id.clone();
+                let ask_cmd_id = msg.id.clone();
                 let (status, status_icon) = shell_status(msg);
                 let scroll = self.shell_scroll.get(self.source_thread(src), msg);
                 let surface = c.shell;
@@ -804,6 +805,46 @@ impl Desktop {
                                     .text_size(px(13.14 * z)),
                             )
                             .child(space())
+                            .child(
+                                tile(("ask-shell", id_ix), cx, move |t, w, cx| {
+                                    if let Some(msg) = t
+                                        .source_chat(src)
+                                        .messages
+                                        .get(i)
+                                        .filter(|m| m.id == ask_cmd_id)
+                                    {
+                                        let cmd_str = msg.command.as_deref().unwrap_or("");
+                                        let out_preview: String =
+                                            msg.detail.lines().take(60).collect::<Vec<_>>().join("\n");
+                                        let snippet = if out_preview.is_empty() {
+                                            format!("Поясни команду:\n```\n$ {cmd_str}\n```")
+                                        } else {
+                                            format!(
+                                                "Поясни команду и её вывод:\n```\n$ {cmd_str}\n{out_preview}\n```"
+                                            )
+                                        };
+                                        let main = t.session.chat_mut();
+                                        if !main.draft.text.is_empty() {
+                                            main.draft.text.push_str("\n\n");
+                                        }
+                                        main.draft.text.push_str(&snippet);
+                                        main.draft_version += 1;
+                                        t.sync_editor(w, cx);
+                                        t.focus_editor(w, cx);
+                                        cx.notify();
+                                    }
+                                })
+                                .size(px(22.))
+                                .rounded_md()
+                                .justify_center()
+                                .opacity(0.)
+                                .group_hover(shell_group.clone(), |s| s.opacity(1.))
+                                .hover(move |s| s.bg(rgb(c.badge)))
+                                .child(icon("message-square", 13., c.muted))
+                                .tooltip(|w, cx| {
+                                    Tooltip::new(tr("Спросить про команду")).build(w, cx)
+                                }),
+                            )
                             .child(
                                 tile(("copy-shell", id_ix), cx, move |t, _, cx| {
                                     if let Some(msg) = t

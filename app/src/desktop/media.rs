@@ -370,6 +370,7 @@ impl Desktop {
         w: &mut Win,
         cx: &mut Cx,
     ) {
+        self.file_drag_at = None;
         let mut images = Vec::new();
         let mut others = Vec::new();
         for p in paths {

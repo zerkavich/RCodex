@@ -8,6 +8,7 @@ use std::sync::Arc;
 pub enum Scope {
     Message,
     Turn,
+    Chat,
     #[default]
     All,
     Staged,
@@ -16,9 +17,10 @@ pub enum Scope {
 }
 pub mod compare;
 impl Scope {
-    pub const ITEMS: [Self; 6] = [
+    pub const ITEMS: [Self; 7] = [
         Self::Message,
         Self::Turn,
+        Self::Chat,
         Self::All,
         Self::Staged,
         Self::Unstaged,
@@ -28,6 +30,7 @@ impl Scope {
         match self {
             Self::Message => "Selected edit",
             Self::Turn => "Last turn",
+            Self::Chat => "Изменения в чате",
             Self::All => "All changes",
             Self::Staged => "Staged",
             Self::Unstaged => "Unstaged",
@@ -143,6 +146,39 @@ impl Patch {
             patch.removed += file.removed;
             patch.files.push(file);
             patch.raw.push_str(&parsed.raw);
+        }
+        patch
+    }
+
+    pub fn for_chat(dir: &str, messages: &[crate::model::Message]) -> Self {
+        let mut patch = Self::default();
+        let mut by_path: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for msg in messages {
+            let Some(edits) = msg.edits.as_deref() else {
+                continue;
+            };
+            if edits.files.is_empty() {
+                continue;
+            }
+            let part = Self::for_message(dir, edits);
+            patch.raw.push_str(&part.raw);
+            for file in part.files {
+                patch.added += file.added;
+                patch.removed += file.removed;
+                if let Some(&idx) = by_path.get(&file.path) {
+                    let dst = &mut patch.files[idx];
+                    dst.added += file.added;
+                    dst.removed += file.removed;
+                    if !file.flag.is_empty() {
+                        dst.flag = file.flag;
+                    }
+                    dst.lines.extend(file.lines);
+                } else {
+                    let idx = patch.files.len();
+                    by_path.insert(file.path.clone(), idx);
+                    patch.files.push(file);
+                }
+            }
         }
         patch
     }
@@ -453,5 +489,45 @@ mod tests {
                 .starts_with("git-check-")
         );
         fs::remove_dir_all(canonical).unwrap()
+    }
+
+    #[test]
+    fn for_chat_aggregates_edits_across_messages() {
+        use crate::model::{Message, Role, edits::{Edit, Kind as EditKind, Set}};
+        use std::sync::Arc;
+        let mut m1 = Message::new("1", Role::Tool, "edit 1");
+        m1.edits = Some(Arc::new(Set {
+            files: vec![Edit {
+                path: "src/main.rs".into(),
+                destination: String::new(),
+                kind: EditKind::Update,
+                added: 1,
+                removed: 1,
+                content: "@@ -1,1 +1,1 @@\n-old\n+new\n".into(),
+                complete: true,
+            }],
+            added: 1,
+            removed: 1,
+            omitted: 0,
+        }));
+        let mut m2 = Message::new("2", Role::Tool, "edit 2");
+        m2.edits = Some(Arc::new(Set {
+            files: vec![Edit {
+                path: "src/lib.rs".into(),
+                destination: String::new(),
+                kind: EditKind::Add,
+                added: 1,
+                removed: 0,
+                content: "pub fn ok() {}\n".into(),
+                complete: true,
+            }],
+            added: 1,
+            removed: 0,
+            omitted: 0,
+        }));
+        let patch = Patch::for_chat("", &[m1, m2]);
+        assert_eq!(patch.files.len(), 2);
+        assert_eq!(patch.added, 2);
+        assert_eq!(patch.removed, 1);
     }
 }

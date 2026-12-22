@@ -475,8 +475,8 @@ impl Desktop {
                     cx.listener(|t, _, w, cx| t.dismiss(w, cx)),
                 );
         };
-        let vw = (width - 64.).max(160.);
-        let vh = (height - 128.).max(120.);
+        let vw = (width - 112.).max(160.);
+        let vh = (height - 132.).max(120.);
         let scale = LEVELS[g.zoom] as f32 / 100.;
         let (fit_w, fit_h) = match g.dims {
             Some((nw, nh)) => fit_in_viewport(nw, nh, vw, vh),
@@ -492,132 +492,159 @@ impl Desktop {
                 .unwrap_or_else(|| pic.label())
         };
         let tooltip = SharedString::from(alt.clone());
-        let bar_bg = rgba(0x18181be8);
-        let bar_border = rgba(0xffffff22);
+        let bar_bg = rgba(0x141416e8);
+        let bar_border = rgba(0xffffff1c);
         let dark_c = Colors {
             fg: 0xf4f4f5,
             muted: 0xa1a1aa,
-            hover: 0x3f3f46,
+            hover: 0x2e2e33,
             badge: 0x3f3f46,
             pop: 0x18181b,
+            border: 0x2e2e33,
             ..c
         };
-
-        let mut controls = row()
-            .id("lightbox-toolbar")
-            .occlude()
-            .px(px(12.))
-            .py(px(6.))
-            .gap(px(6.))
-            .rounded_full()
+        let open_path = pic.path().map(str::to_owned);
+        let top_bar = row()
+            .id("lightbox-topbar")
+            .w_full()
+            .h(px(52.))
+            .flex_shrink_0()
+            .px(px(18.))
+            .gap(px(10.))
+            .items_center()
             .bg(bar_bg)
-            .border_1()
+            .border_b_1()
             .border_color(bar_border)
-            .shadow_lg()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        if g.images.len() > 1 {
-            controls = controls
-                .child(button(
-                    "previous-image",
-                    "chevron-left",
-                    tr("Previous image"),
-                    dark_c,
-                    cx,
-                    |t, _, _| t.gallery.step(true),
-                ))
-                .child(
-                    label(format!("{}/{}", g.index() + 1, g.images.len()))
-                        .text_size(px(12.))
-                        .text_color(rgb(dark_c.fg)),
-                )
-                .child(button(
-                    "next-image",
-                    "chevron-right",
-                    tr("Next image"),
-                    dark_c,
-                    cx,
-                    |t, _, _| t.gallery.step(false),
-                ));
-        }
-        controls = controls
-            .child(button(
-                "smaller-img",
-                "minus",
-                tr("Zoom out"),
-                dark_c,
-                cx,
-                |t, _, _| t.gallery.resize(-1),
-            ))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                tile("fit-image", cx, |t, _, _| t.gallery.resize(0))
-                    .h(px(27.))
-                    .rounded(px(7.))
-                    .px(px(6.))
-                    .hover(move |s| s.bg(rgb(dark_c.hover)))
+                row()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(8.))
+                    .items_center()
+                    .child(icon("image", 15., dark_c.muted))
                     .child(
-                        label(if g.zoom == 0 {
-                            tr("Fit").into()
-                        } else {
-                            format!("{}%", LEVELS[g.zoom])
-                        })
-                        .text_size(px(12.))
-                        .text_color(rgb(dark_c.fg)),
+                        label(tr("Изображение"))
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(dark_c.fg)),
+                    )
+                    .when(g.images.len() > 1, |s| {
+                        s.child(
+                            label(format!("{} / {}", g.index() + 1, g.images.len()))
+                                .text_size(px(12.))
+                                .text_color(rgb(dark_c.muted)),
+                        )
+                    }),
+            )
+            .child(
+                row()
+                    .flex_shrink_0()
+                    .gap(px(4.))
+                    .items_center()
+                    .child(button(
+                        "smaller-img",
+                        "minus",
+                        tr("Zoom out"),
+                        dark_c,
+                        cx,
+                        |t, _, _| t.gallery.resize(-1),
+                    ))
+                    .child(
+                        tile("fit-image", cx, |t, _, _| t.gallery.resize(0))
+                            .h(px(28.))
+                            .rounded(px(7.))
+                            .px(px(8.))
+                            .hover(move |s| s.bg(rgb(dark_c.hover)))
+                            .child(
+                                label(if g.zoom == 0 {
+                                    tr("По размеру окна").into()
+                                } else {
+                                    format!("{}%", LEVELS[g.zoom])
+                                })
+                                .text_size(px(12.))
+                                .text_color(rgb(dark_c.fg)),
+                            ),
+                    )
+                    .child(button(
+                        "larger-img",
+                        "plus",
+                        tr("Zoom in"),
+                        dark_c,
+                        cx,
+                        |t, _, _| t.gallery.resize(1),
+                    )),
+            )
+            .child(
+                row()
+                    .flex_shrink_0()
+                    .gap(px(6.))
+                    .items_center()
+                    .when_some(open_path, |s, p| {
+                        s.child(
+                            tile("open-image-external", cx, move |_, _, cx| {
+                                cx.open_with_system(Path::new(&p))
+                            })
+                            .h(px(28.))
+                            .px(px(10.))
+                            .gap(px(5.))
+                            .rounded(px(7.))
+                            .border_1()
+                            .border_color(bar_border)
+                            .bg(rgba(0xffffff0f))
+                            .hover(move |s| s.bg(rgb(dark_c.hover)))
+                            .child(icon("external-link", 13., dark_c.fg))
+                            .child(
+                                label(tr("Открыть"))
+                                    .text_size(px(12.))
+                                    .text_color(rgb(dark_c.fg)),
+                            ),
+                        )
+                    })
+                    .child(button(
+                        "copy-image",
+                        "copy",
+                        tr("Copy image  Ctrl+C"),
+                        dark_c,
+                        cx,
+                        |t, w, cx| t.image_action(Action::Copy, w, cx),
+                    ))
+                    .child(button(
+                        "save-image",
+                        "download",
+                        tr("Save image as…  Ctrl+S"),
+                        dark_c,
+                        cx,
+                        |t, w, cx| t.image_action(Action::Save, w, cx),
+                    ))
+                    .child(pill(
+                        "image-attach",
+                        tr("Прикрепить"),
+                        true,
+                        dark_c,
+                        cx,
+                        |t, w, cx| t.image_action(Action::Attach, w, cx),
+                    ))
+                    .child(
+                        tile("lightbox-close", cx, |t, w, cx| t.dismiss(w, cx))
+                            .size(px(28.))
+                            .ml(px(4.))
+                            .justify_center()
+                            .rounded(px(7.))
+                            .hover(|s| s.bg(rgba(0xffffff1c)))
+                            .child(icon("x", 16., 0xf4f4f5))
+                            .tooltip(|w, cx| Tooltip::new(tr("Close (Esc)")).build(w, cx)),
                     ),
             )
-            .child(button(
-                "larger-img",
-                "plus",
-                tr("Zoom in"),
-                dark_c,
-                cx,
-                |t, _, _| t.gallery.resize(1),
-            ))
-            .when(pic.path().is_some() && width > 560., |s| {
-                s.child(button(
-                    "image-path",
-                    "link",
-                    tr("Copy path"),
-                    dark_c,
-                    cx,
-                    |t, _, cx| {
-                        if let Some(p) = t.gallery.current().and_then(Picture::path) {
-                            clipboard(p.to_string(), cx);
-                            t.gallery.status = Some("Copied path".into())
-                        }
-                    },
-                ))
-            })
-            .child(button(
-                "copy-image",
-                "copy",
-                tr("Copy image  Ctrl+C"),
-                dark_c,
-                cx,
-                |t, w, cx| t.image_action(Action::Copy, w, cx),
-            ))
-            .child(button(
-                "save-image",
-                "download",
-                tr("Save image as…  Ctrl+S"),
-                dark_c,
-                cx,
-                |t, w, cx| t.image_action(Action::Save, w, cx),
-            ))
-            .child(pill(
-                "image-attach",
-                tr("Прикрепить"),
-                true,
-                dark_c,
-                cx,
-                |t, w, cx| t.image_action(Action::Attach, w, cx),
-            ));
+            .when(busy, |s| s.opacity(0.55));
 
         let image_el = img(source(pic))
             .w(px(if g.zoom == 0 { fit_w } else { fit_w * scale }))
             .h(px(if g.zoom == 0 { fit_h } else { fit_h * scale }))
             .flex_shrink_0()
             .object_fit(ObjectFit::Contain)
-            .rounded(px(8.))
+            .rounded(px(10.))
             .with_fallback(move || {
                 row()
                     .size_full()
@@ -634,8 +661,12 @@ impl Desktop {
                 .h(px(fit_h))
                 .flex_shrink_0()
                 .occlude()
+                .bg(rgba(0x00000055))
+                .border_1()
+                .border_color(rgba(0xffffff1a))
                 .shadow_lg()
-                .rounded(px(8.))
+                .rounded(px(10.))
+                .overflow_hidden()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(image_el)
                 .into_any_element()
@@ -660,51 +691,80 @@ impl Desktop {
                 .into_any_element()
         };
 
-        let close_btn = tile("lightbox-close", cx, |t, w, cx| t.dismiss(w, cx))
-            .size(px(34.))
+        let mut body = row()
+            .relative()
+            .w_full()
+            .flex_1()
+            .items_center()
             .justify_center()
-            .rounded_full()
-            .bg(bar_bg)
-            .border_1()
-            .border_color(bar_border)
-            .hover(|s| s.bg(rgba(0x3f3f46f0)))
-            .child(icon("x", 16., 0xf4f4f5))
-            .tooltip(|w, cx| Tooltip::new(tr("Close (Esc)")).build(w, cx));
+            .px(px(24.))
+            .child(stage);
+        if g.images.len() > 1 {
+            let nav_btn = |id: &'static str, sym: &'static str, tip: &'static str, back: bool, cx: &mut Cx| {
+                tile(id, cx, move |t, _, _| t.gallery.step(back))
+                    .size(px(38.))
+                    .justify_center()
+                    .rounded_full()
+                    .bg(rgba(0x18181bd8))
+                    .border_1()
+                    .border_color(rgba(0xffffff24))
+                    .shadow_md()
+                    .hover(|s| s.bg(rgba(0x2e2e33f0)))
+                    .child(icon(sym, 18., 0xf4f4f5))
+                    .tooltip(move |w, cx| Tooltip::new(tr(tip)).build(w, cx))
+            };
+            body = body
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(18.))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(nav_btn("previous-image", "chevron-left", "Previous image", true, cx)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(18.))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(nav_btn("next-image", "chevron-right", "Next image", false, cx)),
+                );
+        }
 
         col()
             .id("modal-backdrop")
             .absolute()
             .inset_0()
             .size_full()
-            .justify_center()
+            .justify_between()
             .items_center()
-            .gap(px(10.))
             .opacity(self.motion.dialog_opacity)
-            .bg(rgba(0x000000dc))
+            .bg(rgba(0x09090be6))
             .occlude()
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|t, _, w, cx| t.dismiss(w, cx)),
             )
+            .child(top_bar)
+            .child(body)
             .child(
                 row()
-                    .absolute()
-                    .top(px(16.))
-                    .right(px(18.))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(close_btn),
+                    .w_full()
+                    .h(px(38.))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .items_center()
+                    .px(px(24.))
+                    .child(
+                        label(alt)
+                            .id("image-name")
+                            .max_w(px(vw))
+                            .truncate()
+                            .text_center()
+                            .text_color(rgb(dark_c.muted))
+                            .text_size(px(12.))
+                            .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx)),
+                    ),
             )
-            .child(stage)
-            .child(
-                label(alt)
-                    .id("image-name")
-                    .max_w(px(vw))
-                    .text_center()
-                    .text_color(rgb(dark_c.muted))
-                    .text_size(px(12.))
-                    .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx)),
-            )
-            .child(controls.when(busy, |s| s.opacity(0.52)))
     }
 }
 #[cfg(test)]

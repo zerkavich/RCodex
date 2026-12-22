@@ -124,6 +124,8 @@ pub(super) struct ReviewPane {
     scope: Scope,
     pub(super) snapshot: Review,
     turn: Arc<Patch>,
+    chat_patch: Arc<Patch>,
+    chat_patch_key: (String, usize, u64),
     message: Arc<Patch>,
     message_id: String,
     message_slot: String,
@@ -175,6 +177,7 @@ impl ReviewPane {
         match self.scope {
             Scope::All => &self.snapshot.all,
             Scope::Turn => &self.turn,
+            Scope::Chat => &self.chat_patch,
             Scope::Message => &self.message,
             Scope::Staged => &self.snapshot.staged,
             Scope::Unstaged => &self.snapshot.working,
@@ -367,6 +370,62 @@ impl Desktop {
         self.focus_editor(w, cx);
         cx.notify();
     }
+    pub(super) fn ask_about_edit(
+        &mut self,
+        msg_id: &str,
+        file_idx: Option<usize>,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        let Some(msg) = self.chat().messages.iter().find(|m| m.id == msg_id) else {
+            return;
+        };
+        let Some(set) = msg.edits.clone() else {
+            return;
+        };
+        let patch = Patch::for_message(&self.cwd(), &set);
+        let target_file = match file_idx {
+            Some(i) => patch.files.get(i).or_else(|| patch.files.first()),
+            None => patch.files.first(),
+        };
+        let Some(file) = target_file else {
+            return;
+        };
+        let (prompt, diff_text) = format_ask_diff_context(file, "Изменения в чате");
+        let has_lines = !file.lines.is_empty();
+        let rel_path = file.path.clone();
+        let mut attached_path = None;
+        if has_lines {
+            match media::pasted_text_file(&diff_text) {
+                Ok(p) => attached_path = Some(p.to_string_lossy().into_owned()),
+                Err(_) => {
+                    let abs = PathBuf::from(self.cwd()).join(&rel_path);
+                    if abs.exists() {
+                        attached_path = Some(abs.to_string_lossy().into_owned());
+                    }
+                }
+            }
+        } else {
+            let abs = PathBuf::from(self.cwd()).join(&rel_path);
+            if abs.exists() {
+                attached_path = Some(abs.to_string_lossy().into_owned());
+            }
+        }
+        let main = self.session.chat_mut();
+        if let Some(p) = attached_path
+            && !main.draft.files.contains(&p)
+        {
+            main.draft.files.push(p);
+        }
+        if !main.draft.text.is_empty() {
+            main.draft.text.push_str("\n\n");
+        }
+        main.draft.text.push_str(&prompt);
+        main.draft_version += 1;
+        self.sync_editor(w, cx);
+        self.focus_editor(w, cx);
+        cx.notify();
+    }
     pub(super) fn inspect_edit(
         &mut self,
         id: &str,
@@ -434,6 +493,31 @@ impl Desktop {
                 self.review.select(Scope::Turn)
             }
         }
+        // Build/refresh aggregated chat edits patch for non-Git repos & "Изменения в чате" tab.
+        let edit_rev: u64 = self
+            .chat()
+            .messages
+            .iter()
+            .filter_map(|m| m.edits.as_ref().map(|e| m.output_revision.wrapping_add(e.files.len() as u64)))
+            .fold(0u64, |acc, v| acc.wrapping_mul(31).wrapping_add(v));
+        let chat_key = (
+            self.chat().draft_id.clone(),
+            self.chat().messages.len(),
+            edit_rev,
+        );
+        if self.review.chat_patch_key != chat_key {
+            self.review.chat_patch_key = chat_key;
+            let built = Patch::for_chat(&self.cwd(), &self.chat().messages);
+            self.review.chat_patch = Arc::new(built);
+        }
+        // If current folder is not a Git repository and the chat has edited files,
+        // automatically switch to "Изменения в чате" instead of showing the Git error placeholder.
+        if self.review.snapshot.error.is_some()
+            && !self.review.chat_patch.files.is_empty()
+            && matches!(self.review.scope, Scope::All | Scope::Staged | Scope::Unstaged)
+        {
+            self.review.select(Scope::Chat);
+        }
         self.review.ensure_search();
         let patch = self.review.patch();
         let settings = layout::Settings {
@@ -471,6 +555,7 @@ impl Desktop {
             .h(px(39.))
             .flex_shrink_0()
             .gap(px(3.));
+        let has_git_error = state.snapshot.error.is_some();
         for (i, scope) in Scope::ITEMS.into_iter().enumerate() {
             if scope == Scope::Message && state.message_id.is_empty() {
                 continue;
@@ -478,11 +563,21 @@ impl Desktop {
             if scope == Scope::Turn && state.turn.raw.is_empty() {
                 continue;
             }
+            if scope == Scope::Chat && state.chat_patch.files.is_empty() {
+                continue;
+            }
+            if has_git_error
+                && !state.chat_patch.files.is_empty()
+                && matches!(scope, Scope::All | Scope::Staged | Scope::Unstaged | Scope::Branch)
+            {
+                continue;
+            }
             let current = scope == state.scope;
             let title = if width < 410. {
                 match scope {
                     Scope::All => "All",
                     Scope::Turn => "Turn",
+                    Scope::Chat => "Чат",
                     _ => scope.label(),
                 }
             } else {
@@ -543,7 +638,7 @@ impl Desktop {
                         )),
                 );
             }
-        } else if !matches!(state.scope, Scope::Turn | Scope::Message) {
+        } else if !matches!(state.scope, Scope::Turn | Scope::Message | Scope::Chat) {
             if state.loading {
                 return view.child(
                     label(tr("Checking changes…"))
@@ -577,6 +672,7 @@ impl Desktop {
             Scope::Branch => state.branches.label.clone(),
             Scope::Message => tr("Chat message").to_owned(),
             Scope::Turn => "Latest turn".to_owned(),
+            Scope::Chat => tr("Изменения в чате").to_owned(),
             _ => state.snapshot.branch.clone(),
         };
         let hint = if state.scope == Scope::Branch {
@@ -892,7 +988,7 @@ impl Desktop {
         }
         if !matches!(
             self.review.scope,
-            Scope::Turn | Scope::Message | Scope::Branch
+            Scope::Turn | Scope::Message | Scope::Chat | Scope::Branch
         ) && let Some(change) = self.review.snapshot.actions.get(&file.path)
         {
             let control = |unstage: bool, cx: &mut Cx| {

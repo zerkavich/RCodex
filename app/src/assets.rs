@@ -381,6 +381,10 @@ fn drawing(name: &str) -> Option<&'static str> {
         "codex-file-audio" => {
             r#"<path fill="currentColor" stroke="none" d="M8 5C8.55228 5 9 5.44772 9 6V18C9 18.5523 8.55228 19 8 19C7.44772 19 7 18.5523 7 18V6C7 5.44772 7.44772 5 8 5ZM16 7C16.5523 7 17 7.44772 17 8V16C17 16.5523 16.5523 17 16 17C15.4477 17 15 16.5523 15 16V8C15 7.44772 15.4477 7 16 7ZM12 8.5C12.5523 8.5 13 8.94772 13 9.5V14.5C13 15.0523 12.5523 15.5 12 15.5C11.4477 15.5 11 15.0523 11 14.5V9.5C11 8.94772 11.4477 8.5 12 8.5ZM4 9.5C4.55228 9.5 5 9.94772 5 10.5V13.5C5 14.0523 4.55228 14.5 4 14.5C3.44772 14.5 3 14.0523 3 13.5V10.5C3 9.94772 3.44772 9.5 4 9.5ZM20 9.5C20.5523 9.5 21 9.94772 21 10.5V13.5C21 14.0523 20.5523 14.5 20 14.5C19.4477 14.5 19 14.0523 19 13.5V10.5C19 9.94772 19.4477 9.5 20 9.5Z"/>"#
         }
+        // Official VS Code ribbon icon (monochrome currentColor, 24x24)
+        "vscode" => {
+            r#"<path fill="currentColor" stroke="none" d="M23.15 2.587L18.21.21a1.494 1.494 0 0 0-1.705.29l-9.46 8.63-4.12-3.128a.999.999 0 0 0-1.276.057L.327 7.261A1 1 0 0 0 .326 8.74L3.899 12 .326 15.26a1 1 0 0 0 .001 1.479L1.65 17.94a.999.999 0 0 0 1.276.057l4.12-3.128 9.46 8.63a1.492 1.492 0 0 0 1.704.29l4.942-2.377A1.5 1.5 0 0 0 24 20.06V3.939a1.5 1.5 0 0 0-.85-1.352zm-5.146 14.861L10.826 12l7.178-5.448v10.896z"/>"#
+        }
         // Official Codex File (`e7MQ`)
         "codex-file-generic" => {
             r#"<path fill="currentColor" stroke="none" fill-rule="evenodd" clip-rule="evenodd" d="M7 2a3 3 0 0 0-3 3v14a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V8.828a3 3 0 0 0-.879-2.12l-3.828-3.83A3 3 0 0 0 13.172 2H7Zm5 2H7a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9h-3a3 3 0 0 1-3-3V4Zm5.586 4H15a1 1 0 0 1-1-1V4.414L17.586 8Z"/>"#
@@ -446,6 +450,17 @@ mod tests {
         downscale_premultiplied_bgra,
     };
     use gpui::AssetSource;
+
+    #[test]
+    fn vscode_icon_loads_ribbon_vector() {
+        let bytes = Icons
+            .load("icons/vscode.svg")
+            .expect("asset load succeeds")
+            .expect("vscode icon exists");
+        let svg = std::str::from_utf8(&bytes).expect("valid utf-8 svg");
+        assert!(svg.contains("M23.15 2.587"));
+        assert!(svg.contains("fill=\"currentColor\""));
+    }
 
     #[test]
     fn loads_all_polychrome_agent_emblems() {

@@ -1,5 +1,5 @@
 use super::*;
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Instant};
 
 #[derive(Default)]
 pub(super) struct Picker {
@@ -8,16 +8,54 @@ pub(super) struct Picker {
     opened_anchor: Option<Bounds<Pixels>>,
     models_scroll: ScrollHandle,
     drag: Option<f32>,
+    hold_started: Option<Instant>,
+    hold_progress: f32,
+    hold_ready: bool,
+    hold_pull: f32,
     thumb_hovered: bool,
     selected: usize,
 }
+
+const PERSISTENT_HOLD_MS: f32 = 850.;
+const PERSISTENT_PULL_START: f32 = 0.985;
+const PERSISTENT_HOLD_ENGAGE: f32 = 0.35;
+const PERSISTENT_HOLD_RETREAT: f32 = 0.15;
 
 impl Picker {
     pub(super) fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }
+    pub(super) fn is_holding(&self) -> bool {
+        self.hold_started.is_some()
+    }
     pub(super) fn thumb_expanded(&self) -> bool {
         self.drag.is_some() || self.thumb_hovered
+    }
+    pub(super) fn clear_hold(&mut self) {
+        self.hold_started = None;
+        self.hold_progress = 0.;
+        self.hold_ready = false;
+        self.hold_pull = 0.;
+    }
+    pub(super) fn tick_hold(&mut self, now: Instant, reduced: bool) -> bool {
+        let Some(started) = self.hold_started else {
+            return false;
+        };
+        if self.hold_ready {
+            return false;
+        }
+        let elapsed_ms = now.saturating_duration_since(started).as_secs_f32() * 1000.;
+        let next = if reduced {
+            1.
+        } else {
+            (elapsed_ms / PERSISTENT_HOLD_MS).clamp(0., 1.)
+        };
+        self.hold_progress = next;
+        if next >= 1. {
+            self.hold_ready = true;
+            return false;
+        }
+        true
     }
 }
 
@@ -353,23 +391,58 @@ impl Desktop {
         if self.reasoning_picker.drag.is_some()
             && let Some(bounds) = self.reasoning_picker.track.get()
         {
-            self.reasoning_picker.drag = Some(ratio_at(bounds, x));
+            let ratio = ratio_at(bounds, x);
+            self.reasoning_picker.drag = Some(ratio);
+            let has_persistent = self
+                .session
+                .model()
+                .is_some_and(|m| m.efforts.iter().any(|e| is_persistent_effort(e)));
+            if has_persistent {
+                let right_edge = f32::from(bounds.right()) - TRACK_PAD_X - THUMB_INSET;
+                let pull_zone = (THUMB_REST + 6.).max(1.);
+                let pull = ((f32::from(x) - right_edge) / pull_zone).clamp(0., 1.);
+                let active_pull = if ratio >= PERSISTENT_PULL_START {
+                    pull.max(if f32::from(x) >= right_edge { 0.36 } else { 0. })
+                } else {
+                    0.
+                };
+                self.reasoning_picker.hold_pull = active_pull;
+                if active_pull >= PERSISTENT_HOLD_ENGAGE {
+                    if self.reasoning_picker.hold_started.is_none() {
+                        self.reasoning_picker.hold_started = Some(Instant::now());
+                        self.reasoning_picker.hold_progress = 0.;
+                        self.reasoning_picker.hold_ready = false;
+                    }
+                } else if active_pull <= PERSISTENT_HOLD_RETREAT {
+                    self.reasoning_picker.clear_hold();
+                }
+            } else {
+                self.reasoning_picker.clear_hold();
+            }
             cx.notify();
         }
     }
 
     pub(super) fn finish_effort_drag(&mut self, x: Pixels, cx: &mut Cx) {
+        let hold_ready = self.reasoning_picker.hold_ready;
+        self.reasoning_picker.clear_hold();
         if self.reasoning_picker.drag.take().is_some()
             && let Some(bounds) = self.reasoning_picker.track.get()
             && let Some(model) = self.session.model()
         {
-            let efforts = slider_efforts(model);
-            if let Some(effort) = efforts
-                .get(step_at(bounds, x, efforts.len()))
-                .map(|s| (*s).clone())
-                && self.chat().info.effort != effort
-            {
-                self.session.choose_effort(effort);
+            if hold_ready && model.efforts.iter().any(|e| is_persistent_effort(e)) {
+                if self.chat().info.effort != "persistent" {
+                    self.session.choose_effort("persistent".to_owned());
+                }
+            } else {
+                let efforts = slider_efforts(model);
+                if let Some(effort) = efforts
+                    .get(step_at(bounds, x, efforts.len()))
+                    .map(|s| (*s).clone())
+                    && self.chat().info.effort != effort
+                {
+                    self.session.choose_effort(effort);
+                }
             }
         }
         cx.notify();
@@ -526,12 +599,17 @@ impl Desktop {
             .map_or(effort, String::as_str);
         let ultra_selected = is_ultra_effort(selected);
         let persistent_selected = is_persistent_effort(selected);
+        let hold_active = self.reasoning_picker.is_holding();
+        let hold_progress = self.reasoning_picker.hold_progress;
+        let hold_ready = self.reasoning_picker.hold_ready;
+        let hold_pull = self.reasoning_picker.hold_pull;
+        let show_hold_hint = hold_active && !hold_ready;
         let has_slider = model.is_some_and(|m| locked.is_none() && !m.efforts.is_empty());
 
         let max_card_h = (f32::from(w.viewport_size().height) - 55.).clamp(140., 316.);
         let slider_h = 66.
             + if has_slider { 44. } else { 0. }
-            + if ultra_selected { 24. } else { 0. };
+            + if ultra_selected || show_hold_hint { 24. } else { 0. };
         let has_default_row = self.session.models.iter().any(|m| m.is_default);
         let list_rows_h = (self.session.models.len() as f32 * 29.
             + if has_default_row { 52. } else { 0. })
@@ -549,17 +627,41 @@ impl Desktop {
                 });
             let can_choose = locked.is_none() && !self.session.models.is_empty();
             let ultra_blend = self.motion.effort_ultra_blend;
+            let header_fill_t = if hold_ready {
+                1.
+            } else if hold_active {
+                hold_progress
+            } else if persistent_selected {
+                ultra_blend
+            } else {
+                0.
+            };
             let accent_blue = if light {
                 EFFORT_ACCENT_LIGHT
             } else {
                 EFFORT_ACCENT_DARK
             };
-            let header_effort_color = animation::lerp_rgb(accent_blue, PURPLE_ULTRA, ultra_blend);
+            let persistent_title = if light { 0x4b1dbc } else { 0xb28cff };
+            let base_header_color = animation::lerp_rgb(accent_blue, PURPLE_ULTRA, ultra_blend);
+            let header_effort_color = if header_fill_t > 0.01 {
+                animation::lerp_rgb(
+                    if ultra_blend > 0.5 { PURPLE_ULTRA } else { accent_blue },
+                    persistent_title,
+                    header_fill_t,
+                )
+            } else {
+                base_header_color
+            };
             let prev_header_color = rgb(if self.motion.effort_label_prev_ultra {
                 PURPLE_ULTRA
             } else {
                 accent_blue
             });
+            let display_effort = if hold_ready {
+                "persistent"
+            } else {
+                selected
+            };
             let family = self.prefs().fonts.body();
             let effort_slot_w = model
                 .map(|m| {
@@ -569,21 +671,46 @@ impl Desktop {
                         .fold(0.0_f32, f32::max)
                 })
                 .unwrap_or(0.)
-                .max(measure_effort_width(w, &family, &effort_label(selected), 16.))
+                .max(measure_effort_width(w, &family, &effort_label(display_effort), 16.))
                 .clamp(96., 168.)
                 + 8.;
-            let effort_el = blur_morph_label(
-                effort_label(selected),
-                header_effort_color,
-                self.motion.effort_label_prev.clone(),
-                prev_header_color,
-                self.motion.effort_label_t,
-                16.,
-                Some(24.),
-                FontWeight::SEMIBOLD,
-                Some(effort_slot_w.ceil()),
-                false,
-            );
+            let effort_el = col()
+                .items_center()
+                .child(blur_morph_label(
+                    effort_label(display_effort),
+                    header_effort_color,
+                    self.motion.effort_label_prev.clone(),
+                    prev_header_color,
+                    self.motion.effort_label_t,
+                    16.,
+                    Some(24.),
+                    FontWeight::SEMIBOLD,
+                    Some(effort_slot_w.ceil()),
+                    false,
+                ))
+                .when(hold_active && !hold_ready, |s| {
+                    let bar_w = (effort_slot_w * 0.72).clamp(64., 116.);
+                    s.child(
+                        div()
+                            .relative()
+                            .w(px(bar_w))
+                            .h(px(2.5))
+                            .rounded_full()
+                            .bg(rgba(if light { 0x00000018 } else { 0xffffff22 }))
+                            .overflow_hidden()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(px(bar_w * hold_progress.clamp(0., 1.)))
+                                    .rounded_full()
+                                    .bg(linear_gradient(
+                                        90.,
+                                        linear_color_stop(rgb(0x0285ff), 0.),
+                                        linear_color_stop(rgb(persistent_title), 1.),
+                                    )),
+                            ),
+                    )
+                });
             let model_label = row()
                 .gap(px(3.))
                 .items_center()
@@ -649,8 +776,19 @@ impl Desktop {
                 .pb(px(12.))
                 .child(header);
             // Official `[data-side=top] .UsageReminder-sMu0IW { order: -9999 }` places
-            // the Ultra usage reminder directly ABOVE the slider (between header and slider).
-            if ultra_selected {
+            // the Ultra usage reminder / keep-holding prompt directly ABOVE the slider.
+            if show_hold_hint {
+                pane = pane.child(
+                    row()
+                        .w_full()
+                        .justify_center()
+                        .mt(px(4.))
+                        .mb(px(2.))
+                        .text_size(px(12.5))
+                        .text_color(rgb(if light { 0x4b1dbc } else { 0xb28cff }))
+                        .child(tr("Продолжайте удерживать ползунок…")),
+                );
+            } else if ultra_selected {
                 pane = pane.child(
                     row()
                         .w_full()
@@ -692,10 +830,17 @@ impl Desktop {
                     1.
                 };
                 let anim_phase = self.motion.effort_anim_phase;
-                let persist_t = if has_persistent && persistent_selected {
-                    ultra_blend.clamp(0., 1.)
+                let persist_t = if has_persistent && (persistent_selected || hold_ready) {
+                    ultra_blend.max(if hold_ready { 1. } else { 0. }).clamp(0., 1.)
+                } else if has_persistent && hold_active {
+                    hold_progress.clamp(0., 1.)
                 } else {
                     0.
+                };
+                let join_t = if has_persistent && hold_active {
+                    hold_pull.max(hold_progress).clamp(0., 1.)
+                } else {
+                    persist_t
                 };
                 let slider_el = div()
                     .id("reasoning-slider")
@@ -783,22 +928,43 @@ impl Desktop {
                                     track_bounds.origin,
                                     size(fill_w_px, px(TRACK_HEIGHT)),
                                 );
-                                let fill_bg = if ultra_blend > 0.01 {
+                                let fill_bg = if ultra_blend > 0.01 || persist_t > 0.01 {
+                                    // Official Codex Gradient-XYvFYG (chart-blue #0285ff <-> chart-purple #924ff7)
+                                    // with 3s reversing drift wave + Persistent radial deep-purple/lavender overlay.
+                                    let wave = (anim_phase * (std::f32::consts::TAU / 3.0)).sin() * 0.5 + 0.5;
+                                    let ultra_strength = ultra_blend.max(persist_t);
+                                    let left_ultra = animation::lerp_rgb(BLUE_FILL, PURPLE_ULTRA, wave * 0.35);
+                                    let right_ultra = animation::lerp_rgb(PURPLE_ULTRA, BLUE_FILL, (1. - wave) * 0.25);
+                                    let deep_purple = if light { 0x4b1dbc } else { 0x4525a0 };
+                                    let lavender = if light { 0xb48bff } else { 0xb28cff };
                                     let left_col = if persist_t > 0.01 {
-                                        animation::lerp_rgb(BLUE_FILL, 0x281e78, persist_t)
+                                        let u = (((left_ultra.r * 255.).round() as u32) << 16)
+                                            | (((left_ultra.g * 255.).round() as u32) << 8)
+                                            | ((left_ultra.b * 255.).round() as u32);
+                                        animation::lerp_rgb(u, deep_purple, persist_t)
                                     } else {
-                                        rgb(BLUE_FILL)
+                                        animation::lerp_rgb(
+                                            BLUE_FILL,
+                                            (((left_ultra.r * 255.).round() as u32) << 16)
+                                                | (((left_ultra.g * 255.).round() as u32) << 8)
+                                                | ((left_ultra.b * 255.).round() as u32),
+                                            ultra_strength,
+                                        )
                                     };
-                                    let right_target = if persist_t > 0.01 {
-                                        0x6f3cc0
+                                    let right_col = if persist_t > 0.01 {
+                                        let u = (((right_ultra.r * 255.).round() as u32) << 16)
+                                            | (((right_ultra.g * 255.).round() as u32) << 8)
+                                            | ((right_ultra.b * 255.).round() as u32);
+                                        animation::lerp_rgb(u, lavender, persist_t)
                                     } else {
-                                        PURPLE_ULTRA
+                                        animation::lerp_rgb(
+                                            BLUE_FILL,
+                                            (((right_ultra.r * 255.).round() as u32) << 16)
+                                                | (((right_ultra.g * 255.).round() as u32) << 8)
+                                                | ((right_ultra.b * 255.).round() as u32),
+                                            ultra_strength,
+                                        )
                                     };
-                                    let right_col = animation::lerp_rgb(
-                                        BLUE_FILL,
-                                        right_target,
-                                        ultra_blend,
-                                    );
                                     linear_gradient(
                                         90.,
                                         linear_color_stop(left_col, 0.),
@@ -812,67 +978,174 @@ impl Desktop {
                                         .corner_radii(px(TRACK_RADIUS)),
                                 );
 
-                                let star_strength = ultra_blend;
+                                // Subtle luminous top sheen across gradient when Ultra/Persistent active
+                                if ultra_blend > 0.05 || persist_t > 0.05 {
+                                    let sheen_a = ((0.14 * ultra_blend.max(persist_t)) * 255.) as u32;
+                                    let sheen_pos = (anim_phase * 0.35).rem_euclid(1.0);
+                                    let sheen_w = (f32::from(fill_w_px) * 0.42).max(24.);
+                                    let sheen_x = f32::from(track_bounds.left())
+                                        + sheen_pos * (f32::from(fill_w_px) - sheen_w).max(0.);
+                                    w.paint_quad(
+                                        gpui::fill(
+                                            Bounds::new(
+                                                point(px(sheen_x), track_top),
+                                                size(px(sheen_w), px(TRACK_HEIGHT)),
+                                            ),
+                                            linear_gradient(
+                                                90.,
+                                                linear_color_stop(rgba(0xffffff00), 0.),
+                                                linear_color_stop(rgba(0xffffff00 | (sheen_a & 0xff)), 0.55),
+                                            ),
+                                        )
+                                        .corner_radii(px(TRACK_RADIUS)),
+                                    );
+                                }
+
+                                // Sticky metaball bridge between thumb & ∞ when pulling into Persistent
+                                if has_persistent && join_t > 0.12 && persist_t < 0.99 {
+                                    let bridge_h = (TRACK_HEIGHT * (0.42 + 0.58 * join_t)).min(TRACK_HEIGHT);
+                                    let bridge_x = f32::from(end) - 2.;
+                                    let bridge_right = f32::from(bounds.right()) - TRACK_PAD_X;
+                                    let bridge_w = (bridge_right - bridge_x).max(0.);
+                                    if bridge_w > 1. {
+                                        let ba = ((0.75 * join_t * (1. - persist_t * 0.3)) * 255.) as u32;
+                                        w.paint_quad(
+                                            gpui::fill(
+                                                Bounds::new(
+                                                    point(px(bridge_x), bounds.center().y - px(bridge_h / 2.)),
+                                                    size(px(bridge_w), px(bridge_h)),
+                                                ),
+                                                rgba(0x924ff700 | (ba & 0xff)),
+                                            )
+                                            .corner_radii(px(bridge_h / 2.)),
+                                        );
+                                    }
+                                }
+
+                                let star_strength = ultra_blend.max(persist_t);
                                 if star_strength > 0.01 {
-                                    const STARS: [(f32, f32, f32, f32); 14] = [
-                                        (0.07, 0.72, 2.0, 0.2),
-                                        (0.11, 0.76, 2.6, 1.3),
-                                        (0.17, 0.62, 2.2, 2.4),
-                                        (0.24, 0.36, 2.0, 0.8),
-                                        (0.31, 0.44, 2.5, 3.1),
-                                        (0.41, 0.66, 2.1, 1.9),
-                                        (0.49, 0.34, 2.4, 4.2),
-                                        (0.52, 0.38, 2.0, 0.5),
-                                        (0.57, 0.56, 2.3, 2.7),
-                                        (0.66, 0.62, 2.1, 3.8),
-                                        (0.75, 0.44, 3.0, 1.1),
-                                        (0.84, 0.30, 2.2, 4.7),
-                                        (0.90, 0.68, 2.0, 2.1),
-                                        (0.95, 0.36, 2.4, 0.9),
-                                    ];
-                                    let max_x = f32::from(end) - THUMB_INSET - 4.;
-                                    let left_x = f32::from(track_bounds.left()) + 6.;
-                                    let span = (f32::from(track_bounds.size.width) - 24.).max(1.);
-                                    for (base_x, base_y, sz, seed) in STARS {
-                                        let drift =
-                                            ((base_x - anim_phase * 0.035).rem_euclid(1.0)) * span;
-                                        let sx = left_x + drift;
-                                        if sx > max_x {
-                                            continue;
-                                        }
-                                        let sy = f32::from(track_top)
-                                            + 3.
-                                            + base_y * (TRACK_HEIGHT - 6.)
-                                            + (anim_phase * 1.4 + seed).sin() * 1.2;
-                                        let pulse = 0.55
-                                            + 0.45 * (anim_phase * 2.1 + seed * 1.7).sin();
-                                        let alpha = (pulse * star_strength).clamp(0., 1.);
-                                        let halo_a = ((alpha * 0.35 * 255.) as u32) & 0xff;
-                                        let core_a = ((alpha * 0.88 * 255.) as u32) & 0xff;
-                                        let halo_sz = sz + 2.6;
-                                        w.paint_quad(
-                                            gpui::fill(
-                                                Bounds::new(
-                                                    point(
-                                                        px(sx - halo_sz / 2.),
-                                                        px(sy - halo_sz / 2.),
+                                    let max_x = f32::from(fill_bounds.right()) - 5.;
+                                    let left_x = f32::from(track_bounds.left()) + 5.;
+                                    let span = (f32::from(track_bounds.size.width) - 10.).max(1.);
+
+                                    // Layer 1: Official Codex Dots-qBmGDF (Far / Middle / Near floating dots)
+                                    let dots_alpha = star_strength * (1. - persist_t * 0.85);
+                                    if dots_alpha > 0.02 {
+                                        // (x%, y%, radius_px, layer_opacity, float_duration_s, phase_s)
+                                        const DOTS: [(f32, f32, f32, f32, f32, f32); 18] = [
+                                            // Far
+                                            (0.08, 0.55, 0.8, 0.60, 2.9, -0.7),
+                                            (0.23, 0.65, 0.8, 0.60, 2.9, -0.7),
+                                            (0.29, 0.45, 0.8, 0.60, 2.9, -0.7),
+                                            (0.50, 0.37, 0.8, 0.60, 2.9, -0.7),
+                                            (0.72, 0.75, 0.8, 0.60, 2.9, -0.7),
+                                            (0.87, 0.69, 0.8, 0.60, 2.9, -0.7),
+                                            // Middle
+                                            (0.18, 0.25, 1.0, 0.80, 2.2, -3.2),
+                                            (0.42, 0.63, 1.0, 0.80, 2.2, -3.2),
+                                            (0.56, 0.68, 1.0, 0.80, 2.2, -3.2),
+                                            (0.60, 0.32, 1.0, 0.80, 2.2, -3.2),
+                                            (0.82, 0.28, 1.0, 0.80, 2.2, -3.2),
+                                            (0.90, 0.76, 1.0, 0.80, 2.2, -3.2),
+                                            // Near
+                                            (0.04, 0.37, 1.25, 0.90, 1.7, -1.2),
+                                            (0.13, 0.72, 1.25, 0.90, 1.7, -1.2),
+                                            (0.36, 0.28, 1.25, 0.90, 1.7, -1.2),
+                                            (0.48, 0.43, 1.25, 0.90, 1.7, -1.2),
+                                            (0.66, 0.49, 1.25, 0.90, 1.7, -1.2),
+                                            (0.78, 0.62, 1.25, 0.90, 1.7, -1.2),
+                                        ];
+                                        for (bx, by, rad, lop, dur, phase) in DOTS {
+                                            let sx = left_x + bx * span;
+                                            if sx > max_x {
+                                                continue;
+                                            }
+                                            let t = (anim_phase + phase) / dur;
+                                            let fy = (t * std::f32::consts::PI).sin() * 2.6;
+                                            let sy = f32::from(track_top)
+                                                + 2.5
+                                                + by * (TRACK_HEIGHT - 5.)
+                                                + fy;
+                                            let twinkle = 0.65 + 0.35 * ((anim_phase * 1.9 + bx * 11.).sin());
+                                            let a = (dots_alpha * lop * twinkle).clamp(0., 1.);
+                                            let halo_a = ((a * 0.22 * 255.) as u32) & 0xff;
+                                            let core_a = ((a * 0.78 * 255.) as u32) & 0xff;
+                                            let hs = rad * 2. + 2.4;
+                                            let cs = rad * 2.;
+                                            w.paint_quad(
+                                                gpui::fill(
+                                                    Bounds::new(
+                                                        point(px(sx - hs / 2.), px(sy - hs / 2.)),
+                                                        size(px(hs), px(hs)),
                                                     ),
-                                                    size(px(halo_sz), px(halo_sz)),
-                                                ),
-                                                rgba(0xffffff00 | halo_a),
-                                            )
-                                            .corner_radii(px(halo_sz / 2.)),
-                                        );
-                                        w.paint_quad(
-                                            gpui::fill(
-                                                Bounds::new(
-                                                    point(px(sx - sz / 2.), px(sy - sz / 2.)),
-                                                    size(px(sz), px(sz)),
-                                                ),
-                                                rgba(0xffffff00 | core_a),
-                                            )
-                                            .corner_radii(px(sz / 2.)),
-                                        );
+                                                    rgba(0xffffff00 | halo_a),
+                                                )
+                                                .corner_radii(px(hs / 2.)),
+                                            );
+                                            w.paint_quad(
+                                                gpui::fill(
+                                                    Bounds::new(
+                                                        point(px(sx - cs / 2.), px(sy - cs / 2.)),
+                                                        size(px(cs), px(cs)),
+                                                    ),
+                                                    rgba(0xffffff00 | core_a),
+                                                )
+                                                .corner_radii(px(cs / 2.)),
+                                            );
+                                        }
+                                    }
+
+                                    // Layer 2: Official Codex Orbit-SYetsL (42 orbiting perspective stars)
+                                    let orbit_alpha = persist_t.clamp(0., 1.);
+                                    if orbit_alpha > 0.02 {
+                                        let cx_mid = (left_x + f32::from(fill_bounds.right()) - 28.) * 0.5;
+                                        let half_span = ((f32::from(fill_bounds.size.width) - 32.) * 0.5).max(16.);
+                                        let y_mid = f32::from(track_top) + TRACK_HEIGHT * 0.5;
+                                        let hash = |n: u32, salt: u32| -> f32 {
+                                            let mut v = n.wrapping_mul(374761393).wrapping_add(salt.wrapping_mul(668265263));
+                                            v = (v ^ (v >> 13)).wrapping_mul(1274126177);
+                                            ((v ^ (v >> 16)) as f32) / (u32::MAX as f32)
+                                        };
+                                        for i in 0u32..42 {
+                                            let l = 5. + 4. * hash(i, 3);
+                                            let delay = (i % 8) as f32 + hash(i, 14);
+                                            let r_frac = 0.72 + 0.28 * hash(i, 12);
+                                            let dot_r = 0.65 + 0.55 * hash(i, 4);
+                                            let period = l * 1.8;
+                                            let theta = ((anim_phase + delay) / period) * std::f32::consts::TAU;
+                                            let sx = cx_mid + theta.sin() * half_span * r_frac;
+                                            if sx < left_x || sx > max_x {
+                                                continue;
+                                            }
+                                            let depth = theta.cos(); // -1 back .. +1 front
+                                            let sy = y_mid + depth * (TRACK_HEIGHT * 0.28) * (0.5 + 0.5 * hash(i, 7));
+                                            let depth_op = 0.45 + 0.55 * (depth * 0.5 + 0.5);
+                                            let a = (orbit_alpha * depth_op).clamp(0., 1.);
+                                            let halo_a = ((a * 0.20 * 255.) as u32) & 0xff;
+                                            let core_a = ((a * 0.85 * 255.) as u32) & 0xff;
+                                            let hs = dot_r * 2. + 2.2;
+                                            let cs = dot_r * 2.;
+                                            w.paint_quad(
+                                                gpui::fill(
+                                                    Bounds::new(
+                                                        point(px(sx - hs / 2.), px(sy - hs / 2.)),
+                                                        size(px(hs), px(hs)),
+                                                    ),
+                                                    rgba(0xffffff00 | halo_a),
+                                                )
+                                                .corner_radii(px(hs / 2.)),
+                                            );
+                                            w.paint_quad(
+                                                gpui::fill(
+                                                    Bounds::new(
+                                                        point(px(sx - cs / 2.), px(sy - cs / 2.)),
+                                                        size(px(cs), px(cs)),
+                                                    ),
+                                                    rgba(0xffffff00 | core_a),
+                                                )
+                                                .corner_radii(px(cs / 2.)),
+                                            );
+                                        }
                                     }
                                 }
 
@@ -945,21 +1218,23 @@ impl Desktop {
                     } else {
                         "persistent".to_owned()
                     };
-                    let inf_c = animation::lerp_rgb(0x52525b, 0x6b21a8, persist_t);
+                    let inf_c = animation::lerp_rgb(0x52525b, 0x6b21a8, persist_t.max(hold_progress));
                     let inf_color = (((inf_c.r * 255.).round() as u32) << 16)
                         | (((inf_c.g * 255.).round() as u32) << 8)
                         | ((inf_c.b * 255.).round() as u32);
+                    let inf_d = THUMB_REST * (1. + 0.1 * hold_progress.clamp(0., 1.));
                     let inf_btn = tile("reasoning-persistent-toggle", cx, move |t, _, _| {
+                        t.reasoning_picker.clear_hold();
                         t.session.choose_effort(toggle_target.clone());
                         t.menu = Some(Menu::Reasoning);
                     })
-                    .size(px(THUMB_REST))
+                    .size(px(inf_d))
                     .flex_shrink_0()
                     .justify_center()
-                    .rounded(px(THUMB_REST / 2.))
+                    .rounded(px(inf_d / 2.))
                     .bg(rgb(0xffffff))
                     .border_1()
-                    .border_color(rgba(0x00000033))
+                    .border_color(rgba(if hold_active { 0x924ff788 } else { 0x00000033 }))
                     .cursor_pointer()
                     .aria_label(tr("Persistent"))
                     .tooltip(|w, cx| Tooltip::new(tr("Persistent")).build(w, cx))
@@ -967,7 +1242,7 @@ impl Desktop {
                     let slider_row = div()
                         .relative()
                         .w_full()
-                        .mt(px(if ultra_selected { 6. } else { 10. }))
+                        .mt(px(if ultra_selected || show_hold_hint { 6. } else { 10. }))
                         .h(px(SLIDER_HEIGHT))
                         .flex()
                         .items_center()
@@ -975,8 +1250,8 @@ impl Desktop {
                         .child(
                             div()
                                 .absolute()
-                                .right(px(TRACK_PAD_X * persist_t))
-                                .top(px((SLIDER_HEIGHT - THUMB_REST) / 2.))
+                                .right(px(TRACK_PAD_X * persist_t - (inf_d - THUMB_REST) * 0.5))
+                                .top(px((SLIDER_HEIGHT - inf_d) / 2.))
                                 .child(inf_btn),
                         );
                     pane = pane.child(slider_row);
@@ -984,7 +1259,7 @@ impl Desktop {
                     pane = pane.child(
                         div()
                             .w_full()
-                            .mt(px(if ultra_selected { 6. } else { 10. }))
+                            .mt(px(if ultra_selected || show_hold_hint { 6. } else { 10. }))
                             .flex()
                             .items_center()
                             .child(slider_el),
@@ -1321,5 +1596,23 @@ mod tests {
         assert!(!should_show_reset(&model, "low"));
         assert!(should_show_reset(&model, "max"));
         assert!(should_show_reset(&model, "ultra"));
+    }
+
+    #[test]
+    fn persistent_hold_ticks_and_clears_cleanly() {
+        let mut picker = super::Picker::default();
+        let t0 = std::time::Instant::now();
+        assert!(!picker.is_holding());
+        picker.hold_started = Some(t0);
+        assert!(picker.tick_hold(t0 + std::time::Duration::from_millis(425), false));
+        assert!(picker.hold_progress > 0.45 && picker.hold_progress < 0.55);
+        assert!(!picker.hold_ready);
+        assert!(!picker.tick_hold(t0 + std::time::Duration::from_millis(900), false));
+        assert!(picker.hold_ready);
+        assert_eq!(picker.hold_progress, 1.);
+        picker.clear_hold();
+        assert!(!picker.is_holding());
+        assert!(!picker.hold_ready);
+        assert_eq!(picker.hold_progress, 0.);
     }
 }
