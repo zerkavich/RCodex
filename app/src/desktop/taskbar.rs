@@ -3,7 +3,7 @@
 //! system tray popup menu (`Shell_NotifyIconW` + borderless Win32 card).
 //! Direct Win32 / WinRT COM / USER32 / GDI32 / DWMAPI / SHELL32 FFI, zero extra crates.
 
-pub(super) const OVERLAY_SIZE: usize = 16;
+pub(super) const OVERLAY_SIZE: usize = 32;
 
 const OUTLINE_RGB: [u8; 3] = [0x14, 0x14, 0x16];
 const WORKING_RGB: [u8; 3] = [0xD4, 0xD4, 0xD8];
@@ -25,7 +25,7 @@ pub(super) enum TaskbarState {
     NeedsAttention,
     Failed,
     Completed,
-    /// Unread chat count (`1..=9`, or `>= 10` rendered as `"9+"`).
+    /// Unread finished turn count (`1..=9`, or `>= 10` rendered as `"…"`).
     Unread(u8),
 }
 
@@ -115,6 +115,23 @@ fn xml_escape(text: &str) -> String {
     out
 }
 
+fn toast_xml(title: &str, body: &str, thread: Option<&str>, logo: Option<&str>) -> String {
+    let image = logo
+        .map(|uri| {
+            format!(
+                "<image placement=\"appLogoOverride\" src=\"{}\"/>",
+                xml_escape(uri)
+            )
+        })
+        .unwrap_or_default();
+    format!(
+        "<toast activationType=\"foreground\" launch=\"{}\"><visual><binding template=\"ToastGeneric\">{image}<text>{}</text><text>{}</text></binding></visual><audio silent=\"true\"/></toast>",
+        xml_escape(thread.unwrap_or("")),
+        xml_escape(title),
+        xml_escape(body)
+    )
+}
+
 fn clamp01(v: f32) -> f32 {
     v.clamp(0.0, 1.0)
 }
@@ -166,64 +183,38 @@ fn arc_distance(px: f32, py: f32, radius: f32, center_angle: f32, half_span: f32
     }
 }
 
-/// Crisp 5x7 bitmaps for digits `1..=9` centered inside the dark unread circle.
-fn digit_5x7(d: u8) -> [u8; 7] {
-    match d {
-        1 => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        2 => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
-        3 => [0b01110, 0b10001, 0b00001, 0b00110, 0b00001, 0b10001, 0b01110],
-        4 => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
-        5 => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
-        6 => [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
-        7 => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
-        8 => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
-        _ => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
+fn circle_rgba(size: usize, color: [u8; 3]) -> Vec<u8> {
+    let mut out = vec![0; size * size * 4];
+    let radius = size as f32 / 2.0;
+    for y in 0..size {
+        for x in 0..size {
+            let mut covered = 0;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let dx = x as f32 + (sx as f32 + 0.5) / 4.0 - radius;
+                    let dy = y as f32 + (sy as f32 + 0.5) / 4.0 - radius;
+                    covered += i32::from(dx * dx + dy * dy <= radius * radius);
+                }
+            }
+            let pixel = &mut out[(y * size + x) * 4..][..4];
+            pixel[..3].copy_from_slice(&color);
+            pixel[3] = ((covered * 255 + 8) / 16) as u8;
+        }
     }
+    out
 }
 
-fn unread_glyph_hit(count: u8, fx: f32, fy: f32) -> bool {
-    if count >= 10 {
-        // Compact integer-aligned "9+" glyph (left: 4x6 '9', right: 3x3 '+').
-        const NINE: [u8; 6] = [0b0110, 0b1001, 0b0111, 0b0001, 0b0010, 0b0100];
-        let lx = fx - 4.0;
-        let ly = fy - 5.0;
-        if lx >= 0.0 && lx < 4.0 && ly >= 0.0 && ly < 6.0 {
-            let row = NINE[ly as usize];
-            if (row & (1 << (3 - lx as usize))) != 0 {
-                return true;
-            }
-        }
-        let px = fx - 9.0;
-        let py = fy - 6.0;
-        if px >= 0.0 && px < 3.0 && py >= 0.0 && py < 3.0 {
-            let ix = px as usize;
-            let iy = py as usize;
-            if ix == 1 || iy == 1 {
-                return true;
-            }
-        }
-        false
+fn unread_label(count: u8) -> String {
+    if count > 9 {
+        "…".into()
     } else {
-        // Integer-aligned 5x7 digit bitmap for razor-sharp white strokes in 16x16.
-        let rows = digit_5x7(count.clamp(1, 9));
-        let gx = fx - 5.0;
-        let gy = fy - 5.0;
-        if gx >= 0.0 && gx < 5.0 && gy >= 0.0 && gy < 7.0 {
-            let row = rows[gy as usize];
-            (row & (1 << (4 - gx as usize))) != 0
-        } else {
-            false
-        }
+        count.max(1).to_string()
     }
 }
 
-/// Renders a crisp static 4x4 supersampled 16x16 RGBA overlay badge with uniform
-/// outer radius (`BADGE_OUTER_R = 7.4`) across every state.
-pub(super) fn render_overlay_rgba(
-    state: TaskbarState,
-    _frame: usize,
-) -> [u8; OVERLAY_SIZE * OVERLAY_SIZE * 4] {
-    let mut out = [0u8; OVERLAY_SIZE * OVERLAY_SIZE * 4];
+/// Four samples per axis at the target DPI; glyphs use a high-resolution Segoe UI mask.
+pub(super) fn render_overlay_rgba(state: TaskbarState, _frame: usize, size: usize) -> Vec<u8> {
+    let mut out = vec![0u8; size * size * 4];
     if state == TaskbarState::Idle {
         return out;
     }
@@ -231,24 +222,19 @@ pub(super) fn render_overlay_rgba(
     let inv = 1.0 / (samples * samples) as f32;
     let half_span = 125.0_f32.to_radians();
 
-    for y in 0..OVERLAY_SIZE {
-        for x in 0..OVERLAY_SIZE {
+    for y in 0..size {
+        for x in 0..size {
             let mut acc = [0.0_f32; 4];
             for sy in 0..samples {
                 for sx in 0..samples {
-                    let fx = x as f32 + (sx as f32 + 0.5) / samples as f32;
-                    let fy = y as f32 + (sy as f32 + 0.5) / samples as f32;
+                    let fx = (x as f32 + (sx as f32 + 0.5) / samples as f32) * 16.0 / size as f32;
+                    let fy = (y as f32 + (sy as f32 + 0.5) / samples as f32) * 16.0 / size as f32;
                     let mut p = [0.0_f32; 4];
                     match state {
                         TaskbarState::Idle => {}
                         TaskbarState::Working => {
-                            let d = arc_distance(
-                                fx,
-                                fy,
-                                5.4,
-                                -std::f32::consts::FRAC_PI_4,
-                                half_span,
-                            );
+                            let d =
+                                arc_distance(fx, fy, 5.4, -std::f32::consts::FRAC_PI_4, half_span);
                             if d <= BADGE_OUTER_R - 5.4 {
                                 blend_over(&mut p, OUTLINE_RGB, 0.92);
                             }
@@ -272,16 +258,13 @@ pub(super) fn render_overlay_rgba(
                                 blend_over(&mut p, color, 1.0);
                             }
                         }
-                        TaskbarState::Unread(count) => {
+                        TaskbarState::Unread(_) => {
                             let dist = ((fx - 8.0).powi(2) + (fy - 8.0).powi(2)).sqrt();
                             if dist <= BADGE_OUTER_R {
                                 blend_over(&mut p, UNREAD_BORDER_RGB, 0.95);
                             }
                             if dist <= BADGE_INNER_R + 0.55 {
                                 blend_over(&mut p, UNREAD_BG_RGB, 1.0);
-                            }
-                            if unread_glyph_hit(count, fx, fy) {
-                                blend_over(&mut p, UNREAD_FG_RGB, 1.0);
                             }
                         }
                     }
@@ -292,7 +275,7 @@ pub(super) fn render_overlay_rgba(
                 }
             }
             let a = clamp01(acc[3] * inv);
-            let idx = (y * OVERLAY_SIZE + x) * 4;
+            let idx = (y * size + x) * 4;
             if a > 1e-4 {
                 let premul_inv = inv / a;
                 out[idx] = (clamp01(acc[0] * premul_inv) * 255.0).round() as u8;
@@ -302,20 +285,32 @@ pub(super) fn render_overlay_rgba(
             }
         }
     }
+    #[cfg(windows)]
+    if let TaskbarState::Unread(count) = state {
+        let mask = platform::unread_glyph_mask(&unread_label(count), size);
+        for (pixel, coverage) in out.as_chunks_mut::<4>().0.iter_mut().zip(mask) {
+            for i in 0..3 {
+                pixel[i] = ((pixel[i] as u32 * (255 - coverage as u32)
+                    + UNREAD_FG_RGB[i] as u32 * coverage as u32
+                    + 127)
+                    / 255) as u8;
+            }
+        }
+    }
     out
 }
 
 #[cfg(any(windows, test))]
-pub(super) fn rgba_to_bgra_topdown(
-    rgba: &[u8; OVERLAY_SIZE * OVERLAY_SIZE * 4],
-) -> [u8; OVERLAY_SIZE * OVERLAY_SIZE * 4] {
-    let mut bgra = [0u8; OVERLAY_SIZE * OVERLAY_SIZE * 4];
-    for chunk in 0..(OVERLAY_SIZE * OVERLAY_SIZE) {
-        let i = chunk * 4;
-        bgra[i] = rgba[i + 2];
-        bgra[i + 1] = rgba[i + 1];
-        bgra[i + 2] = rgba[i];
-        bgra[i + 3] = rgba[i + 3];
+pub(super) fn rgba_to_bgra_topdown(rgba: &[u8]) -> Vec<u8> {
+    let mut bgra = Vec::with_capacity(rgba.len());
+    for p in rgba.as_chunks::<4>().0.iter() {
+        let a = p[3] as u32;
+        bgra.extend([
+            (p[2] as u32 * a / 255) as u8,
+            (p[1] as u32 * a / 255) as u8,
+            (p[0] as u32 * a / 255) as u8,
+            p[3],
+        ]);
     }
     bgra
 }
@@ -350,8 +345,12 @@ mod platform {
     const WM_ERASEBKGND: u32 = 0x0014;
     const WM_KEYDOWN: u32 = 0x0100;
     const WM_MOUSEMOVE: u32 = 0x0200;
+    const WM_MOUSEWHEEL: u32 = 0x020A;
+    const WM_TIMER: u32 = 0x0113;
+    const MORE_TIMER: usize = 1;
     const WM_LBUTTONUP: usize = 0x0202;
     const WM_LBUTTONUP_U32: u32 = 0x0202;
+    const WM_LBUTTONDOWN: u32 = 0x0201;
     const WM_LBUTTONDBLCLK: usize = 0x0203;
     const WM_RBUTTONUP: usize = 0x0205;
     const WM_CONTEXTMENU: usize = 0x007B;
@@ -381,6 +380,7 @@ mod platform {
     const SRCCOPY: u32 = 0x00CC_0020;
 
     const DT_LEFT: u32 = 0x0000_0000;
+    const DT_CENTER: u32 = 0x0000_0001;
     const DT_RIGHT: u32 = 0x0000_0002;
     const DT_VCENTER: u32 = 0x0000_0004;
     const DT_SINGLELINE: u32 = 0x0000_0020;
@@ -550,8 +550,7 @@ mod platform {
         unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32;
     type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
     type HrInitFn = unsafe extern "system" fn(*mut c_void) -> i32;
-    type SetOverlayIconFn =
-        unsafe extern "system" fn(*mut c_void, isize, isize, *const u16) -> i32;
+    type SetOverlayIconFn = unsafe extern "system" fn(*mut c_void, isize, isize, *const u16) -> i32;
     type SetWideStrFn = unsafe extern "system" fn(*mut c_void, *const u16) -> i32;
     type SetIconLocFn = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32;
     type SaveFileFn = unsafe extern "system" fn(*mut c_void, *const u16, i32) -> i32;
@@ -562,8 +561,7 @@ mod platform {
         unsafe extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> i32;
     type CreateToastFn =
         unsafe extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> i32;
-    type AddActivatedFn =
-        unsafe extern "system" fn(*mut c_void, *mut c_void, *mut i64) -> i32;
+    type AddActivatedFn = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut i64) -> i32;
     type ShowToastFn = unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32;
 
     #[repr(C)]
@@ -575,11 +573,8 @@ mod platform {
         ) -> i32,
         add_ref: unsafe extern "system" fn(*mut ToastActivatedHandler) -> u32,
         release: unsafe extern "system" fn(*mut ToastActivatedHandler) -> u32,
-        invoke: unsafe extern "system" fn(
-            *mut ToastActivatedHandler,
-            *mut c_void,
-            *mut c_void,
-        ) -> i32,
+        invoke:
+            unsafe extern "system" fn(*mut ToastActivatedHandler, *mut c_void, *mut c_void) -> i32,
     }
 
     #[repr(C)]
@@ -772,6 +767,7 @@ mod platform {
 
     struct CombaseApi {
         ro_init: RoInitializeFn,
+        ro_uninit: unsafe extern "system" fn(),
         create_str: WindowsCreateStringFn,
         delete_str: WindowsDeleteStringFn,
         activate: RoActivateInstanceFn,
@@ -787,11 +783,13 @@ mod platform {
                 return None;
             }
             let p_init = GetProcAddress(hmod, c"RoInitialize".as_ptr().cast());
+            let p_uninit = GetProcAddress(hmod, c"RoUninitialize".as_ptr().cast());
             let p_create = GetProcAddress(hmod, c"WindowsCreateString".as_ptr().cast());
             let p_delete = GetProcAddress(hmod, c"WindowsDeleteString".as_ptr().cast());
             let p_act = GetProcAddress(hmod, c"RoActivateInstance".as_ptr().cast());
             let p_fac = GetProcAddress(hmod, c"RoGetActivationFactory".as_ptr().cast());
             if p_init.is_null()
+                || p_uninit.is_null()
                 || p_create.is_null()
                 || p_delete.is_null()
                 || p_act.is_null()
@@ -801,6 +799,9 @@ mod platform {
             }
             Some(CombaseApi {
                 ro_init: std::mem::transmute::<*const c_void, RoInitializeFn>(p_init),
+                ro_uninit: std::mem::transmute::<*const c_void, unsafe extern "system" fn()>(
+                    p_uninit,
+                ),
                 create_str: std::mem::transmute::<*const c_void, WindowsCreateStringFn>(p_create),
                 delete_str: std::mem::transmute::<*const c_void, WindowsDeleteStringFn>(p_delete),
                 activate: std::mem::transmute::<*const c_void, RoActivateInstanceFn>(p_act),
@@ -892,7 +893,7 @@ mod platform {
             width: i32,
             height: i32,
         ) -> i32;
-        fn Ellipse(hdc: isize, left: i32, top: i32, right: i32, bottom: i32) -> i32;
+        fn GdiFlush() -> i32;
         fn SelectObject(hdc: isize, h: isize) -> isize;
         fn DeleteObject(ho: isize) -> i32;
         fn GetStockObject(i: i32) -> isize;
@@ -913,8 +914,6 @@ mod platform {
 
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn GetDC(hwnd: isize) -> isize;
-        fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
         fn BeginPaint(hwnd: isize, lp_paint: *mut PaintStruct) -> isize;
         fn EndPaint(hwnd: isize, lp_paint: *const PaintStruct) -> i32;
         fn FillRect(hdc: isize, lprc: *const Rect, hbr: isize) -> i32;
@@ -940,6 +939,10 @@ mod platform {
         fn MonitorFromPoint(pt: Point, dw_flags: u32) -> isize;
         fn GetMonitorInfoW(h_monitor: isize, lpmi: *mut MonitorInfo) -> i32;
         fn GetDpiForWindow(hwnd: isize) -> u32;
+        fn GetSystemMetrics(index: i32) -> i32;
+        fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
+        fn SetTimer(hwnd: isize, id: usize, elapsed: u32, callback: *const c_void) -> usize;
+        fn KillTimer(hwnd: isize, id: usize) -> i32;
         fn LoadCursorW(h_instance: isize, lp_cursor_name: *const u16) -> isize;
         fn TrackMouseEvent(lp_event_track: *mut TrackMouseEvent) -> i32;
         fn CreateIconIndirect(piconinfo: *const IconInfo) -> isize;
@@ -1054,7 +1057,9 @@ mod platform {
             let exe = current_exe_path();
             // 1. Register HKCU\Software\Classes\AppUserModelId\CodexRust.Desktop
             unsafe {
-                let sub = wide_z(&format!(r"Software\Classes\AppUserModelId\{APP_USER_MODEL_ID}"));
+                let sub = wide_z(&format!(
+                    r"Software\Classes\AppUserModelId\{APP_USER_MODEL_ID}"
+                ));
                 let mut hkey: isize = 0;
                 if RegCreateKeyExW(
                     HKEY_CURRENT_USER,
@@ -1177,6 +1182,18 @@ mod platform {
         });
     }
 
+    fn toast_logo_uri() -> Option<String> {
+        let path = PathBuf::from(crate::transport::DATA)
+            .join("notifications")
+            .join("logo.png");
+        const PNG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/logo.png"));
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        if std::fs::read(&path).ok().as_deref() != Some(PNG) {
+            std::fs::write(&path, PNG).ok()?;
+        }
+        url::Url::from_file_path(path).ok().map(|u| u.into())
+    }
+
     fn show_winrt_toast(title: &str, body: &str, thread_key: Option<String>) -> bool {
         let Some(api) = combase_api() else {
             return false;
@@ -1187,141 +1204,225 @@ mod platform {
             if hr_ro < 0 && hr_ro != RPC_E_CHANGED_MODE {
                 return false;
             }
-            let xml_str = format!(
-                "<toast activationType=\"foreground\" launch=\"{}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual></toast>",
-                xml_escape(thread_key.as_deref().unwrap_or("")),
-                xml_escape(title),
-                xml_escape(body),
-            );
-            let h_xml_class = make_hstring(api, "Windows.Data.Xml.Dom.XmlDocument");
-            let h_mgr_class = make_hstring(api, "Windows.UI.Notifications.ToastNotificationManager");
-            let h_toast_class = make_hstring(api, "Windows.UI.Notifications.ToastNotification");
-            let h_xml = make_hstring(api, &xml_str);
-            let h_aumid = make_hstring(api, APP_USER_MODEL_ID);
-            if h_xml_class.is_null()
-                || h_mgr_class.is_null()
-                || h_toast_class.is_null()
-                || h_xml.is_null()
-                || h_aumid.is_null()
-            {
-                for h in [h_xml_class, h_mgr_class, h_toast_class, h_xml, h_aumid] {
-                    if !h.is_null() {
-                        let _ = (api.delete_str)(h);
+            let ok = (|| {
+                let logo = toast_logo_uri();
+                let xml_str = toast_xml(title, body, thread_key.as_deref(), logo.as_deref());
+                let h_xml_class = make_hstring(api, "Windows.Data.Xml.Dom.XmlDocument");
+                let h_mgr_class =
+                    make_hstring(api, "Windows.UI.Notifications.ToastNotificationManager");
+                let h_toast_class = make_hstring(api, "Windows.UI.Notifications.ToastNotification");
+                let h_xml = make_hstring(api, &xml_str);
+                let h_aumid = make_hstring(api, APP_USER_MODEL_ID);
+                if h_xml_class.is_null()
+                    || h_mgr_class.is_null()
+                    || h_toast_class.is_null()
+                    || h_xml.is_null()
+                    || h_aumid.is_null()
+                {
+                    for h in [h_xml_class, h_mgr_class, h_toast_class, h_xml, h_aumid] {
+                        if !h.is_null() {
+                            let _ = (api.delete_str)(h);
+                        }
                     }
+                    return false;
                 }
-                return false;
-            }
 
-            let mut ok = false;
-            let mut xml_doc: *mut c_void = null_mut();
-            let mut xml_io: *mut c_void = null_mut();
-            let mut mgr: *mut c_void = null_mut();
-            let mut notifier: *mut c_void = null_mut();
-            let mut factory: *mut c_void = null_mut();
-            let mut toast: *mut c_void = null_mut();
-            let mut toast_iface: *mut c_void = null_mut();
+                let mut ok = false;
+                let mut xml_doc: *mut c_void = null_mut();
+                let mut xml_io: *mut c_void = null_mut();
+                let mut document: *mut c_void = null_mut();
+                let mut mgr: *mut c_void = null_mut();
+                let mut notifier: *mut c_void = null_mut();
+                let mut factory: *mut c_void = null_mut();
+                let mut toast: *mut c_void = null_mut();
+                let mut toast_iface: *mut c_void = null_mut();
 
-            if (api.activate)(h_xml_class, &mut xml_doc) == S_OK && !xml_doc.is_null() {
-                xml_io = com_qi(xml_doc, &IID_IXML_DOCUMENT_IO);
-                if !xml_io.is_null() {
-                    let obj = xml_io.cast::<ComObject>();
-                    let load_xml: LoadXmlFn = std::mem::transmute(*(*obj).vtbl.add(6));
-                    if load_xml(xml_io, h_xml) == S_OK
-                        && (api.get_factory)(
-                            h_mgr_class,
-                            &IID_ITOAST_NOTIFICATION_MANAGER_STATICS,
-                            &mut mgr,
-                        ) == S_OK
-                        && !mgr.is_null()
-                    {
-                        let mo = mgr.cast::<ComObject>();
-                        let create_notifier: CreateNotifierWithIdFn =
-                            std::mem::transmute(*(*mo).vtbl.add(7));
-                        if create_notifier(mgr, h_aumid, &mut notifier) == S_OK
-                            && !notifier.is_null()
+                if (api.activate)(h_xml_class, &mut xml_doc) == S_OK && !xml_doc.is_null() {
+                    let iid_document = Guid {
+                        data1: 0xf7f3a506,
+                        data2: 0x1e87,
+                        data3: 0x42d6,
+                        data4: [0xbc, 0xfb, 0xb8, 0xc8, 0x09, 0xfa, 0x54, 0x94],
+                    };
+                    document = com_qi(xml_doc, &iid_document);
+                    xml_io = com_qi(xml_doc, &IID_IXML_DOCUMENT_IO);
+                    if !xml_io.is_null() {
+                        let obj = xml_io.cast::<ComObject>();
+                        let load_xml: LoadXmlFn = std::mem::transmute(*(*obj).vtbl.add(6));
+                        if load_xml(xml_io, h_xml) == S_OK
                             && (api.get_factory)(
-                                h_toast_class,
-                                &IID_ITOAST_NOTIFICATION_FACTORY,
-                                &mut factory,
+                                h_mgr_class,
+                                &IID_ITOAST_NOTIFICATION_MANAGER_STATICS,
+                                &mut mgr,
                             ) == S_OK
-                            && !factory.is_null()
+                            && !mgr.is_null()
                         {
-                            let fo = factory.cast::<ComObject>();
-                            let create_toast: CreateToastFn =
-                                std::mem::transmute(*(*fo).vtbl.add(6));
-                            if create_toast(factory, xml_doc, &mut toast) == S_OK
-                                && !toast.is_null()
+                            let mo = mgr.cast::<ComObject>();
+                            let create_notifier: CreateNotifierWithIdFn =
+                                std::mem::transmute(*(*mo).vtbl.add(7));
+                            if create_notifier(mgr, h_aumid, &mut notifier) == S_OK
+                                && !notifier.is_null()
+                                && (api.get_factory)(
+                                    h_toast_class,
+                                    &IID_ITOAST_NOTIFICATION_FACTORY,
+                                    &mut factory,
+                                ) == S_OK
+                                && !factory.is_null()
                             {
-                                toast_iface = com_qi(toast, &IID_ITOAST_NOTIFICATION);
-                                if !toast_iface.is_null() {
-                                    let handler = Box::into_raw(Box::new(ToastActivatedHandler {
-                                        vtbl: &HANDLER_VTBL,
-                                        refs: AtomicUsize::new(1),
-                                        thread_key: thread_key.clone(),
-                                    }));
-                                    let mut token: i64 = 0;
-                                    let to = toast_iface.cast::<ComObject>();
-                                    let add_act: AddActivatedFn =
-                                        std::mem::transmute(*(*to).vtbl.add(11));
-                                    let _ = add_act(toast_iface, handler.cast(), &mut token);
-                                    handler_release(handler);
-                                }
-                                let no = notifier.cast::<ComObject>();
-                                let show: ShowToastFn = std::mem::transmute(*(*no).vtbl.add(6));
-                                if show(notifier, toast) == S_OK {
-                                    ok = true;
+                                let fo = factory.cast::<ComObject>();
+                                let create_toast: CreateToastFn =
+                                    std::mem::transmute(*(*fo).vtbl.add(6));
+                                if !document.is_null()
+                                    && create_toast(factory, document, &mut toast) == S_OK
+                                    && !toast.is_null()
+                                {
+                                    toast_iface = com_qi(toast, &IID_ITOAST_NOTIFICATION);
+                                    if !toast_iface.is_null() {
+                                        let handler =
+                                            Box::into_raw(Box::new(ToastActivatedHandler {
+                                                vtbl: &HANDLER_VTBL,
+                                                refs: AtomicUsize::new(1),
+                                                thread_key: thread_key.clone(),
+                                            }));
+                                        let mut token: i64 = 0;
+                                        let to = toast_iface.cast::<ComObject>();
+                                        let add_act: AddActivatedFn =
+                                            std::mem::transmute(*(*to).vtbl.add(11));
+                                        let _ = add_act(toast_iface, handler.cast(), &mut token);
+                                        handler_release(handler);
+                                    }
+                                    let no = notifier.cast::<ComObject>();
+                                    let show: ShowToastFn = std::mem::transmute(*(*no).vtbl.add(6));
+                                    if show(notifier, toast) == S_OK {
+                                        ok = true;
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            com_release(toast_iface);
-            com_release(toast);
-            com_release(factory);
-            com_release(notifier);
-            com_release(mgr);
-            com_release(xml_io);
-            com_release(xml_doc);
-            for h in [h_xml_class, h_mgr_class, h_toast_class, h_xml, h_aumid] {
-                let _ = (api.delete_str)(h);
+                com_release(toast_iface);
+                com_release(toast);
+                com_release(factory);
+                com_release(notifier);
+                com_release(mgr);
+                com_release(xml_io);
+                com_release(document);
+                com_release(xml_doc);
+                for h in [h_xml_class, h_mgr_class, h_toast_class, h_xml, h_aumid] {
+                    let _ = (api.delete_str)(h);
+                }
+                ok
+            })();
+            if hr_ro >= 0 {
+                (api.ro_uninit)();
             }
             ok
         }
     }
 
-    fn create_hicon_from_rgba(rgba: &[u8; OVERLAY_SIZE * OVERLAY_SIZE * 4]) -> Option<isize> {
+    fn dib_info(size: usize) -> BitmapInfo {
+        BitmapInfo {
+            header: BitmapInfoHeader {
+                bi_size: size_of::<BitmapInfoHeader>() as u32,
+                bi_width: size as i32,
+                bi_height: -(size as i32),
+                bi_planes: 1,
+                bi_bit_count: 32,
+                bi_compression: BI_RGB,
+                bi_size_image: 0,
+                bi_x_pels_per_meter: 0,
+                bi_y_pels_per_meter: 0,
+                bi_clr_used: 0,
+                bi_clr_important: 0,
+            },
+            colors: [0],
+        }
+    }
+
+    pub(super) fn unread_glyph_mask(text: &str, size: usize) -> Vec<u8> {
+        let high = size * 4;
+        let mut mask = vec![0; size * size];
+        unsafe {
+            let dc = CreateCompatibleDC(0);
+            if dc == 0 {
+                return mask;
+            }
+            let mut bits = null_mut();
+            let bmp = CreateDIBSection(dc, &dib_info(high), DIB_RGB_COLORS, &mut bits, 0, 0);
+            if bmp == 0 || bits.is_null() {
+                if bmp != 0 {
+                    DeleteObject(bmp);
+                }
+                DeleteDC(dc);
+                return mask;
+            }
+            let old_bmp = SelectObject(dc, bmp);
+            std::ptr::write_bytes(bits.cast::<u8>(), 0, high * high * 4);
+            let face = wide_z("Segoe UI");
+            let font = CreateFontW(
+                -(high as i32 * 3 / 4),
+                0,
+                0,
+                0,
+                FW_NORMAL,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                0,
+                0,
+                4,
+                0,
+                face.as_ptr(),
+            );
+            if font != 0 {
+                let old_font = SelectObject(dc, font);
+                SetBkMode(dc, TRANSPARENT);
+                SetTextColor(dc, colorref(255, 255, 255));
+                let mut rect = Rect {
+                    left: 0,
+                    top: 0,
+                    right: high as i32,
+                    bottom: high as i32,
+                };
+                let text = wide_z(text);
+                DrawTextW(
+                    dc,
+                    text.as_ptr(),
+                    -1,
+                    &mut rect,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                GdiFlush();
+                let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), high * high * 4);
+                for y in 0..size {
+                    for x in 0..size {
+                        let mut total = 0u32;
+                        for sy in 0..4 {
+                            for sx in 0..4 {
+                                total += pixels[((y * 4 + sy) * high + x * 4 + sx) * 4] as u32;
+                            }
+                        }
+                        mask[y * size + x] = ((total + 8) / 16) as u8;
+                    }
+                }
+                SelectObject(dc, old_font);
+                DeleteObject(font);
+            }
+            SelectObject(dc, old_bmp);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+        }
+        mask
+    }
+
+    fn create_hicon_from_rgba(rgba: &[u8], size: usize) -> Option<isize> {
         let bgra = rgba_to_bgra_topdown(rgba);
         unsafe {
-            let screen_dc = GetDC(0);
-            let mem_dc = CreateCompatibleDC(screen_dc);
-            if screen_dc != 0 {
-                ReleaseDC(0, screen_dc);
-            }
-            if mem_dc == 0 {
-                return None;
-            }
-            let bmi = BitmapInfo {
-                header: BitmapInfoHeader {
-                    bi_size: size_of::<BitmapInfoHeader>() as u32,
-                    bi_width: OVERLAY_SIZE as i32,
-                    bi_height: -(OVERLAY_SIZE as i32),
-                    bi_planes: 1,
-                    bi_bit_count: 32,
-                    bi_compression: BI_RGB,
-                    bi_size_image: 0,
-                    bi_x_pels_per_meter: 0,
-                    bi_y_pels_per_meter: 0,
-                    bi_clr_used: 0,
-                    bi_clr_important: 0,
-                },
-                colors: [0],
-            };
-            let mut bits: *mut c_void = null_mut();
-            let color_bmp =
-                CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, 0, 0);
-            DeleteDC(mem_dc);
+            let mut bits = null_mut();
+            let color_bmp = CreateDIBSection(0, &dib_info(size), DIB_RGB_COLORS, &mut bits, 0, 0);
             if color_bmp == 0 || bits.is_null() {
                 if color_bmp != 0 {
                     DeleteObject(color_bmp);
@@ -1329,14 +1430,8 @@ mod platform {
                 return None;
             }
             std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits.cast::<u8>(), bgra.len());
-            let mask_bytes = [0u8; (OVERLAY_SIZE * OVERLAY_SIZE) / 8];
-            let mask_bmp = CreateBitmap(
-                OVERLAY_SIZE as i32,
-                OVERLAY_SIZE as i32,
-                1,
-                1,
-                mask_bytes.as_ptr().cast(),
-            );
+            let mask = vec![0u8; size.div_ceil(16) * 2 * size];
+            let mask_bmp = CreateBitmap(size as i32, size as i32, 1, 1, mask.as_ptr().cast());
             if mask_bmp == 0 {
                 DeleteObject(color_bmp);
                 return None;
@@ -1352,6 +1447,50 @@ mod platform {
             DeleteObject(color_bmp);
             DeleteObject(mask_bmp);
             (hicon != 0).then_some(hicon)
+        }
+    }
+
+    #[link(name = "msimg32")]
+    unsafe extern "system" {
+        fn AlphaBlend(
+            dst: isize,
+            x: i32,
+            y: i32,
+            w: i32,
+            h: i32,
+            src: isize,
+            sx: i32,
+            sy: i32,
+            sw: i32,
+            sh: i32,
+            blend: u32,
+        ) -> i32;
+    }
+
+    unsafe fn paint_circle(dc: isize, x: i32, y: i32, diameter: i32) {
+        let size = diameter.max(1) as usize;
+        let rgba = circle_rgba(size, ATTENTION_RGB);
+        let bgra = rgba_to_bgra_topdown(&rgba);
+        unsafe {
+            let mem = CreateCompatibleDC(dc);
+            if mem == 0 {
+                return;
+            }
+            let mut bits = null_mut();
+            let bmp = CreateDIBSection(mem, &dib_info(size), DIB_RGB_COLORS, &mut bits, 0, 0);
+            if bmp != 0 && !bits.is_null() {
+                std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits.cast::<u8>(), bgra.len());
+                let old = SelectObject(mem, bmp);
+                // BLENDFUNCTION: AC_SRC_OVER, flags=0, opacity=255, AC_SRC_ALPHA.
+                AlphaBlend(
+                    dc, x, y, diameter, diameter, mem, 0, 0, diameter, diameter, 0x01FF0000,
+                );
+                SelectObject(mem, old);
+            }
+            if bmp != 0 {
+                DeleteObject(bmp);
+            }
+            DeleteDC(mem);
         }
     }
 
@@ -1447,11 +1586,15 @@ mod platform {
         expanded: bool,
         resizing: bool,
         hover: Option<usize>,
+        pressed: Option<usize>,
         tracking_leave: bool,
         rows: Vec<PopupRow>,
         rects: Vec<Rect>,
         width: i32,
         height: i32,
+        content_height: i32,
+        scroll: i32,
+        wheel_delta: i32,
         dpi_scale: f32,
     }
 
@@ -1463,13 +1606,63 @@ mod platform {
                 expanded: false,
                 resizing: false,
                 hover: None,
+                pressed: None,
                 tracking_leave: false,
                 rows: Vec::new(),
                 rects: Vec::new(),
                 width: 340,
                 height: 100,
+                content_height: 100,
+                scroll: 0,
+                wheel_delta: 0,
                 dpi_scale: 1.0,
             }
+        }
+    }
+
+    impl TrayPopupData {
+        fn hover_more(&self) -> Option<usize> {
+            self.hover.filter(|&i| {
+                self.pressed.is_none()
+                    && matches!(self.rows.get(i), Some(PopupRow::ShowMore { .. }))
+            })
+        }
+        fn hit(&self, x: i32, y: i32, allow_more: bool) -> Option<usize> {
+            if y < 0 || y >= self.height {
+                return None;
+            }
+            let y = y + self.scroll;
+            self.rects.iter().enumerate().find_map(|(i, r)| {
+                (x >= r.left
+                    && x < r.right
+                    && y >= r.top
+                    && y < r.bottom
+                    && self.rows.get(i).is_some_and(|row| {
+                        row.clickable() && (allow_more || !matches!(row, PopupRow::ShowMore { .. }))
+                    }))
+                .then_some(i)
+            })
+        }
+        fn wheel(&mut self, delta: i32) {
+            self.wheel_delta += delta;
+            let steps = self.wheel_delta / 120;
+            self.wheel_delta %= 120;
+            let step = (32.0 * self.dpi_scale).round() as i32 * 3;
+            self.scroll =
+                (self.scroll - steps * step).clamp(0, (self.content_height - self.height).max(0));
+            self.hover = None;
+        }
+        fn reveal(&mut self, index: usize) {
+            let rect = self.rects[index];
+            if rect.top < self.scroll {
+                self.scroll = rect.top;
+            }
+            if rect.bottom > self.scroll + self.height {
+                self.scroll = rect.bottom - self.height;
+            }
+            self.scroll = self
+                .scroll
+                .clamp(0, (self.content_height - self.height).max(0));
         }
     }
 
@@ -1490,7 +1683,7 @@ mod platform {
         let row_h = px(32.0);
         let hdr_h = px(24.0);
         let sep_h = px(9.0);
-        let limit = if p.expanded { 15 } else { 5 };
+        let limit = if p.expanded { usize::MAX } else { 5 };
 
         let mut rows = Vec::new();
         let has_more = snapshot.unread.len() > 5 || snapshot.recent.len() > 5;
@@ -1529,7 +1722,7 @@ mod platform {
                 });
             }
         }
-        if has_more {
+        if has_more && !p.expanded {
             rows.push(PopupRow::ShowMore {
                 expanded: p.expanded,
             });
@@ -1565,29 +1758,37 @@ mod platform {
         p.rows = rows;
         p.rects = rects;
         p.width = width;
-        p.height = y + pad;
+        p.content_height = y + pad;
+        let work = popup_work_area(p.anchor);
+        p.height = p
+            .content_height
+            .min((work.bottom - work.top - px(16.0)).max(1));
+        p.scroll = p.scroll.clamp(0, (p.content_height - p.height).max(0));
+    }
+
+    fn popup_work_area(anchor: Point) -> Rect {
+        let mon = unsafe { MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST) };
+        let mut mi = MonitorInfo {
+            cb_size: size_of::<MonitorInfo>() as u32,
+            rc_monitor: Rect::default(),
+            rc_work: Rect::default(),
+            dw_flags: 0,
+        };
+        if mon != 0 && unsafe { GetMonitorInfoW(mon, &mut mi) } != 0 {
+            mi.rc_work
+        } else {
+            Rect {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            }
+        }
     }
 
     unsafe fn place_popup(hwnd: isize, anchor: Point, w: i32, h: i32, scale: f32) {
         let margin = (8.0 * scale).round() as i32;
-        let mon = unsafe { MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST) };
-        let mut work = Rect {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1080,
-        };
-        if mon != 0 {
-            let mut mi = MonitorInfo {
-                cb_size: size_of::<MonitorInfo>() as u32,
-                rc_monitor: Rect::default(),
-                rc_work: Rect::default(),
-                dw_flags: 0,
-            };
-            if unsafe { GetMonitorInfoW(mon, &mut mi) } != 0 {
-                work = mi.rc_work;
-            }
-        }
+        let work = popup_work_area(anchor);
         let mut x = anchor.x - w / 2;
         let mut y = anchor.y - h - margin;
         if x + w > work.right - margin {
@@ -1604,7 +1805,15 @@ mod platform {
         }
         let rad = (12.0 * scale).round() as i32;
         unsafe {
-            let _ = SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                x,
+                y,
+                w,
+                h,
+                SWP_SHOWWINDOW | SWP_NOACTIVATE,
+            );
             let corner = DWMWCP_ROUND;
             let dwm_ok = DwmSetWindowAttribute(
                 hwnd,
@@ -1641,9 +1850,17 @@ mod platform {
         let cw = (cr.right - cr.left).max(1);
         let ch = (cr.bottom - cr.top).max(1);
 
-        let (rows, rects, hover, scale) = popup_data()
+        let (rows, rects, hover, scale, scroll) = popup_data()
             .lock()
-            .map(|p| (p.rows.clone(), p.rects.clone(), p.hover, p.dpi_scale))
+            .map(|p| {
+                (
+                    p.rows.clone(),
+                    p.rects.clone(),
+                    p.hover,
+                    p.dpi_scale,
+                    p.scroll,
+                )
+            })
             .unwrap_or_default();
 
         unsafe {
@@ -1659,7 +1876,6 @@ mod platform {
             let bg_brush = CreateSolidBrush(colorref(0x1C, 0x1C, 0x1E));
             let hover_brush = CreateSolidBrush(colorref(0x2C, 0x2C, 0x30));
             let sep_brush = CreateSolidBrush(colorref(0x2E, 0x2E, 0x32));
-            let dot_brush = CreateSolidBrush(colorref(0x60, 0xA5, 0xFA));
             let border_pen = CreatePen(PS_SOLID, 1, colorref(0x36, 0x36, 0x3A));
             let null_pen = CreatePen(PS_SOLID, 0, colorref(0x2C, 0x2C, 0x30));
 
@@ -1728,6 +1944,14 @@ mod platform {
             let dot_d = (6.0 * scale).round() as i32;
 
             for (i, (row, rect)) in rows.iter().zip(rects.iter()).enumerate() {
+                let rect = Rect {
+                    top: rect.top - scroll,
+                    bottom: rect.bottom - scroll,
+                    ..*rect
+                };
+                if rect.bottom <= 0 || rect.top >= ch {
+                    continue;
+                }
                 if hover == Some(i) && row.clickable() {
                     let op = SelectObject(dc, null_pen);
                     let ob = SelectObject(dc, hover_brush);
@@ -1773,17 +1997,7 @@ mod platform {
                         let mut text_left = rect.left + pad_x;
                         if *unread {
                             let cy = (rect.top + rect.bottom) / 2;
-                            let op = SelectObject(dc, null_pen);
-                            let ob = SelectObject(dc, dot_brush);
-                            let _ = Ellipse(
-                                dc,
-                                text_left,
-                                cy - dot_d / 2,
-                                text_left + dot_d,
-                                cy + dot_d / 2,
-                            );
-                            let _ = SelectObject(dc, ob);
-                            let _ = SelectObject(dc, op);
+                            paint_circle(dc, text_left, cy - dot_d / 2, dot_d);
                             text_left += dot_d + (7.0 * scale).round() as i32;
                         }
                         let right_edge = rect.right - pad_x;
@@ -1910,7 +2124,6 @@ mod platform {
                 bg_brush,
                 hover_brush,
                 sep_brush,
-                dot_brush,
                 border_pen,
                 null_pen,
             ] {
@@ -1982,7 +2195,10 @@ mod platform {
         if indices.is_empty() {
             return false;
         }
-        let next = match p.hover.and_then(|cur| indices.iter().position(|&i| i == cur)) {
+        let next = match p
+            .hover
+            .and_then(|cur| indices.iter().position(|&i| i == cur))
+        {
             Some(pos) => {
                 let len = indices.len() as i32;
                 let np = (pos as i32 + delta).rem_euclid(len) as usize;
@@ -1997,6 +2213,7 @@ mod platform {
             }
         };
         if p.hover != Some(next) {
+            p.reveal(next);
             p.hover = Some(next);
             true
         } else {
@@ -2022,21 +2239,29 @@ mod platform {
                 let mut need_paint = false;
                 let mut need_track = false;
                 if let Ok(mut p) = popup_data().lock() {
+                    if wparam & 1 == 0 {
+                        p.pressed = None;
+                    }
                     if !p.tracking_leave {
                         p.tracking_leave = true;
                         need_track = true;
                     }
-                    let hit = p.rects.iter().enumerate().find_map(|(i, r)| {
-                        (mx >= r.left
-                            && mx < r.right
-                            && my >= r.top
-                            && my < r.bottom
-                            && p.rows.get(i).is_some_and(PopupRow::clickable))
-                        .then_some(i)
-                    });
+                    let hit = p.hit(mx, my, true);
                     if hit != p.hover {
                         p.hover = hit;
                         need_paint = true;
+                        unsafe {
+                            KillTimer(hwnd, MORE_TIMER);
+                        }
+                        if wparam & 1 == 0
+                            && hit.is_some_and(|i| {
+                                matches!(p.rows.get(i), Some(PopupRow::ShowMore { .. }))
+                            })
+                        {
+                            unsafe {
+                                SetTimer(hwnd, MORE_TIMER, 220, null());
+                            }
+                        }
                     }
                 }
                 if need_track {
@@ -2057,7 +2282,31 @@ mod platform {
                 }
                 0
             }
+            WM_TIMER if wparam == MORE_TIMER => {
+                unsafe {
+                    KillTimer(hwnd, MORE_TIMER);
+                }
+                let hit = popup_data().lock().ok().and_then(|p| p.hover_more());
+                if let Some(i) = hit {
+                    activate_popup_row(hwnd, i);
+                }
+                0
+            }
+            WM_MOUSEWHEEL => {
+                let delta = ((wparam >> 16) & 0xffff) as i16 as i32;
+                if let Ok(mut p) = popup_data().lock() {
+                    p.wheel(delta);
+                }
+                unsafe {
+                    KillTimer(hwnd, MORE_TIMER);
+                    InvalidateRect(hwnd, null(), 0);
+                }
+                0
+            }
             WM_MOUSELEAVE => {
+                unsafe {
+                    KillTimer(hwnd, MORE_TIMER);
+                }
                 let mut changed = false;
                 if let Ok(mut p) = popup_data().lock() {
                     p.tracking_leave = false;
@@ -2072,18 +2321,23 @@ mod platform {
                 }
                 0
             }
+            WM_LBUTTONDOWN => {
+                unsafe {
+                    KillTimer(hwnd, MORE_TIMER);
+                }
+                let x = (lparam & 0xffff) as i16 as i32;
+                let y = ((lparam >> 16) & 0xffff) as i16 as i32;
+                if let Ok(mut p) = popup_data().lock() {
+                    p.pressed = p.hit(x, y, true);
+                }
+                0
+            }
             WM_LBUTTONUP_U32 => {
                 let mx = (lparam & 0xffff) as i16 as i32;
                 let my = ((lparam >> 16) & 0xffff) as i16 as i32;
-                let hit = popup_data().lock().ok().and_then(|p| {
-                    p.rects.iter().enumerate().find_map(|(i, r)| {
-                        (mx >= r.left
-                            && mx < r.right
-                            && my >= r.top
-                            && my < r.bottom
-                            && p.rows.get(i).is_some_and(PopupRow::clickable))
-                        .then_some(i)
-                    })
+                let hit = popup_data().lock().ok().and_then(|mut p| {
+                    let hit = p.hit(mx, my, false);
+                    p.pressed.take().filter(|pressed| Some(*pressed) == hit)
                 });
                 if let Some(i) = hit {
                     activate_popup_row(hwnd, i);
@@ -2140,6 +2394,9 @@ mod platform {
                 0
             }
             WM_DESTROY => {
+                unsafe {
+                    KillTimer(hwnd, MORE_TIMER);
+                }
                 if let Ok(mut p) = popup_data().lock()
                     && p.hwnd == hwnd
                 {
@@ -2218,6 +2475,9 @@ mod platform {
                 p.hwnd = hwnd;
                 p.anchor = pt;
                 p.expanded = false;
+                p.pressed = None;
+                p.scroll = 0;
+                p.wheel_delta = 0;
                 p.resizing = true;
                 p.hover = None;
                 p.tracking_leave = false;
@@ -2275,6 +2535,7 @@ mod platform {
         icon_completed: isize,
         icon_unread: [isize; 10],
         applied: Option<(isize, TaskbarState)>,
+        icon_size: usize,
         tray_hwnd: isize,
         tray_icon: isize,
         tray_added: bool,
@@ -2293,6 +2554,7 @@ mod platform {
                 icon_completed: 0,
                 icon_unread: [0; 10],
                 applied: None,
+                icon_size: 0,
                 tray_hwnd: 0,
                 tray_icon: 0,
                 tray_added: false,
@@ -2343,37 +2605,46 @@ mod platform {
                 TaskbarState::Idle => 0,
                 TaskbarState::Working => {
                     if self.icon_working == 0 {
-                        let rgba = render_overlay_rgba(state, 0);
-                        self.icon_working = create_hicon_from_rgba(&rgba).unwrap_or(0);
+                        let rgba = render_overlay_rgba(state, 0, self.icon_size);
+                        self.icon_working =
+                            create_hicon_from_rgba(&rgba, self.icon_size).unwrap_or(0);
                     }
                     self.icon_working
                 }
                 TaskbarState::NeedsAttention => {
                     if self.icon_attention == 0 {
-                        let rgba = render_overlay_rgba(state, 0);
-                        self.icon_attention = create_hicon_from_rgba(&rgba).unwrap_or(0);
+                        let rgba = render_overlay_rgba(state, 0, self.icon_size);
+                        self.icon_attention =
+                            create_hicon_from_rgba(&rgba, self.icon_size).unwrap_or(0);
                     }
                     self.icon_attention
                 }
                 TaskbarState::Failed => {
                     if self.icon_failed == 0 {
-                        let rgba = render_overlay_rgba(state, 0);
-                        self.icon_failed = create_hicon_from_rgba(&rgba).unwrap_or(0);
+                        let rgba = render_overlay_rgba(state, 0, self.icon_size);
+                        self.icon_failed =
+                            create_hicon_from_rgba(&rgba, self.icon_size).unwrap_or(0);
                     }
                     self.icon_failed
                 }
                 TaskbarState::Completed => {
                     if self.icon_completed == 0 {
-                        let rgba = render_overlay_rgba(state, 0);
-                        self.icon_completed = create_hicon_from_rgba(&rgba).unwrap_or(0);
+                        let rgba = render_overlay_rgba(state, 0, self.icon_size);
+                        self.icon_completed =
+                            create_hicon_from_rgba(&rgba, self.icon_size).unwrap_or(0);
                     }
                     self.icon_completed
                 }
                 TaskbarState::Unread(n) => {
                     let idx = n.clamp(1, 10) as usize - 1;
                     if self.icon_unread[idx] == 0 {
-                        let rgba = render_overlay_rgba(TaskbarState::Unread(idx as u8 + 1), 0);
-                        self.icon_unread[idx] = create_hicon_from_rgba(&rgba).unwrap_or(0);
+                        let rgba = render_overlay_rgba(
+                            TaskbarState::Unread(idx as u8 + 1),
+                            0,
+                            self.icon_size,
+                        );
+                        self.icon_unread[idx] =
+                            create_hicon_from_rgba(&rgba, self.icon_size).unwrap_or(0);
                     }
                     self.icon_unread[idx]
                 }
@@ -2381,6 +2652,33 @@ mod platform {
         }
 
         pub(super) fn set_overlay(&mut self, hwnd: isize, state: TaskbarState) {
+            let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+            let size = unsafe { GetSystemMetricsForDpi(49, dpi).max(GetSystemMetrics(49)) }
+                .max(OVERLAY_SIZE as i32) as usize;
+            if self.icon_size != size {
+                for icon in [
+                    self.icon_working,
+                    self.icon_attention,
+                    self.icon_failed,
+                    self.icon_completed,
+                ]
+                .into_iter()
+                .chain(self.icon_unread)
+                {
+                    if icon != 0 {
+                        unsafe {
+                            DestroyIcon(icon);
+                        }
+                    }
+                }
+                self.icon_working = 0;
+                self.icon_attention = 0;
+                self.icon_failed = 0;
+                self.icon_completed = 0;
+                self.icon_unread = [0; 10];
+                self.icon_size = size;
+                self.applied = None;
+            }
             let key = (hwnd, state);
             if self.applied == Some(key) {
                 return;
@@ -2621,6 +2919,71 @@ mod platform {
             }
         }
     }
+    #[cfg(test)]
+    mod popup_tests {
+        use super::*;
+
+        #[test]
+        fn taskbar_more_hover_and_scrolling_reach_every_chat_and_action() {
+            let snapshot = TrayMenuState {
+                unread: Vec::new(),
+                recent: (0..40)
+                    .map(|i| TrayChatItem {
+                        key: i.to_string(),
+                        title: i.to_string(),
+                        subtitle: String::new(),
+                    })
+                    .collect(),
+            };
+            let mut p = TrayPopupData::default();
+            rebuild_popup_layout(&mut p, &snapshot);
+            let more = p
+                .rows
+                .iter()
+                .position(|r| matches!(r, PopupRow::ShowMore { .. }))
+                .unwrap();
+            p.height = p.content_height;
+            let r = p.rects[more];
+            assert_eq!(p.hit(r.left + 1, r.top + 1, true), Some(more));
+            assert_eq!(p.hit(r.left + 1, r.top + 1, false), None);
+            p.hover = Some(more);
+            assert_eq!(p.hover_more(), Some(more));
+            p.pressed = p.hit(r.left + 1, r.top + 1, true);
+            assert_eq!(
+                p.hover_more(),
+                None,
+                "a queued hover timer must not expand during a held click"
+            );
+            p.pressed = None;
+            assert_eq!(p.hover_more(), Some(more));
+            p.expanded = true;
+            rebuild_popup_layout(&mut p, &snapshot);
+            assert_eq!(
+                p.rows
+                    .iter()
+                    .filter(|r| matches!(r, PopupRow::Chat { .. }))
+                    .count(),
+                40
+            );
+            p.height = 180;
+            p.wheel(-60);
+            assert_eq!(p.scroll, 0);
+            p.wheel(-60);
+            assert_eq!(p.scroll, 96);
+            p.wheel(-32760);
+            assert_eq!(p.scroll, p.content_height - p.height);
+            let last = p.rows.len() - 1;
+            p.reveal(last);
+            let r = p.rects[last];
+            assert_eq!(p.hit(r.left + 1, r.top - p.scroll + 1, true), Some(last));
+            p.reveal(0);
+            assert_eq!(p.scroll, p.rects[0].top);
+            p.wheel(32760);
+            assert_eq!(p.scroll, 0);
+            assert_eq!(p.hit(10, -1, true), None);
+            assert_eq!(p.hit(10, p.height, true), None);
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -2697,16 +3060,12 @@ impl Controller {
 mod tests {
     use super::*;
 
-    fn count_opaque(rgba: &[u8; OVERLAY_SIZE * OVERLAY_SIZE * 4]) -> usize {
-        rgba.chunks_exact(4).filter(|p| p[3] > 0).count()
+    fn count_opaque(rgba: &[u8]) -> usize {
+        rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count()
     }
 
-    fn has_color_near(
-        rgba: &[u8; OVERLAY_SIZE * OVERLAY_SIZE * 4],
-        target: [u8; 3],
-        tol: i16,
-    ) -> bool {
-        rgba.chunks_exact(4).any(|p| {
+    fn has_color_near(rgba: &[u8], target: [u8; 3], tol: i16) -> bool {
+        rgba.as_chunks::<4>().0.iter().any(|p| {
             p[3] > 180
                 && (p[0] as i16 - target[0] as i16).abs() <= tol
                 && (p[1] as i16 - target[1] as i16).abs() <= tol
@@ -2716,19 +3075,19 @@ mod tests {
 
     #[test]
     fn overlay_rgba_uniform_radius_and_unread_digits() {
-        let idle = render_overlay_rgba(TaskbarState::Idle, 0);
+        let idle = render_overlay_rgba(TaskbarState::Idle, 0, OVERLAY_SIZE);
         assert_eq!(count_opaque(&idle), 0);
 
-        let working_0 = render_overlay_rgba(TaskbarState::Working, 0);
-        let working_2 = render_overlay_rgba(TaskbarState::Working, 2);
+        let working_0 = render_overlay_rgba(TaskbarState::Working, 0, OVERLAY_SIZE);
+        let working_2 = render_overlay_rgba(TaskbarState::Working, 2, OVERLAY_SIZE);
         assert!(count_opaque(&working_0) > 20);
         assert_eq!(working_0, working_2, "working badge must be static");
         assert!(has_color_near(&working_0, WORKING_RGB, 24));
         assert!(has_color_near(&working_0, OUTLINE_RGB, 24));
 
-        let attn = render_overlay_rgba(TaskbarState::NeedsAttention, 0);
-        let failed = render_overlay_rgba(TaskbarState::Failed, 0);
-        let done = render_overlay_rgba(TaskbarState::Completed, 0);
+        let attn = render_overlay_rgba(TaskbarState::NeedsAttention, 0, OVERLAY_SIZE);
+        let failed = render_overlay_rgba(TaskbarState::Failed, 0, OVERLAY_SIZE);
+        let done = render_overlay_rgba(TaskbarState::Completed, 0, OVERLAY_SIZE);
         assert!(has_color_near(&attn, ATTENTION_RGB, 16));
         assert!(has_color_near(&failed, FAILED_RGB, 16));
         assert!(has_color_near(&done, COMPLETED_RGB, 16));
@@ -2736,9 +3095,9 @@ mod tests {
         assert_eq!(count_opaque(&attn), count_opaque(&failed));
         assert_eq!(count_opaque(&attn), count_opaque(&done));
 
-        let u1 = render_overlay_rgba(TaskbarState::Unread(1), 0);
-        let u9 = render_overlay_rgba(TaskbarState::Unread(9), 0);
-        let u12 = render_overlay_rgba(TaskbarState::Unread(12), 0);
+        let u1 = render_overlay_rgba(TaskbarState::Unread(1), 0, OVERLAY_SIZE);
+        let u9 = render_overlay_rgba(TaskbarState::Unread(9), 0, OVERLAY_SIZE);
+        let u12 = render_overlay_rgba(TaskbarState::Unread(12), 0, OVERLAY_SIZE);
         assert_eq!(count_opaque(&u1), count_opaque(&attn));
         assert!(has_color_near(&u1, UNREAD_BG_RGB, 16));
         assert!(has_color_near(&u1, UNREAD_FG_RGB, 24));
@@ -2749,6 +3108,53 @@ mod tests {
         assert_eq!(bgra[0], attn[2]);
         assert_eq!(bgra[2], attn[0]);
         assert_eq!(bgra[3], attn[3]);
+    }
+
+    #[test]
+    fn taskbar_dpi_badges_and_tray_circles_have_antialiased_edges() {
+        for size in [16, 20, 32, 48, 64] {
+            let badge = render_overlay_rgba(TaskbarState::Unread(10), 0, size);
+            assert_eq!(badge.len(), size * size * 4);
+            assert!(
+                badge
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[3] > 0 && p[3] < 255)
+            );
+            let circle = circle_rgba(size, ATTENTION_RGB);
+            assert_eq!(circle[(size / 2 * size + size / 2) * 4 + 3], 255);
+            assert!(
+                circle
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[3] > 0 && p[3] < 255)
+            );
+        }
+        assert_eq!(unread_label(9), "9");
+        assert_eq!(unread_label(10), "…");
+        assert_eq!(unread_label(255), "…");
+        assert_eq!(
+            rgba_to_bgra_topdown(&[200, 100, 50, 128]),
+            [25, 50, 100, 128]
+        );
+    }
+
+    #[test]
+    fn taskbar_toast_has_escaped_logo_and_uses_only_app_sound() {
+        let xml = toast_xml(
+            "A&B",
+            "<done>",
+            Some("thread\""),
+            Some("file:///D:/Codex%20Rust/logo.png"),
+        );
+        assert!(xml.contains("placement=\"appLogoOverride\""));
+        assert!(xml.contains("file:///D:/Codex%20Rust/logo.png"));
+        assert!(
+            xml.contains("A&amp;B") && xml.contains("&lt;done&gt;") && xml.contains("thread&quot;")
+        );
+        assert!(xml.contains("<audio silent=\"true\"/>"));
     }
 
     #[test]

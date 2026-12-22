@@ -9,6 +9,7 @@ use std::{collections::VecDeque, io::Read, time::Instant};
 #[derive(Default)]
 pub(super) struct Inbox {
     notices: VecDeque<Alert>,
+    unread: Vec<Alert>,
     timer: u64,
     armed: bool,
     flashing: bool,
@@ -19,6 +20,20 @@ pub(super) struct Inbox {
     warning: Option<String>,
 }
 impl Inbox {
+    fn record_unread(&mut self, event: &Alert, viewed: bool) {
+        if !viewed
+            && !event.kind.request()
+            && !self
+                .unread
+                .iter()
+                .any(|e| e.slot == event.slot && e.token == event.token)
+        {
+            self.unread.push(event.clone());
+        }
+    }
+    fn mark_read(&mut self, slot: &str) {
+        self.unread.retain(|e| e.slot != slot);
+    }
     fn pause(&mut self) {
         self.timer = self.timer.wrapping_add(1);
         self.armed = false
@@ -30,6 +45,12 @@ impl Inbox {
         self.notices.truncate(10)
     }
     fn sync(&mut self, session: &Session) {
+        self.unread.retain(|e| {
+            session
+                .chats
+                .values()
+                .any(|c| c.draft_id == e.slot && !c.info.archived && c.temporary.is_none())
+        });
         let front = self.notices.front().cloned();
         self.notices
             .retain(|e| session.chats.values().any(|c| e.valid(c)));
@@ -143,10 +164,22 @@ fn alerts_suppressed() -> bool {
     cfg!(test) || (cfg!(debug_assertions) && std::env::args().any(|a| a == "--qa"))
 }
 
+fn cached_sound() -> std::io::Result<std::path::PathBuf> {
+    let path = Path::new(crate::transport::DATA)
+        .join("notifications")
+        .join("codex-notification.wav");
+    const WAV: &[u8] = include_bytes!("../../assets/codex-notification.wav");
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    if std::fs::read(&path).ok().as_deref() != Some(WAV) {
+        std::fs::write(&path, WAV)?;
+    }
+    Ok(path)
+}
+
 fn play(file: &str) -> Result<(), &'static str> {
     use windows::{
         Win32::Media::Audio::{
-            PlaySoundW, SND_ALIAS, SND_ASYNC, SND_FILENAME, SND_NODEFAULT, SND_NOSTOP, SND_SYSTEM,
+            PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT, SND_NOSTOP, SND_SYSTEM,
         },
         core::HSTRING,
     };
@@ -154,18 +187,22 @@ fn play(file: &str) -> Result<(), &'static str> {
     if std::env::args().any(|a| a == "--qa") {
         return Ok(());
     }
-    let (sound, source) = if file.is_empty() {
-        ("SystemNotification", SND_ALIAS)
+    let cached;
+    let sound = if file.is_empty() {
+        cached = cached_sound().map_err(|_| "The notification sound is unavailable.")?;
+        cached
+            .to_str()
+            .ok_or("The notification sound path is invalid.")?
     } else {
         check_wave(Path::new(file))?;
-        (file, SND_FILENAME)
+        file
     };
     // PlaySound copies the name when opening a file or a registered system alias.
     let ok = unsafe {
         PlaySoundW(
             &HSTRING::from(sound),
             None,
-            SND_ASYNC | SND_SYSTEM | SND_NODEFAULT | SND_NOSTOP | source,
+            SND_ASYNC | SND_SYSTEM | SND_NODEFAULT | SND_NOSTOP | SND_FILENAME,
         )
     }
     .as_bool();
@@ -182,14 +219,19 @@ impl Desktop {
         let foreground = w.is_window_active() && !win_flash::is_minimized(w);
         let mut added = false;
         let mut should_flash = false;
-        let mut toast_payload: Option<(String, String, String, TaskbarState)> = None;
+
         while let Some(event) = self.session.alerts.pop() {
+            let Some((key, chat)) = self.session.chats.iter().find(|(_, c)| event.belongs_to(c))
+            else {
+                continue;
+            };
+            if chat.temporary.is_none() && !chat.info.archived {
+                self.alerts
+                    .record_unread(&event, foreground && key == &self.session.active);
+            }
             if !event.kind.enabled(&self.prefs().alerts, foreground) {
                 continue;
             }
-            let Some((key, chat)) = self.session.chats.iter().find(|(_, c)| event.valid(c)) else {
-                continue;
-            };
             if event.kind.request()
                 && foreground
                 && key == &self.session.active
@@ -220,7 +262,11 @@ impl Desktop {
                             .messages
                             .iter()
                             .rev()
-                            .find(|m| m.role == crate::model::Role::Agent && !m.text.trim().is_empty())
+                            .find(|m| {
+                                m.role == crate::model::Role::Agent
+                                    && m.turn_id() == event.token.as_str()
+                                    && !m.text.trim().is_empty()
+                            })
                             .map(|m| {
                                 let clean: String = m
                                     .text
@@ -254,7 +300,11 @@ impl Desktop {
                         TaskbarState::NeedsAttention,
                     ),
                 };
-                toast_payload = Some((key.clone(), raw_title, body, state));
+                if !alerts_suppressed() {
+                    self.alerts
+                        .taskbar
+                        .show_toast(&raw_title, &body, Some(key.clone()), state);
+                }
             }
             self.alerts.push(event);
             added = true
@@ -274,13 +324,6 @@ impl Desktop {
                 win_flash::flash(w, true);
                 self.alerts.flashing = true;
             }
-            if let Some((thread_key, title, body, toast_state)) = toast_payload
-                && !alerts_suppressed()
-            {
-                self.alerts
-                    .taskbar
-                    .show_toast(&title, &body, Some(thread_key), toast_state);
-            }
             if sound {
                 let err = play(&sound_file).err();
                 if err.is_some() && !alerts_suppressed() {
@@ -293,11 +336,7 @@ impl Desktop {
         self.sync_taskbar_and_tray(w, cx)
     }
     fn taskbar_state(&self, foreground: bool, unread_count: usize) -> TaskbarState {
-        let needs_attention = self
-            .session
-            .chats
-            .values()
-            .any(|c| !c.requests.is_empty())
+        let needs_attention = self.session.chats.values().any(|c| !c.requests.is_empty())
             || self.alerts.notices.iter().any(|n| n.kind.request());
         if needs_attention {
             return TaskbarState::NeedsAttention;
@@ -340,36 +379,20 @@ impl Desktop {
         };
         let mut unread = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        for event in &self.alerts.notices {
-            if let Some((key, chat)) = self.session.chats.iter().find(|(_, c)| event.valid(c))
+        for event in &self.alerts.unread {
+            if let Some((key, chat)) = self
+                .session
+                .chats
+                .iter()
+                .find(|(_, c)| c.draft_id == event.slot)
                 && chat.temporary.is_none()
+                && !chat.info.archived
                 && seen.insert(key.clone())
             {
                 unread.push(taskbar::TrayChatItem {
                     key: key.clone(),
                     title: chat.info.title.clone(),
                     subtitle: project_label(&chat.info.cwd),
-                });
-            }
-        }
-        for (key, chat) in &self.session.chats {
-            if chat.unread && chat.temporary.is_none() && !chat.info.archived && seen.insert(key.clone()) {
-                unread.push(taskbar::TrayChatItem {
-                    key: key.clone(),
-                    title: chat.info.title.clone(),
-                    subtitle: project_label(&chat.info.cwd),
-                });
-            }
-        }
-        for t in &self.session.threads {
-            if !t.archived
-                && self.session.unread(&t.id)
-                && seen.insert(t.id.clone())
-            {
-                unread.push(taskbar::TrayChatItem {
-                    key: t.id.clone(),
-                    title: t.title.clone(),
-                    subtitle: project_label(&t.cwd),
                 });
             }
         }
@@ -394,7 +417,7 @@ impl Desktop {
             .filter(|t| !t.archived && !seen_unread.contains(&t.id))
             .collect();
         sorted.sort_by_key(|t| std::cmp::Reverse(t.updated));
-        for t in sorted.into_iter().take(15) {
+        for t in sorted {
             recent.push(taskbar::TrayChatItem {
                 key: t.id.clone(),
                 title: t.title.clone(),
@@ -437,9 +460,8 @@ impl Desktop {
                     cx.notify();
                 } else if self.files.saving() {
                     self.alerts.taskbar.restore_window(hwnd);
-                    self.session.banner = Some(
-                        "A file is being saved. Wait for it to finish before closing.".into(),
-                    );
+                    self.session.banner =
+                        Some("A file is being saved. Wait for it to finish before closing.".into());
                     cx.notify();
                 } else {
                     self.alerts.taskbar.remove_tray();
@@ -459,11 +481,12 @@ impl Desktop {
         };
         let foreground = w.is_window_active() && !win_flash::is_minimized(w);
         if foreground {
+            self.alerts.mark_read(&self.session.chat().draft_id);
             self.alerts.failed_badge = false;
             self.alerts.completed_badge = false;
         }
         let menu_state = self.tray_menu_state();
-        let state = self.taskbar_state(foreground, menu_state.unread.len());
+        let state = self.taskbar_state(foreground, self.alerts.unread.len());
         let tray_enabled = self.prefs().minimize_to_tray;
         self.alerts.taskbar.set_menu_state(menu_state);
         self.alerts.taskbar.sync(hwnd, state, tray_enabled);
@@ -810,7 +833,56 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Path, check_wave};
+    use super::{Inbox, Path, check_wave};
+    use crate::model::alerts::{Alert, Events, Kind, Preferences};
+
+    #[test]
+    fn notifications_keep_live_turns_until_chat_is_viewed() {
+        let mut inbox = Inbox::default();
+        let event = |slot: &str, turn: &str, kind| Alert {
+            slot: slot.into(),
+            token: turn.into(),
+            kind,
+        };
+        let first = event("live", "one", Kind::Complete);
+        inbox.record_unread(&first, true);
+        assert!(inbox.unread.is_empty());
+        inbox.record_unread(&first, false);
+        inbox.record_unread(&first, false);
+        inbox.record_unread(&event("live", "two", Kind::Complete), false);
+        inbox.record_unread(&event("other", "three", Kind::Failed), false);
+        inbox.record_unread(&event("live", "request", Kind::Approval), false);
+        assert_eq!(inbox.unread.len(), 3);
+        inbox.mark_read("live");
+        assert_eq!(inbox.unread.len(), 1);
+        inbox.mark_read("other");
+        assert!(inbox.unread.is_empty());
+    }
+
+    #[test]
+    fn notifications_preserve_batched_completions_and_all_background_kinds() {
+        let mut events = Events::default();
+        let chat = crate::model::Chat {
+            draft_id: "live".into(),
+            ..Default::default()
+        };
+        for i in 0..30 {
+            events.add(&chat, Kind::Complete, i.into());
+        }
+        for i in 0..30 {
+            let e = events.pop().unwrap();
+            assert_eq!(e.token, serde_json::json!(i));
+            assert!(e.belongs_to(&chat));
+        }
+        assert!(events.pop().is_none());
+        for kind in [Kind::Complete, Kind::Failed, Kind::Approval, Kind::Question] {
+            assert!(kind.enabled(&Preferences::default(), false));
+        }
+        let wav = include_bytes!("../../assets/codex-notification.wav");
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+    }
+
     #[test]
     fn notification_sound_requires_local_wave() {
         assert!(check_wave(Path::new(r"\\server\share\example.wav")).is_err());

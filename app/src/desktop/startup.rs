@@ -92,8 +92,7 @@ impl Desktop {
             let _ = self.session.take_selection(false);
             return;
         }
-        let can_apply =
-            self.modal.is_none() && self.menu.is_none() && !self.dictation.active();
+        let can_apply = self.modal.is_none() && self.menu.is_none() && !self.dictation.active();
         if can_apply && let Some(id) = self.session.take_selection(true) {
             self.prev_scroll();
             self.session.switch(id, false)
@@ -158,6 +157,18 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn startup_migrates_legacy_default_once_and_preserves_new_opt_out() {
+        let mut legacy: Settings = serde_json::from_str(r#"{"remember_last":false}"#).unwrap();
+        legacy.migrate_startup();
+        assert!(legacy.remember_last && legacy.startup_default_applied);
+        legacy.remember_last = false;
+        let mut saved: Settings =
+            serde_json::from_str(&serde_json::to_string(&legacy).unwrap()).unwrap();
+        saved.migrate_startup();
+        assert!(!saved.remember_last);
+    }
+
+    #[test]
     fn settings_remembers_last_thread_id_by_default() {
         let defaults: Settings = serde_json::from_str("{}").unwrap();
         assert!(defaults.remember_last);
@@ -198,11 +209,7 @@ mod tests {
 
         // Prefers saved last_thread_id over stale encrypted location, ignores when disabled.
         assert_eq!(
-            Desktop::resolve_startup_candidate(
-                false,
-                Some(&saved_id),
-                Some(&stale_loc),
-            ),
+            Desktop::resolve_startup_candidate(false, Some(&saved_id), Some(&stale_loc),),
             None
         );
         let candidate = Desktop::resolve_startup_candidate(

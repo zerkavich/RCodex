@@ -11,7 +11,7 @@ $paths = [Collections.Generic.List[string]]::new()
 $files = @(
     '.gitignore','.gitattributes','.github\workflows\windows.yml','README.md','AGENTS.md','agent.md','RECONSTRUCTION.md','THIRD_PARTY_NOTICES.md',
     'measure-ram.ps1','docs\USER_GUIDE.md',
-    'app\assets\codex-rust.svg','app\assets\codex-rust-small.svg','app\assets\codex-rust.ico',
+    'app\assets\codex-rust.svg','app\assets\codex-rust-small.svg','app\assets\codex-rust.ico','app\assets\codex-notification.wav',
     'build.ps1','dev.ps1','check.ps1','test.ps1','verify-motion.ps1','verify-ui.ps1','verify-layout.ps1','notices.ps1','package-source.ps1',
     'app\.cargo\config.toml','app\Cargo.toml','app\Cargo.lock','app\build.rs',
     'app\tests\motion.jsonl','app\tests\record.cjs','app\tests\replay\cases.jsonl',

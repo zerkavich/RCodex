@@ -85,6 +85,9 @@ pub struct Alert {
     pub token: Value,
 }
 impl Alert {
+    pub fn belongs_to(&self, chat: &Chat) -> bool {
+        self.slot == chat.draft_id && (!self.kind.request() || self.valid(chat))
+    }
     pub fn valid(&self, chat: &Chat) -> bool {
         if chat.draft_id != self.slot {
             return false;
@@ -125,9 +128,7 @@ impl Events {
         }
         self.seen.push_front(alert.clone());
         self.seen.truncate(96);
-        self.pending.retain(|item| item.slot != alert.slot);
         self.pending.push_front(alert);
-        self.pending.truncate(24);
     }
     pub fn pop(&mut self) -> Option<Alert> {
         self.pending.pop_back()

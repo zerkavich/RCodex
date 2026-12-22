@@ -162,6 +162,8 @@ pub struct Settings {
     pub remember_window: bool,
     pub minimize_to_tray: bool,
     pub remember_last: bool,
+    #[serde(default)]
+    pub startup_default_applied: bool,
     pub last_thread_id: Option<String>,
     pub placement: Option<crate::placement::Placement>,
     pub remember_tabs: bool,
@@ -232,6 +234,7 @@ impl Default for Settings {
             remember_window: true,
             minimize_to_tray: true,
             remember_last: true,
+            startup_default_applied: true,
             last_thread_id: None,
             placement: None,
             remember_tabs: false,
@@ -301,11 +304,18 @@ impl Settings {
             (true, true)
         }
     }
+    pub(crate) fn migrate_startup(&mut self) {
+        if !self.startup_default_applied {
+            self.remember_last = true;
+            self.startup_default_applied = true;
+        }
+    }
     pub fn load() -> Self {
         let mut prefs: Self = fs::read(format!(r"{DATA}\preferences.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
+        prefs.migrate_startup();
         if prefs.accent == 0x2c6732 {
             prefs.accent = 0x383838;
         }
