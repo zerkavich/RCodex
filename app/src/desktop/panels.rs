@@ -306,6 +306,73 @@ impl Desktop {
             self.chat().info.cwd.clone()
         }
     }
+    pub(super) fn open_in_explorer(&mut self, path: &Path, cx: &mut Cx) {
+        if path.is_dir() {
+            cx.open_with_system(path);
+        } else {
+            cx.reveal_path(path);
+        }
+    }
+    pub(super) fn open_in_vscode(&mut self, path: &Path, cx: &mut Cx) {
+        if !path.exists() {
+            self.session.banner = Some(tr("Путь не найден.").into());
+            cx.notify();
+            return;
+        }
+        let target = path.to_owned();
+        #[cfg(windows)]
+        let launched = {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            std::process::Command::new("code.cmd")
+                .arg(&target)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()
+                .or_else(|_| {
+                    std::process::Command::new("code")
+                        .arg(&target)
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .spawn()
+                })
+        };
+        #[cfg(not(windows))]
+        let launched = std::process::Command::new("code").arg(&target).spawn();
+        if launched.is_err() {
+            self.session.banner = Some(tr("VS Code (code) не найден в PATH.").into());
+            cx.notify();
+        }
+    }
+    pub(super) fn open_in_terminal(&mut self, dir: &Path, cx: &mut Cx) {
+        let folder = if dir.is_dir() {
+            dir.to_owned()
+        } else {
+            dir.parent().unwrap_or(dir).to_owned()
+        };
+        if !folder.is_dir() {
+            self.session.banner = Some(tr("Папка проекта не найдена.").into());
+            cx.notify();
+            return;
+        }
+        #[cfg(windows)]
+        let launched = std::process::Command::new("wt.exe")
+            .args(["-d"])
+            .arg(&folder)
+            .spawn()
+            .or_else(|_| {
+                std::process::Command::new("powershell.exe")
+                    .arg("-NoExit")
+                    .current_dir(&folder)
+                    .spawn()
+            });
+        #[cfg(not(windows))]
+        let launched = std::process::Command::new("sh")
+            .current_dir(&folder)
+            .spawn();
+        if launched.is_err() {
+            self.session.banner = Some(tr("Не удалось запустить терминал.").into());
+            cx.notify();
+        }
+    }
     pub(super) fn render_panel(
         &mut self,
         width: f32,
@@ -685,6 +752,8 @@ impl Desktop {
                 )
                 .child(line(c));
         } else if panel == Panel::Review {
+            let cwd = self.cwd();
+            let has_cwd = !cwd.is_empty() && Path::new(&cwd).is_dir();
             out = out
                 .child(
                     row()
@@ -693,6 +762,35 @@ impl Desktop {
                         .flex_shrink_0()
                         .px(px(10.))
                         .gap(px(4.))
+                        .when(has_cwd && width > 300., |s| {
+                            let code_dir = cwd.clone();
+                            let exp_dir = cwd.clone();
+                            let term_dir = cwd.clone();
+                            s.child(button(
+                                "review-open-vscode",
+                                "file-code",
+                                tr("Открыть в VS Code"),
+                                c,
+                                cx,
+                                move |t, _, cx| t.open_in_vscode(Path::new(&code_dir), cx),
+                            ))
+                            .child(button(
+                                "review-open-explorer",
+                                "folder-open",
+                                tr("Открыть в Проводнике"),
+                                c,
+                                cx,
+                                move |t, _, cx| t.open_in_explorer(Path::new(&exp_dir), cx),
+                            ))
+                            .child(button(
+                                "review-open-terminal",
+                                "square-terminal",
+                                tr("Открыть терминал в папке проекта"),
+                                c,
+                                cx,
+                                move |t, _, cx| t.open_in_terminal(Path::new(&term_dir), cx),
+                            ))
+                        })
                         .child(space())
                         .when(width > 331., |s| {
                             s.child(button(

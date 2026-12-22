@@ -940,11 +940,22 @@ impl Desktop {
                     item!("square-pen", tr("New chat here"), "", |t, w, cx| t
                         .new_chat(t.target.clone(), w, cx));
                     item!("folder-open", tr("Open in Explorer"), "", |t, _, cx| {
-                        let path = Path::new(&t.target);
-                        if path.is_dir() {
-                            cx.open_with_system(path)
-                        }
+                        let path = Path::new(&t.target).to_owned();
+                        t.open_in_explorer(&path, cx)
                     });
+                    item!("file-code", tr("Открыть в VS Code"), "", |t, _, cx| {
+                        let path = Path::new(&t.target).to_owned();
+                        t.open_in_vscode(&path, cx)
+                    });
+                    item!(
+                        "square-terminal",
+                        tr("Открыть терминал"),
+                        "",
+                        |t, _, cx| {
+                            let path = Path::new(&t.target).to_owned();
+                            t.open_in_terminal(&path, cx)
+                        }
+                    );
                     item!(
                         "copy",
                         tr("Копировать путь"),

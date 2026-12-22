@@ -552,6 +552,10 @@ impl Desktop {
             }
             Modal::SectionDelete => self.session.delete_section(self.target.clone()),
             Modal::DiscardFile => self.files.discard(),
+            Modal::RevertFile => {
+                self.confirm_revert_file(w, cx);
+                return;
+            }
             Modal::ClearHistory => self.history.rows.clear(),
             Modal::DeleteDraft => self.discard_draft(w, cx),
             Modal::CloseTemporary => {
@@ -636,6 +640,7 @@ impl Desktop {
             Modal::Implement => tr("Implement this plan?"),
             Modal::StartReview => tr("Request code review"),
             Modal::DiscardFile => tr("Discard unsaved changes?"),
+            Modal::RevertFile => tr("Откатить изменения файла?"),
             Modal::Goal => tr("Chat goal"),
             Modal::EditGoal => tr("Set a goal"),
             Modal::ClearGoal => tr("Remove this goal?"),
@@ -1087,6 +1092,17 @@ impl Desktop {
                             self.files.discard_name()
                         )))
                     }
+                    if m == Modal::RevertFile {
+                        let name = self
+                            .review
+                            .pending_revert
+                            .as_ref()
+                            .map(|r| r.path.as_str())
+                            .unwrap_or("");
+                        card = card.child(div().child(format!(
+                            "Локальные изменения в «{name}» будут отменены через git restore. Это действие нельзя отменить."
+                        )))
+                    }
                     if m == Modal::ClearHistory {
                         card=card.child(div().child(tr("Remove the list of pages from this window. Open tabs, saved bookmarks and site data will stay in place.")))
                     }
@@ -1152,6 +1168,7 @@ impl Desktop {
                                     Modal::ClearHistory => tr("Clear history"),
                                     Modal::GoLine => tr("Go"),
                                     Modal::DiscardFile | Modal::DeleteDraft => tr("Discard"),
+                                    Modal::RevertFile => tr("Откатить"),
                                     Modal::ClearGoal => tr("Remove"),
                                     Modal::EditGoal if self.chat().goal.is_none() => {
                                         tr("Start goal")

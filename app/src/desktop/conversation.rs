@@ -528,6 +528,29 @@ impl Desktop {
                 )
                 .child(space());
             if width > 660. && self.panel.is_none() {
+                let cwd = self.cwd();
+                let show_quick = width > 780. && !cwd.is_empty() && Path::new(&cwd).is_dir();
+                if show_quick {
+                    let code_dir = cwd.clone();
+                    let exp_dir = cwd.clone();
+                    top = top
+                        .child(button(
+                            "header-open-vscode",
+                            "file-code",
+                            tr("Открыть в VS Code"),
+                            c,
+                            cx,
+                            move |t, _, cx| t.open_in_vscode(Path::new(&code_dir), cx),
+                        ))
+                        .child(button(
+                            "header-open-explorer",
+                            "folder-open",
+                            tr("Открыть в Проводнике"),
+                            c,
+                            cx,
+                            move |t, _, cx| t.open_in_explorer(Path::new(&exp_dir), cx),
+                        ));
+                }
                 top = top
                     .child(button(
                         "git",

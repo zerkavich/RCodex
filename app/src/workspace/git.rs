@@ -447,6 +447,75 @@ pub fn stage(
     Ok(())
 }
 
+/// Validates that a single path can safely be restored as a tracked Git file.
+pub fn can_restore_tracked(path: &str, before: &Change) -> Result<()> {
+    ensure!(
+        safe_name(path) && !path.starts_with('-'),
+        "Select a valid tracked file in the project."
+    );
+    ensure!(!before.conflict, "Resolve the conflict first.");
+    ensure!(
+        before.kind != "Untracked",
+        "Untracked files cannot be restored with Git."
+    );
+    ensure!(
+        before.working || before.staged,
+        "Refresh the changes list."
+    );
+    Ok(())
+}
+
+/// Restores a single tracked file from the local Git status snapshot.
+/// Never runs on untracked files, conflicts, or unsafe paths.
+pub fn restore_file(
+    dir: &str,
+    path: &str,
+    before: &Change,
+    previous: &[u8; 32],
+) -> Result<()> {
+    can_restore_tracked(path, before)?;
+    ensure!(
+        index_version(dir)? == *previous,
+        "Staged changes were modified. Review the latest diff and try again."
+    );
+    let prefix = trim(run(dir, &["rev-parse", "--show-prefix"])?);
+    let status = run(
+        dir,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignore-submodules=dirty",
+            "--",
+            path,
+        ],
+    )?;
+    let mut rows = status.split_terminator('\0');
+    let row = rows.next().unwrap_or_default();
+    ensure!(
+        row.get(3..) == Some(format!("{prefix}{path}").as_str()) && rows.next().is_none(),
+        "The file moved or its status changed. Review the latest changes."
+    );
+    let after = status_change(dir, path, row.as_bytes()[0], row.as_bytes()[1]);
+    ensure!(
+        *before == after,
+        "The file has changed. Review the latest version first."
+    );
+    if before.working {
+        run(dir, &["restore", "--worktree", "--", path])?;
+    } else if before.staged && head(dir).is_some() {
+        run(
+            dir,
+            &["restore", "--source=HEAD", "--staged", "--worktree", "--", path],
+        )?;
+    } else {
+        bail!("Cannot restore this file automatically before the first commit.");
+    }
+    Ok(())
+}
+
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     #[default]
@@ -728,6 +797,38 @@ mod tests {
             new_branch: new_branch.into(),
         }
     }
+    #[test]
+    fn restore_guard_rejects_unsafe_and_untracked_targets() {
+        let tracked = Change {
+            staged: false,
+            working: true,
+            conflict: false,
+            kind: "Modified",
+            stamp: None,
+        };
+        assert!(can_restore_tracked("src/main.rs", &tracked).is_ok());
+        assert!(can_restore_tracked("-f", &tracked).is_err());
+        assert!(can_restore_tracked("--source=HEAD", &tracked).is_err());
+        assert!(can_restore_tracked("../outside.rs", &tracked).is_err());
+        assert!(can_restore_tracked(".git/config", &tracked).is_err());
+        assert!(can_restore_tracked(r"src\main.rs", &tracked).is_err());
+        assert!(can_restore_tracked("C:/temp/a.rs", &tracked).is_err());
+        assert!(can_restore_tracked("", &tracked).is_err());
+
+        let untracked = Change {
+            kind: "Untracked",
+            ..tracked.clone()
+        };
+        assert!(can_restore_tracked("new.rs", &untracked).is_err());
+
+        let conflict = Change {
+            conflict: true,
+            kind: "Conflict",
+            ..tracked
+        };
+        assert!(can_restore_tracked("src/main.rs", &conflict).is_err());
+    }
+
     #[test]
     fn stage_and_restore_only_the_literal_selected_name_in_subdirectory() {
         let (_keep, dir) = temporary();

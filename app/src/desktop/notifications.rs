@@ -1,6 +1,9 @@
 //! User-controlled, local notifications. Events carry no copied message text.
 use super::*;
-use crate::model::alerts::{Alert, Kind};
+use crate::{
+    desktop::taskbar::{self, TaskbarState, TrayCommand},
+    model::alerts::{Alert, Kind},
+};
 use std::{collections::VecDeque, io::Read, time::Instant};
 
 #[derive(Default)]
@@ -9,6 +12,9 @@ pub(super) struct Inbox {
     timer: u64,
     armed: bool,
     flashing: bool,
+    failed_badge: bool,
+    completed_badge: bool,
+    taskbar: taskbar::Controller,
     last_signal: Option<Instant>,
     warning: Option<String>,
 }
@@ -83,7 +89,7 @@ mod win_flash {
         fn MessageBeep(u_type: u32) -> i32;
     }
 
-    fn hwnd_of(w: &impl HasWindowHandle) -> Option<isize> {
+    pub(super) fn hwnd_of(w: &impl HasWindowHandle) -> Option<isize> {
         match w.window_handle().ok()?.as_raw() {
             RawWindowHandle::Win32(win) => Some(win.hwnd.get()),
             _ => None,
@@ -123,6 +129,9 @@ mod win_flash {
 
 #[cfg(not(windows))]
 mod win_flash {
+    pub(super) fn hwnd_of(_: &impl raw_window_handle::HasWindowHandle) -> Option<isize> {
+        None
+    }
     pub(super) fn is_minimized(_: &impl raw_window_handle::HasWindowHandle) -> bool {
         false
     }
@@ -188,6 +197,12 @@ impl Desktop {
             {
                 continue;
             }
+            if event.kind == Kind::Failed && !foreground {
+                self.alerts.failed_badge = true;
+            }
+            if event.kind == Kind::Complete && !foreground {
+                self.alerts.completed_badge = true;
+            }
             self.alerts.push(event);
             added = true
         }
@@ -214,7 +229,84 @@ impl Desktop {
                 self.alerts.warning = err.map(str::to_owned);
             }
         }
-        self.arm_notifications(w, cx)
+        self.arm_notifications(w, cx);
+        self.sync_taskbar_and_tray(w, cx)
+    }
+    fn taskbar_state(&self, foreground: bool) -> TaskbarState {
+        let needs_attention = self
+            .session
+            .chats
+            .values()
+            .any(|c| !c.requests.is_empty())
+            || self.alerts.notices.iter().any(|n| n.kind.request());
+        if needs_attention {
+            return TaskbarState::NeedsAttention;
+        }
+        if self.alerts.failed_badge
+            || (!foreground && self.alerts.notices.iter().any(|n| n.kind == Kind::Failed))
+        {
+            return TaskbarState::Failed;
+        }
+        if self.session.chats.values().any(Chat::busy) {
+            return TaskbarState::Working;
+        }
+        if !foreground && self.alerts.completed_badge {
+            return TaskbarState::Completed;
+        }
+        TaskbarState::Idle
+    }
+    pub(super) fn hide_window_to_tray(&mut self, w: &Win) {
+        if let Some(hwnd) = win_flash::hwnd_of(w) {
+            self.alerts.taskbar.hide_to_tray(hwnd);
+        }
+    }
+    fn sync_taskbar_and_tray(&mut self, w: &mut Win, cx: &mut Cx) {
+        if alerts_suppressed() {
+            return;
+        }
+        let Some(hwnd) = win_flash::hwnd_of(w) else {
+            return;
+        };
+        let foreground = w.is_window_active() && !win_flash::is_minimized(w);
+        if foreground {
+            self.alerts.failed_badge = false;
+            self.alerts.completed_badge = false;
+        }
+        let state = self.taskbar_state(foreground);
+        let tray_enabled = self.prefs().minimize_to_tray;
+        self.alerts.taskbar.sync(hwnd, state, tray_enabled);
+        for cmd in self.alerts.taskbar.drain_commands() {
+            match cmd {
+                TrayCommand::Open => {
+                    self.alerts.taskbar.restore_window(hwnd);
+                    cx.notify();
+                }
+                TrayCommand::NewChat => {
+                    self.alerts.taskbar.restore_window(hwnd);
+                    self.new_chat(String::new(), w, cx);
+                }
+                TrayCommand::Exit => {
+                    if self.git.busy {
+                        self.alerts.taskbar.restore_window(hwnd);
+                        self.session.banner =
+                            Some("Wait for Git to finish before closing.".into());
+                        cx.notify();
+                    } else if self.files.saving() {
+                        self.alerts.taskbar.restore_window(hwnd);
+                        self.session.banner = Some(
+                            "A file is being saved. Wait for it to finish before closing.".into(),
+                        );
+                        cx.notify();
+                    } else {
+                        self.alerts.taskbar.remove_tray();
+                        self.force_close = true;
+                        self.save_before_close(w, cx);
+                        w.remove_window();
+                        return;
+                    }
+                }
+            }
+        }
     }
     pub(super) fn arm_notifications(&mut self, w: &mut Win, cx: &mut Cx) {
         let foreground = w.is_window_active() && !win_flash::is_minimized(w);
@@ -228,6 +320,8 @@ impl Desktop {
             win_flash::flash(w, false);
             self.alerts.flashing = false;
         }
+        self.alerts.failed_badge = false;
+        self.alerts.completed_badge = false;
         if self.alerts.armed || self.alerts.notices.is_empty() {
             return;
         }
@@ -449,6 +543,23 @@ impl Desktop {
             "Include the chat name in the in-app notification.",
             titles
         );
+        out = out.child(category("Системный трей", c)).child(
+            record(
+                "Сворачивать в трей",
+                "Прятать окно в область уведомлений вместо закрытия или сворачивания на панель задач.",
+                c,
+            )
+            .child(toggle(
+                "minimize-to-tray",
+                self.prefs().minimize_to_tray,
+                c,
+                cx,
+                |t, _, _| {
+                    t.session.prefs.minimize_to_tray = !t.prefs().minimize_to_tray;
+                    t.session.save()
+                },
+            )),
+        );
         out = out.child(category("Sound", c));
         switch!(
             "notify-sound",
@@ -525,7 +636,8 @@ impl Desktop {
             kind: Kind::Complete,
             token: "qa".into(),
         });
-        self.arm_notifications(w, cx)
+        self.arm_notifications(w, cx);
+        self.sync_taskbar_and_tray(w, cx)
     }
     #[cfg(debug_assertions)]
     pub(super) fn check_alert(&self) -> Option<u64> {
@@ -547,5 +659,20 @@ mod tests {
         std::fs::write(&file, b"RIFF\x0b\0\0\0WAVEdata").unwrap();
         assert!(check_wave(&file).is_ok());
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn minimize_to_tray_defaults_false_and_round_trips() {
+        let defaults = crate::model::Settings::default();
+        assert!(!defaults.minimize_to_tray);
+
+        let missing: crate::model::Settings = serde_json::from_str("{}").unwrap();
+        assert!(!missing.minimize_to_tray);
+
+        let mut custom = defaults;
+        custom.minimize_to_tray = true;
+        let json = serde_json::to_string(&custom).unwrap();
+        let restored: crate::model::Settings = serde_json::from_str(&json).unwrap();
+        assert!(restored.minimize_to_tray);
     }
 }

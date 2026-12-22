@@ -82,10 +82,35 @@ impl ReviewPane {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct PendingRevert {
+    pub(super) dir: String,
+    pub(super) path: String,
+    pub(super) change: workspace::git::Change,
+    pub(super) version: [u8; 32],
+}
+
+pub(super) fn format_ask_diff_context(file: &File, scope_label: &str) -> (String, String) {
+    let prompt = format!(
+        "Разбери изменения в `{}` ({scope_label}, +{} / −{}). ",
+        file.path, file.added, file.removed
+    );
+    let mut diff = format!("diff --git a/{} b/{}\n", file.path, file.path);
+    for line in file.lines.iter().take(400) {
+        diff.push_str(&line.text);
+        diff.push('\n');
+    }
+    if file.lines.len() > 400 {
+        diff.push_str("… (diff усечён до 400 строк)\n");
+    }
+    (prompt, diff)
+}
+
 #[derive(Default)]
 pub(super) struct ReviewPane {
     find: DiffSearch,
     note: Option<comments::Note>,
+    pub(super) pending_revert: Option<PendingRevert>,
     jump: Option<String>,
     pub(super) branches: branches::Branches,
     cache: Option<Cache>,
@@ -237,6 +262,110 @@ impl Desktop {
             });
         })
         .detach()
+    }
+    pub(super) fn request_revert_file(&mut self, name: &str, w: &mut Win, cx: &mut Cx) {
+        let state = &self.review;
+        if self.git.busy
+            || state.loading
+            || state.dir != self.cwd()
+            || matches!(state.scope, Scope::Turn | Scope::Message | Scope::Branch)
+        {
+            return;
+        }
+        let Some(change) = state.snapshot.actions.get(name).cloned() else {
+            return;
+        };
+        if let Err(err) = workspace::git::can_restore_tracked(name, &change) {
+            self.session.banner = Some(err.to_string());
+            cx.notify();
+            return;
+        }
+        let Some(version) = state.snapshot.version else {
+            return;
+        };
+        self.review.pending_revert = Some(PendingRevert {
+            dir: self.cwd(),
+            path: name.to_owned(),
+            change,
+            version,
+        });
+        self.show_modal(Modal::RevertFile, w, cx);
+    }
+    pub(super) fn confirm_revert_file(&mut self, w: &mut Win, cx: &mut Cx) {
+        let Some(req) = self.review.pending_revert.take() else {
+            self.dismiss(w, cx);
+            return;
+        };
+        self.dismiss(w, cx);
+        if self.git.busy || req.dir != self.cwd() {
+            return;
+        }
+        let origin = req.dir.clone();
+        let account = self.session.account_epoch;
+        self.git.busy = true;
+        cx.notify();
+        let task = cx.background_executor().spawn(async move {
+            workspace::git::restore_file(&req.dir, &req.path, &req.change, &req.version)
+                .map(|()| format!("Откат выполнен: {}", req.path))
+        });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let result = task.await;
+            let _ = weak.update_in(ctx, |t, w, cx| {
+                t.git_finished(result, &origin, account, false, w, cx)
+            });
+        })
+        .detach();
+    }
+    pub(super) fn ask_about_diff(&mut self, path: &str, w: &mut Win, cx: &mut Cx) {
+        let patch = self.review.patch();
+        let Some(file) = patch.files.iter().find(|f| f.path == path) else {
+            return;
+        };
+        let scope_label =
+            if self.review.scope == Scope::Branch && !self.review.branches.label.is_empty() {
+                self.review.branches.label.clone()
+            } else {
+                self.review.scope.label().to_owned()
+            };
+        let (prompt, diff_text) = format_ask_diff_context(file, &scope_label);
+        let has_lines = !file.lines.is_empty();
+        let rel_path = file.path.clone();
+        if self.last_bounds.0 < 700. {
+            self.close_panel(w, cx);
+        } else {
+            self.web_zoom = false;
+        }
+        let mut attached_path = None;
+        if has_lines {
+            match media::pasted_text_file(&diff_text) {
+                Ok(p) => attached_path = Some(p.to_string_lossy().into_owned()),
+                Err(_) => {
+                    let abs = PathBuf::from(self.cwd()).join(&rel_path);
+                    if abs.exists() {
+                        attached_path = Some(abs.to_string_lossy().into_owned());
+                    }
+                }
+            }
+        } else {
+            let abs = PathBuf::from(self.cwd()).join(&rel_path);
+            if abs.exists() {
+                attached_path = Some(abs.to_string_lossy().into_owned());
+            }
+        }
+        let main = self.session.chat_mut();
+        if let Some(p) = attached_path
+            && !main.draft.files.contains(&p)
+        {
+            main.draft.files.push(p);
+        }
+        if !main.draft.text.is_empty() {
+            main.draft.text.push_str("\n\n");
+        }
+        main.draft.text.push_str(&prompt);
+        main.draft_version += 1;
+        self.sync_editor(w, cx);
+        self.focus_editor(w, cx);
+        cx.notify();
     }
     pub(super) fn inspect_edit(
         &mut self,
@@ -662,6 +791,7 @@ impl Desktop {
         let folded = self.review.folded.contains(&path);
         let title = path.clone();
         let open_file = path.clone();
+        let ask_path = path.clone();
         let summary = !file.lines.is_empty();
         let mut entry = tile(("change-header", n), cx, move |t, w, cx| {
             if summary {
@@ -768,7 +898,35 @@ impl Desktop {
             if change.working && self.review.scope != Scope::Staged {
                 entry = entry.child(control(false, cx))
             }
+            if workspace::git::can_restore_tracked(&file.path, change).is_ok() {
+                let name = file.path.clone();
+                entry = entry.child(
+                    tile(("revert-file", n), cx, move |t, w, cx| {
+                        t.request_revert_file(&name, w, cx)
+                    })
+                    .size(px(21.))
+                    .justify_center()
+                    .rounded(px(5.))
+                    .flex_shrink_0()
+                    .hover(move |s| s.bg(rgb(c.badge)))
+                    .child(icon("undo-2", 13., c.muted))
+                    .tooltip(|w, cx| Tooltip::new(tr("Откатить изменения файла")).build(w, cx))
+                    .when(self.git.busy, |s| s.opacity(0.45).cursor_default()),
+                );
+            }
         }
+        entry = entry.child(
+            tile(("ask-diff", n), cx, move |t, w, cx| {
+                t.ask_about_diff(&ask_path, w, cx)
+            })
+            .size(px(21.))
+            .justify_center()
+            .rounded(px(5.))
+            .flex_shrink_0()
+            .hover(move |s| s.bg(rgb(c.badge)))
+            .child(icon("message-square", 13., c.muted))
+            .tooltip(|w, cx| Tooltip::new(tr("Спросить про diff")).build(w, cx)),
+        );
         if file.flag != "Deleted" {
             entry = entry.child(
                 tile(("open-change", n), cx, move |t, w, cx| {
@@ -1048,7 +1206,22 @@ impl ReviewPane {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, Mode, Patch, ReviewPane, layout};
+    use super::{Arc, Mode, Patch, ReviewPane, format_ask_diff_context, layout};
+    #[test]
+    fn ask_diff_context_includes_file_stats_and_hunks() {
+        let patch = Patch::parse(
+            "diff --git a/src/app.rs b/src/app.rs\n@@ -1,2 +1,2 @@\n-old()\n+new()\n".into(),
+        );
+        let file = &patch.files[0];
+        let (prompt, diff) = format_ask_diff_context(file, "Unstaged");
+        assert!(prompt.contains("src/app.rs"));
+        assert!(prompt.contains("Unstaged"));
+        assert!(prompt.contains("+1 / −1"));
+        assert!(diff.starts_with("diff --git a/src/app.rs b/src/app.rs\n"));
+        assert!(diff.contains("-old()"));
+        assert!(diff.contains("+new()"));
+    }
+
     #[test]
     fn edits_after_viewing_restore_the_changed_file_and_refresh_the_layout() {
         let mut review = ReviewPane::default();

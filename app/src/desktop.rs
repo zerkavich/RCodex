@@ -80,6 +80,7 @@ mod side_chat;
 mod sources;
 mod startup;
 mod style;
+mod taskbar;
 mod terminal_tools;
 mod terminals;
 #[cfg(debug_assertions)]
@@ -195,6 +196,7 @@ enum Modal {
     BrowserExcerpt,
     StartReview,
     DiscardFile,
+    RevertFile,
     MessageDetails,
     Sketch,
 }
@@ -1523,6 +1525,11 @@ impl Desktop {
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |w, cx| {
             weak.update(cx, |this, cx| {
+                if !this.force_close && this.prefs().minimize_to_tray {
+                    this.hide_window_to_tray(w);
+                    cx.notify();
+                    return false;
+                }
                 if this.git.busy {
                     this.session.banner = Some("Wait for Git to finish before closing.".into());
                     cx.notify();
