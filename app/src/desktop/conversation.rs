@@ -526,6 +526,35 @@ impl Desktop {
                     )
                     .child(icon("chevron-down", 12., c.subtle).flex_shrink_0()),
                 )
+                .when_some(self.linked_worktree_badge(&chat.info.cwd), |r, branch| {
+                    let short: String = branch.chars().take(24).collect();
+                    let wt_path = chat.info.cwd.clone();
+                    r.child(
+                        tile("header-worktree-badge", cx, |t, w, cx| {
+                            t.open_panel(Panel::Review, w, cx)
+                        })
+                        .h(px(22.))
+                        .px(px(7.))
+                        .gap(px(4.))
+                        .flex_shrink_0()
+                        .rounded(px(999.))
+                        .bg(rgba(if self.prefs().light {
+                            0x0000000a
+                        } else {
+                            0xffffff14
+                        }))
+                        .hover(move |s| s.bg(rgb(c.hover)))
+                        .child(icon("git-fork", 12., self.prefs().accent))
+                        .child(
+                            label(short)
+                                .text_size(px(11.5))
+                                .text_color(rgb(c.subtle)),
+                        )
+                        .tooltip(move |w, cx| {
+                            Tooltip::new(format!("Worktree · {branch}\n{wt_path}")).build(w, cx)
+                        }),
+                    )
+                })
                 .child(space());
             if width > 660. && self.panel.is_none() {
                 let cwd = self.cwd();

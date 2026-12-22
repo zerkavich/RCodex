@@ -292,7 +292,12 @@ impl Desktop {
         let z = self.prefs().zoom;
         let grp = SharedString::from(format!("history-{}", t.id));
         let title = t.title.clone();
-        let hint = SharedString::from(format!("{}\n{}", title, t.cwd));
+        let wt_branch = self.linked_worktree_badge(&t.cwd);
+        let hint = SharedString::from(if let Some(ref b) = wt_branch {
+            format!("{}\nWorktree: {b}\n{}", title, t.cwd)
+        } else {
+            format!("{}\n{}", title, t.cwd)
+        });
         let similar = self.repeated_titles.contains(&one_line(&title, 28));
         let is_hovered = self.hovered_thread.as_deref() == Some(t.id.as_str());
         let hover_id = t.id.clone();
@@ -345,6 +350,9 @@ impl Desktop {
                 cx.notify()
             }),
         )
+        .when(wt_branch.is_some(), |s| {
+            s.child(icon("git-fork", 12., self.prefs().accent).flex_shrink_0())
+        })
         .child(label(title).flex_1().min_w_0().overflow_hidden())
         .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx));
         entry = self.ordered_row(entry, self.thread_group(t, indent), &t.id, &t.title, cx);

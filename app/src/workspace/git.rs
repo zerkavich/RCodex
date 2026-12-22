@@ -3,6 +3,7 @@
 use super::*;
 pub mod checkout;
 pub mod patch;
+pub mod worktree;
 use anyhow::{Context, ensure};
 use sha2::{Digest, Sha256};
 use std::{

@@ -556,6 +556,14 @@ impl Desktop {
                 self.confirm_revert_file(w, cx);
                 return;
             }
+            Modal::WorktreeMerge => {
+                self.confirm_worktree_action(false, w, cx);
+                return;
+            }
+            Modal::WorktreeRemove => {
+                self.confirm_worktree_action(true, w, cx);
+                return;
+            }
             Modal::ClearHistory => self.history.rows.clear(),
             Modal::DeleteDraft => self.discard_draft(w, cx),
             Modal::CloseTemporary => {
@@ -641,6 +649,8 @@ impl Desktop {
             Modal::StartReview => tr("Request code review"),
             Modal::DiscardFile => tr("Discard unsaved changes?"),
             Modal::RevertFile => tr("Откатить изменения файла?"),
+            Modal::WorktreeMerge => tr("Перенести изменения в базовую ветку?"),
+            Modal::WorktreeRemove => tr("Удалить worktree?"),
             Modal::Goal => tr("Chat goal"),
             Modal::EditGoal => tr("Set a goal"),
             Modal::ClearGoal => tr("Remove this goal?"),
@@ -1103,6 +1113,9 @@ impl Desktop {
                             "Локальные изменения в «{name}» будут отменены через git restore. Это действие нельзя отменить."
                         )))
                     }
+                    if matches!(m, Modal::WorktreeMerge | Modal::WorktreeRemove) {
+                        card = card.child(self.worktree_dialog_body(m, c, cx));
+                    }
                     if m == Modal::ClearHistory {
                         card=card.child(div().child(tr("Remove the list of pages from this window. Open tabs, saved bookmarks and site data will stay in place.")))
                     }
@@ -1148,6 +1161,17 @@ impl Desktop {
                     if m == Modal::ConfirmArchive {
                         card=card.child(div().child(tr("This chat will move to Archived chats in Codex. You can restore it later.")))
                     }
+                    let wt_blocked = match m {
+                        Modal::WorktreeRemove => self
+                            .worktree
+                            .pending
+                            .as_ref()
+                            .is_none_or(|i| i.dirty_count > 0),
+                        Modal::WorktreeMerge => self.worktree.pending.as_ref().is_none_or(|i| {
+                            i.dirty_count > 0 || i.main_dirty_count > 0 || i.base_branch.is_none()
+                        }),
+                        _ => false,
+                    };
                     card = card.child(
                         row()
                             .w_full()
@@ -1162,30 +1186,34 @@ impl Desktop {
                                 cx,
                                 |t, w, cx| t.dismiss(w, cx),
                             ))
-                            .child(pill(
-                                "apply",
-                                match m {
-                                    Modal::ClearHistory => tr("Clear history"),
-                                    Modal::GoLine => tr("Go"),
-                                    Modal::DiscardFile | Modal::DeleteDraft => tr("Discard"),
-                                    Modal::RevertFile => tr("Откатить"),
-                                    Modal::ClearGoal => tr("Remove"),
-                                    Modal::EditGoal if self.chat().goal.is_none() => {
-                                        tr("Start goal")
-                                    }
-                                    Modal::Close | Modal::CloseTemporary => tr("Close"),
-                                    Modal::ConfirmArchive => tr("Archive"),
-                                    Modal::SectionDelete => tr("Remove section"),
-                                    Modal::NewFile | Modal::NewFolder | Modal::SectionNew => {
-                                        tr("Create")
-                                    }
-                                    _ => tr("Save"),
-                                },
-                                true,
-                                c,
+                            .when(!wt_blocked, |r| {
+                                r.child(pill(
+                                    "apply",
+                                    match m {
+                                        Modal::ClearHistory => tr("Clear history"),
+                                        Modal::GoLine => tr("Go"),
+                                        Modal::DiscardFile | Modal::DeleteDraft => tr("Discard"),
+                                        Modal::RevertFile => tr("Откатить"),
+                                        Modal::WorktreeMerge => tr("Перенести"),
+                                        Modal::WorktreeRemove => tr("Удалить"),
+                                        Modal::ClearGoal => tr("Remove"),
+                                        Modal::EditGoal if self.chat().goal.is_none() => {
+                                            tr("Start goal")
+                                        }
+                                        Modal::Close | Modal::CloseTemporary => tr("Close"),
+                                        Modal::ConfirmArchive => tr("Archive"),
+                                        Modal::SectionDelete => tr("Remove section"),
+                                        Modal::NewFile | Modal::NewFolder | Modal::SectionNew => {
+                                            tr("Create")
+                                        }
+                                        _ => tr("Save"),
+                                    },
+                                    true,
+                                    c,
                                 cx,
                                 |t, w, cx| t.commit_dialog(w, cx),
-                            )),
+                            ))
+                            }),
                     )
                 }
             }

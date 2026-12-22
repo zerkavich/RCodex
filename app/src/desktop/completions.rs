@@ -47,6 +47,7 @@ fn trigger(text: &str, caret: usize) -> Option<Trigger> {
 #[derive(Clone)]
 enum Pick {
     Command(&'static str),
+    Prompt(String),
     File(String),
     Mention(String, String),
     Agent(String),
@@ -77,6 +78,7 @@ pub(super) struct Completions {
     serial: u64,
     scroll: ScrollHandle,
     project: String,
+    prompts: Vec<prompts::PromptTemplate>,
 }
 impl Completions {
     pub(super) fn close(&mut self) {
@@ -116,6 +118,26 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("/help", "See keyboard shortcuts", "keyboard"),
 ];
 impl Desktop {
+    pub(super) fn expand_slash_prompt(&mut self, raw: &str) -> Option<(String, bool)> {
+        let trimmed = raw.trim();
+        let rest_start = trimmed.find(char::is_whitespace).unwrap_or(trimmed.len());
+        let first = &trimmed[..rest_start];
+        if !first.starts_with('/') || first.len() < 2 || first[1..].contains(['/', '\\']) {
+            return None;
+        }
+        let name = first[1..].to_ascii_lowercase();
+        if prompts::is_builtin_collision(&name, COMMANDS) {
+            return None;
+        }
+        let args = trimmed[rest_start..].trim();
+        let cwd = self.cwd();
+        let loaded = prompts::load_prompts(&cwd);
+        let tpl = loaded.into_iter().find(|p| p.name == name)?;
+        let keep_in_composer = args.is_empty() && tpl.body.contains("$ARGUMENTS");
+        let expanded = prompts::substitute_arguments(&tpl.body, args);
+        Some((expanded, keep_in_composer))
+    }
+
     pub(super) fn run_command(&mut self, cmd: &str, w: &mut Win, cx: &mut Cx) -> bool {
         let (width, height) = self.last_bounds;
         self.click_xy = (
@@ -174,7 +196,14 @@ impl Desktop {
         self.complete.scroll = ScrollHandle::new();
         let channel = input.channel;
         self.complete.trigger = Some(input);
-        if channel == '/' || !self.session.ready {
+        if channel == '/' {
+            if prior != Some('/') || self.complete.project != root {
+                self.complete.project = root.clone();
+                self.complete.prompts = prompts::load_prompts(&root);
+            }
+            return;
+        }
+        if !self.session.ready {
             return;
         }
         if channel == '@' && prior != Some('@') {
@@ -247,6 +276,43 @@ impl Desktop {
                 }
             }
             items.sort_by_key(|c| !c.label[1..].starts_with(&q));
+            let mut prompt_items = Vec::new();
+            for tpl in &self.complete.prompts {
+                let cmd_label = format!("/{}", tpl.name);
+                if matches(&cmd_label)
+                    || matches(&tpl.title)
+                    || matches(&tpl.description)
+                {
+                    let collides = prompts::is_builtin_collision(&tpl.name, COMMANDS);
+                    let detail = if collides {
+                        format!("[коллизия] {}", tpl.description)
+                    } else if tpl.title != tpl.name && !tpl.description.is_empty() {
+                        format!("{} — {}", tpl.title, tpl.description)
+                    } else {
+                        tpl.description.clone()
+                    };
+                    let right = if collides {
+                        "конфликт"
+                    } else if tpl.is_project {
+                        "проект"
+                    } else {
+                        "шаблон"
+                    };
+                    prompt_items.push(Candidate {
+                        section: "Шаблоны",
+                        label: cmd_label,
+                        detail,
+                        right: right.into(),
+                        right_kbd: false,
+                        icon: Some((if collides { "triangle-alert" } else { "file-text" }, None)),
+                        plugin_icon: None,
+                        appshot_icon: None,
+                        pick: Pick::Prompt(tpl.body.clone()),
+                    });
+                }
+            }
+            prompt_items.sort_by_key(|c| !c.label[1..].starts_with(&q));
+            items.extend(prompt_items);
             return items;
         }
         if trigger.channel == '@' {
@@ -588,6 +654,13 @@ impl Desktop {
         match pick {
             Pick::Command(cmd) => {
                 self.run_command(cmd, w, cx);
+            }
+            Pick::Prompt(body) => {
+                self.editor.update(cx, |s, c| {
+                    s.replace(&body, w, c);
+                    s.focus(w, c)
+                });
+                self.session.chat_mut().draft.text = self.editor.read(cx).value().to_string();
             }
             Pick::Mention(name, path) => {
                 let items = &mut self.session.chat_mut().draft.skills;

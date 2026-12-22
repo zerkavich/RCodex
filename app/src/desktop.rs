@@ -65,6 +65,7 @@ mod panels;
 mod plan;
 mod prediction;
 mod project_editor;
+mod prompts;
 mod reasoning_picker;
 mod queue;
 mod resources;
@@ -78,6 +79,7 @@ mod settings;
 mod shortcuts;
 mod side_chat;
 mod sources;
+mod worktree_ui;
 mod startup;
 mod style;
 mod taskbar;
@@ -197,6 +199,8 @@ enum Modal {
     StartReview,
     DiscardFile,
     RevertFile,
+    WorktreeMerge,
+    WorktreeRemove,
     MessageDetails,
     Sketch,
 }
@@ -683,6 +687,7 @@ pub struct Desktop {
     find_page: find_page::FindPage,
     global_search: global_search::State,
     git: git_ui::GitState,
+    worktree: worktree_ui::WorktreeState,
     branches: branch_ui::Picker,
     browser: Browser,
     web_tabs: ScrollHandle,
@@ -863,6 +868,7 @@ impl Desktop {
             excerpt: String::new(),
             terminal: Default::default(),
             review: Default::default(),
+            worktree: Default::default(),
             review_kind: Default::default(),
             history: Default::default(),
             downloads: Default::default(),
@@ -1942,7 +1948,8 @@ impl Desktop {
             return;
         }
         self.session.chat_mut().draft.text = self.editor.read(cx).value().to_string();
-        let cmd = self.chat().draft.text.trim().to_lowercase();
+        let raw_text = self.chat().draft.text.trim().to_owned();
+        let cmd = raw_text.to_lowercase();
         if self.chat().draft.files.is_empty() && self.chat().draft.skills.is_empty() {
             let source = self.session.active.clone();
             if cmd.starts_with('/') && self.run_command(&cmd, w, cx) {
@@ -1953,6 +1960,21 @@ impl Desktop {
                 self.sync_editor(w, cx);
                 cx.notify();
                 return;
+            }
+            if raw_text.starts_with('/') {
+                if let Some((expanded, keep_in_composer)) = self.expand_slash_prompt(&raw_text) {
+                    if let Some(old) = self.session.chats.get_mut(&source) {
+                        old.draft.text = expanded;
+                        old.draft_version += 1;
+                    }
+                    self.sync_editor(w, cx);
+                    if keep_in_composer {
+                        self.complete.close();
+                        self.focus_editor(w, cx);
+                        cx.notify();
+                        return;
+                    }
+                }
             }
         }
         self.complete.close();

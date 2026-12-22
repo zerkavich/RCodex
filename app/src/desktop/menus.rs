@@ -939,6 +939,44 @@ impl Desktop {
                 if !project.starts_with("section/") {
                     item!("square-pen", tr("New chat here"), "", |t, w, cx| t
                         .new_chat(t.target.clone(), w, cx));
+                    item!(
+                        "git-fork",
+                        tr("Новый чат в worktree"),
+                        "",
+                        |t, w, cx| {
+                            let dir = t.target.clone();
+                            t.new_chat_in_worktree(dir, w, cx)
+                        }
+                    );
+                    if self.linked_worktree_badge(&project).is_some() {
+                        item!(
+                            "git-merge",
+                            tr("Перенести изменения в базовую ветку…"),
+                            "",
+                            |t, w, cx| {
+                                let dir = t.target.clone();
+                                t.request_worktree_action(dir, false, w, cx)
+                            }
+                        );
+                        item!(
+                            "trash",
+                            tr("Удалить worktree…"),
+                            "",
+                            |t, w, cx| {
+                                let dir = t.target.clone();
+                                t.request_worktree_action(dir, true, w, cx)
+                            }
+                        );
+                    }
+                    item!(
+                        "file-text",
+                        tr("Открыть папку шаблонов"),
+                        "",
+                        |t, _, cx| {
+                            let dir = t.target.clone();
+                            t.open_prompts_folder(&dir, cx)
+                        }
+                    );
                     item!("folder-open", tr("Open in Explorer"), "", |t, _, cx| {
                         let path = Path::new(&t.target).to_owned();
                         t.open_in_explorer(&path, cx)

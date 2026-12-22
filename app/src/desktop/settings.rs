@@ -1606,6 +1606,13 @@ impl Desktop {
                     |_, _, cx| cx.open_with_system(Path::new(DATA))
                 );
                 action!(
+                    "prompts-folder",
+                    tr("Открыть папку шаблонов"),
+                    tr("Глобальные пользовательские .md-шаблоны для меню /"),
+                    tr("Open"),
+                    |t, _, cx| t.open_global_prompts_folder(cx)
+                );
+                action!(
                     "project-folder",
                     tr("New chats without a project"),
                     p.chat_root(),

@@ -670,6 +670,30 @@ impl Desktop {
                     cx,
                     |t, _, _| t.popup(Menu::DiffDisplay),
                 ))
+                .when(self.linked_worktree_badge(&self.cwd()).is_some(), |r| {
+                    let wt_merge_dir = self.cwd();
+                    let wt_del_dir = self.cwd();
+                    r.child(button(
+                        "wt-merge",
+                        "git-merge",
+                        tr("Перенести изменения в базовую ветку"),
+                        c,
+                        cx,
+                        move |t, w, cx| {
+                            t.request_worktree_action(wt_merge_dir.clone(), false, w, cx)
+                        },
+                    ))
+                    .child(button(
+                        "wt-remove",
+                        "trash",
+                        tr("Удалить worktree"),
+                        c,
+                        cx,
+                        move |t, w, cx| {
+                            t.request_worktree_action(wt_del_dir.clone(), true, w, cx)
+                        },
+                    ))
+                })
                 .child(button(
                     "copy-patch",
                     "copy",
