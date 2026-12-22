@@ -152,6 +152,9 @@ pub(super) fn work_groups(
     let mut workers = Vec::new();
     for i in range {
         let item = &messages[i];
+        if item.role == Role::Reasoning && item.text.trim().is_empty() {
+            continue;
+        }
         if crate::model::is_worker_step(item) {
             if !crate::model::is_worker_update(item) {
                 let duplicate_done =
@@ -588,6 +591,9 @@ impl Desktop {
                         .map(|m| m.text.as_str())
                         .collect::<Vec<_>>()
                         .join("\n\n");
+                    if summary.text.trim().is_empty() {
+                        continue;
+                    }
                     self.message_in(src, &summary, i, row_width, w, cx)
                 } else if crate::model::is_worker_step(msg) {
                     self.worker_message(msg, id_ix, row_width, cx)

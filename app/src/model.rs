@@ -229,7 +229,7 @@ impl Default for Settings {
             activity_pins: true,
             shortcuts: Default::default(),
             remember_window: true,
-            minimize_to_tray: false,
+            minimize_to_tray: true,
             remember_last: true,
             last_thread_id: None,
             placement: None,
@@ -265,7 +265,7 @@ impl Default for Settings {
             avatar_color: 0xa43e35,
             limit_project_threads: 8,
             word_wrap: true,
-            accent: 0x3b82f6,
+            accent: 0x383838,
             light: false,
             send_enter: true,
             ctrl_multiline: false,
@@ -305,7 +305,7 @@ impl Settings {
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         if prefs.accent == 0x2c6732 {
-            prefs.accent = 0x3b82f6;
+            prefs.accent = 0x383838;
         }
         crate::keymap::sanitize(&mut prefs.shortcuts);
         prefs.fonts.sanitize();
@@ -1148,6 +1148,87 @@ mod turn_work_tests {
 
 pub const PASTED_TEXT_PREFIX: &str = "pasted-text-";
 const MAX_PASTED_TEXT_INLINE_BYTES: u64 = 256 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PastedTextBlock {
+    pub name: String,
+    pub path: String,
+    pub body: String,
+    pub truncated: bool,
+}
+
+/// Extract `Pasted text (<name>): ... Referenced local file: <path>` blocks
+/// from a sent user message so the UI can render compact collapsible chips
+/// while preserving the full payload sent to the model.
+pub fn parse_pasted_text_blocks(raw: &str) -> (String, Vec<PastedTextBlock>) {
+    const MARKER: &str = "Pasted text (";
+    const TRUNC_SUFFIX: &str = ", preview truncated):";
+    const PLAIN_SUFFIX: &str = "):";
+    const REF_SEP: &str = "\n\nReferenced local file: ";
+
+    let mut out = String::new();
+    let mut blocks = Vec::new();
+    let mut rest = raw;
+
+    while let Some(pos) = rest.find(MARKER) {
+        let before = &rest[..pos];
+        let at_boundary = before.is_empty() || before.ends_with('\n');
+        let after_marker = &rest[pos + MARKER.len()..];
+        let header_end = after_marker.find('\n');
+        let parsed = header_end.filter(|_| at_boundary).and_then(|nl| {
+            let header = &after_marker[..nl];
+            let (name, truncated) = if let Some(n) = header.strip_suffix(TRUNC_SUFFIX) {
+                (n, true)
+            } else if let Some(n) = header.strip_suffix(PLAIN_SUFFIX) {
+                (n, false)
+            } else {
+                return None;
+            };
+            if !name.starts_with(PASTED_TEXT_PREFIX) || !name.to_ascii_lowercase().ends_with(".txt")
+            {
+                return None;
+            }
+            let content = &after_marker[nl + 1..];
+            let ref_pos = content.find(REF_SEP)?;
+            let mut body = &content[..ref_pos];
+            if truncated {
+                body = body.strip_suffix("\n…").unwrap_or(body);
+            }
+            let after_ref = &content[ref_pos + REF_SEP.len()..];
+            let path_len = after_ref.find("\n\n").unwrap_or(after_ref.len());
+            let path = after_ref[..path_len].trim();
+            if path.is_empty() {
+                return None;
+            }
+            let block = PastedTextBlock {
+                name: name.to_owned(),
+                path: path.to_owned(),
+                body: body.to_owned(),
+                truncated,
+            };
+            let next_rest = &after_ref[path_len..];
+            Some((block, next_rest))
+        });
+        if let Some((block, next_rest)) = parsed {
+            out.push_str(before.trim_end_matches('\n'));
+            blocks.push(block);
+            let trimmed_next = next_rest.trim_start_matches('\n');
+            if !out.is_empty() && !trimmed_next.is_empty() {
+                out.push_str("\n\n");
+            }
+            rest = trimmed_next;
+        } else {
+            let step = pos + MARKER.len();
+            out.push_str(&rest[..step]);
+            rest = &rest[step..];
+        }
+    }
+    out.push_str(rest);
+    if blocks.is_empty() {
+        return (raw.to_owned(), blocks);
+    }
+    (out.trim().to_owned(), blocks)
+}
 
 pub fn is_pasted_text_path(path: &str) -> bool {
     let p = Path::new(path);

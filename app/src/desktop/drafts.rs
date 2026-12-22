@@ -1,5 +1,21 @@
 use super::*;
 use crate::recovery::Record;
+fn same_dir(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    let norm = |s: &str| {
+        s.trim()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    };
+    norm(a) == norm(b)
+}
+
 impl Desktop {
     // Called on the one-second tick, after a send and synchronously on close.
     // Empty or unchanged drafts do not cause DPAPI or disk work.
@@ -142,10 +158,11 @@ impl Desktop {
             .filter(|r| {
                 let target_ok = if is_new {
                     r.thread.is_none()
-                        && (cwd.is_empty() || r.dir == *cwd)
+                        && (cwd.is_empty() || r.dir.is_empty() || same_dir(&r.dir, cwd))
                         && !self.session.chats.values().any(|c| c.draft_id == r.id)
                 } else {
-                    r.thread.as_ref() == Some(key) && r.dir == *cwd
+                    r.thread.as_ref() == Some(key)
+                        && (cwd.is_empty() || r.dir.is_empty() || same_dir(&r.dir, cwd))
                 };
                 target_ok && self.session.client.draft(&r.id, false)
             })
@@ -223,5 +240,18 @@ impl Desktop {
             c.draft_version += 1
         }
         self.sync_editor(w, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_dir;
+
+    #[test]
+    fn same_dir_normalizes_windows_separators_and_case() {
+        assert!(same_dir(r"D:\CodexRust\", "d:/codexrust"));
+        assert!(same_dir("", ""));
+        assert!(!same_dir(r"D:\A", r"D:\B"));
+        assert!(!same_dir("", r"D:\A"));
     }
 }

@@ -345,7 +345,7 @@ impl Session {
         true
     }
     pub fn recovery_scope(&self) -> Option<&str> {
-        if !self.signed_in || self.account.trim().is_empty() {
+        if !self.signed_in {
             return None;
         }
         self.identity.as_deref()

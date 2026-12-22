@@ -1046,7 +1046,6 @@ impl Desktop {
                         if !this.shelf.connected()
                             && this.shelf.connect(this.session.recovery_scope())
                         {
-                            this.recover_active();
                             if this.prefs().remember_tabs
                                 && let Some(id) = this.session.recovery_scope()
                                 && let Err(e) = this.browser.connect_tabs(id, &this.session.active)
@@ -1059,6 +1058,12 @@ impl Desktop {
                             }
                         }
                         this.check_selection();
+                        if !this.start.is_pending()
+                            && !this.session.selection.is_pending()
+                            && this.shelf.connected()
+                        {
+                            this.recover_active();
+                        }
                         this.attention.capture(&this.session);
                         if let Some(url) = this.session.open_url.take()
                             && url.starts_with("https://")
@@ -1528,11 +1533,29 @@ impl Desktop {
             }
         })
         .detach();
+        let (tray_tx, tray_rx) = async_channel::unbounded();
+        taskbar::set_tray_sender(tray_tx);
+        cx.spawn_in(window, async move |weak, cx| {
+            let _ = weak.update_in(cx, |this, w, cx| {
+                this.sync_taskbar_and_tray(w, cx);
+            });
+            while let Ok(cmd) = tray_rx.recv().await {
+                if weak
+                    .update_in(cx, |this, w, cx| {
+                        this.handle_tray_command(cmd, w, cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |w, cx| {
             weak.update(cx, |this, cx| {
                 if !this.force_close && this.prefs().minimize_to_tray {
-                    this.hide_window_to_tray(w);
+                    this.hide_window_to_tray(w, cx);
                     cx.notify();
                     return false;
                 }

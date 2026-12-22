@@ -2,17 +2,15 @@ use super::*;
 use std::{fs, io::Write};
 
 const MAX_CLIPBOARD_IMAGE_BYTES: usize = 32 * 1024 * 1024;
-/// Official Codex webview uses `KO: () => 5e3` (5,000 chars); we also chip
-/// multi-line pastes (>= 20 lines) so logs and snippets keep the composer clean.
-pub(super) const PASTED_TEXT_MIN_LINES: usize = 20;
-pub(super) const PASTED_TEXT_MIN_CHARS: usize = 5000;
+/// Only convert truly large pastes (>= 32,000 chars) into a file attachment;
+/// ordinary 20-50+ line prompts stay inline in the composer.
+pub(super) const PASTED_TEXT_MIN_CHARS: usize = 32_000;
 
 pub(super) fn should_attach_pasted_text(text: &str) -> bool {
     if text.trim().is_empty() {
         return false;
     }
-    text.lines().count() >= PASTED_TEXT_MIN_LINES
-        || text.chars().count() >= PASTED_TEXT_MIN_CHARS
+    text.chars().count() >= PASTED_TEXT_MIN_CHARS
 }
 
 pub(super) fn pasted_text_file(text: &str) -> anyhow::Result<PathBuf> {
@@ -450,15 +448,13 @@ mod tests {
 
     #[test]
     fn pasted_text_threshold_file_creation_and_input_expansion() {
-        use super::{
-            PASTED_TEXT_MIN_CHARS, PASTED_TEXT_MIN_LINES, save_pasted_text,
-            should_attach_pasted_text,
-        };
+        use super::{PASTED_TEXT_MIN_CHARS, save_pasted_text, should_attach_pasted_text};
         assert!(!should_attach_pasted_text(""));
         assert!(!should_attach_pasted_text("   \n\n  "));
         assert!(!should_attach_pasted_text("short single line"));
-        assert!(!should_attach_pasted_text(&"line\n".repeat(PASTED_TEXT_MIN_LINES - 1)));
-        assert!(should_attach_pasted_text(&"line\n".repeat(PASTED_TEXT_MIN_LINES)));
+        assert!(!should_attach_pasted_text(&"line\n".repeat(20)));
+        assert!(!should_attach_pasted_text(&"line\n".repeat(50)));
+        assert!(!should_attach_pasted_text(&"line\n".repeat(200)));
         assert!(!should_attach_pasted_text(&"a".repeat(PASTED_TEXT_MIN_CHARS - 1)));
         assert!(should_attach_pasted_text(&"a".repeat(PASTED_TEXT_MIN_CHARS)));
 
@@ -478,7 +474,7 @@ mod tests {
         assert!(stats.1 > 0);
         let draft = Draft {
             text: "Please inspect".into(),
-            files: vec![path_text],
+            files: vec![path_text.clone()],
             ..Draft::default()
         };
         let input = draft.input();
@@ -487,6 +483,12 @@ mod tests {
         assert!(text.contains("log line 1"));
         assert!(text.contains("log line 25"));
         assert!(text.contains("Referenced local file:"));
+        let (clean, blocks) = crate::model::parse_pasted_text_blocks(text);
+        assert_eq!(clean, "Please inspect");
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].path, path_text);
+        assert_eq!(blocks[0].body, body);
+        assert!(!blocks[0].truncated);
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();
     }

@@ -1,11 +1,8 @@
-//! Minimalist taskbar overlay badges (`ITaskbarList3`) and optional system tray (`Shell_NotifyIconW`).
+//! Minimalist taskbar overlay badges (`ITaskbarList3`), native Windows toast
+//! notifications (`NIF_INFO`), and system tray (`Shell_NotifyIconW`).
 //! Direct Win32 COM / USER32 / SHELL32 FFI with zero extra crates.
 
-use std::time::{Duration, Instant};
-
 pub(super) const OVERLAY_SIZE: usize = 16;
-pub(super) const WORKING_FRAMES: usize = 8;
-pub(super) const WORKING_FRAME_INTERVAL: Duration = Duration::from_millis(200);
 
 const OUTLINE_RGB: [u8; 3] = [0x14, 0x14, 0x16];
 const WORKING_RGB: [u8; 3] = [0xD4, 0xD4, 0xD8];
@@ -45,11 +42,38 @@ impl TaskbarState {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum TrayCommand {
     Open,
+    OpenChat(String),
     NewChat,
     Exit,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct TrayChatItem {
+    pub key: String,
+    pub title: String,
+    pub subtitle: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct TrayMenuState {
+    pub unread: Vec<TrayChatItem>,
+    pub recent: Vec<TrayChatItem>,
+}
+
+fn format_menu_label(item: &TrayChatItem) -> String {
+    let title = item.title.trim();
+    let title = if title.is_empty() { "Чат" } else { title };
+    let title: String = title.chars().take(48).collect();
+    let sub = item.subtitle.trim();
+    if sub.is_empty() {
+        title
+    } else {
+        let sub: String = sub.chars().take(28).collect();
+        format!("{title} — {sub}")
+    }
 }
 
 fn clamp01(v: f32) -> f32 {
@@ -100,17 +124,17 @@ fn arc_distance(px: f32, py: f32, radius: f32, center_angle: f32, half_span: f32
     }
 }
 
-/// Renders a crisp 4x4 supersampled 16x16 RGBA overlay badge with a subtle `#141416` outline
-/// so it remains readable on both dark and light Windows taskbars.
-pub(super) fn render_overlay_rgba(state: TaskbarState, frame: usize) -> [u8; OVERLAY_SIZE * OVERLAY_SIZE * 4] {
+/// Renders a crisp static 4x4 supersampled 16x16 RGBA overlay badge with a subtle
+/// `#141416` outline so it remains readable on both dark and light Windows taskbars
+/// without spamming `SetOverlayIcon` on the main thread.
+pub(super) fn render_overlay_rgba(state: TaskbarState, _frame: usize) -> [u8; OVERLAY_SIZE * OVERLAY_SIZE * 4] {
     let mut out = [0u8; OVERLAY_SIZE * OVERLAY_SIZE * 4];
     if state == TaskbarState::Idle {
         return out;
     }
     let samples = 4usize;
     let inv = 1.0 / (samples * samples) as f32;
-    let spin = ((frame % WORKING_FRAMES) as f32 / WORKING_FRAMES as f32) * std::f32::consts::TAU;
-    let half_span = 120.0_f32.to_radians(); // 240° open loading arc
+    let half_span = 125.0_f32.to_radians();
 
     for y in 0..OVERLAY_SIZE {
         for x in 0..OVERLAY_SIZE {
@@ -123,7 +147,7 @@ pub(super) fn render_overlay_rgba(state: TaskbarState, frame: usize) -> [u8; OVE
                     match state {
                         TaskbarState::Idle => {}
                         TaskbarState::Working => {
-                            let d = arc_distance(fx, fy, 5.2, spin, half_span);
+                            let d = arc_distance(fx, fy, 5.2, -std::f32::consts::FRAC_PI_4, half_span);
                             if d <= 2.25 {
                                 blend_over(&mut p, OUTLINE_RGB, 0.92);
                             }
@@ -207,9 +231,11 @@ mod platform {
     const WM_NULL: u32 = 0x0000;
     const WM_APP: u32 = 0x8000;
     const WM_TRAY: u32 = WM_APP + 42;
+    const WM_LBUTTONUP: usize = 0x0202;
     const WM_LBUTTONDBLCLK: usize = 0x0203;
     const WM_RBUTTONUP: usize = 0x0205;
     const WM_CONTEXTMENU: usize = 0x007B;
+    const NIN_BALLOONUSERCLICK: usize = 0x0405;
 
     const NIM_ADD: u32 = 0x0000_0000;
     const NIM_MODIFY: u32 = 0x0000_0001;
@@ -217,10 +243,18 @@ mod platform {
     const NIF_MESSAGE: u32 = 0x0000_0001;
     const NIF_ICON: u32 = 0x0000_0002;
     const NIF_TIP: u32 = 0x0000_0004;
+    const NIF_INFO: u32 = 0x0000_0010;
+    const NIIF_INFO: u32 = 0x0000_0001;
+    const NIIF_USER: u32 = 0x0000_0004;
+    const NIIF_NOSOUND: u32 = 0x0000_0010;
+    const NIIF_LARGE_ICON: u32 = 0x0000_0020;
 
     const MF_STRING: u32 = 0x0000_0000;
+    const MF_GRAYED: u32 = 0x0000_0001;
+    const MF_DISABLED: u32 = 0x0000_0002;
     const MF_SEPARATOR: u32 = 0x0000_0800;
     const TPM_RIGHTBUTTON: u32 = 0x0002;
+    const TPM_BOTTOMALIGN: u32 = 0x0020;
     const TPM_RETURNCMD: u32 = 0x0100;
     const TPM_NONOTIFY: u32 = 0x0080;
 
@@ -233,6 +267,7 @@ mod platform {
     const CMD_OPEN: usize = 1001;
     const CMD_NEW_CHAT: usize = 1002;
     const CMD_EXIT: usize = 1003;
+    const CMD_CHAT_BASE: usize = 2000;
 
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -434,6 +469,13 @@ mod platform {
         }
     }
 
+    fn copy_utf16_fixed<const N: usize>(dst: &mut [u16; N], text: &str) {
+        dst.fill(0);
+        for (i, ch) in text.encode_utf16().take(N.saturating_sub(1)).enumerate() {
+            dst[i] = ch;
+        }
+    }
+
     fn create_hicon_from_rgba(rgba: &[u8; OVERLAY_SIZE * OVERLAY_SIZE * 4]) -> Option<isize> {
         let bgra = rgba_to_bgra_topdown(rgba);
         unsafe {
@@ -511,7 +553,40 @@ mod platform {
         Q.get_or_init(Default::default)
     }
 
+    fn tray_sender() -> &'static Mutex<Option<async_channel::Sender<TrayCommand>>> {
+        static TX: OnceLock<Mutex<Option<async_channel::Sender<TrayCommand>>>> = OnceLock::new();
+        TX.get_or_init(Default::default)
+    }
+
+    fn tray_menu_state() -> &'static Mutex<TrayMenuState> {
+        static M: OnceLock<Mutex<TrayMenuState>> = OnceLock::new();
+        M.get_or_init(Default::default)
+    }
+
+    fn tray_toast_key() -> &'static Mutex<Option<String>> {
+        static K: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+        K.get_or_init(Default::default)
+    }
+
+    pub(super) fn set_tray_sender(tx: async_channel::Sender<TrayCommand>) {
+        if let Ok(mut slot) = tray_sender().lock() {
+            *slot = Some(tx);
+        }
+    }
+
+    pub(super) fn set_tray_menu_state(state: TrayMenuState) {
+        if let Ok(mut slot) = tray_menu_state().lock() {
+            *slot = state;
+        }
+    }
+
     fn push_tray_cmd(cmd: TrayCommand) {
+        if let Ok(guard) = tray_sender().lock()
+            && let Some(tx) = guard.as_ref()
+            && tx.try_send(cmd.clone()).is_ok()
+        {
+            return;
+        }
         if let Ok(mut q) = tray_queue().lock() {
             q.push_back(cmd);
         }
@@ -525,16 +600,66 @@ mod platform {
     }
 
     unsafe fn show_tray_menu(hwnd: isize) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static MENU_OPEN: AtomicBool = AtomicBool::new(false);
+        if MENU_OPEN
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        struct ResetGuard(&'static AtomicBool);
+        impl Drop for ResetGuard {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _guard = ResetGuard(&MENU_OPEN);
+
         let menu = unsafe { CreatePopupMenu() };
         if menu == 0 {
             return;
         }
-        let open_s = wide_z("Открыть");
-        let new_s = wide_z("Новый чат");
-        let exit_s = wide_z("Выход");
+        let snapshot = tray_menu_state()
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_default();
+        let mut chat_keys: Vec<String> = Vec::new();
         unsafe {
-            AppendMenuW(menu, MF_STRING, CMD_OPEN, open_s.as_ptr());
+            let mut has_chats = false;
+            if !snapshot.unread.is_empty() {
+                has_chats = true;
+                let hdr = wide_z("Непрочитанные");
+                AppendMenuW(menu, MF_STRING | MF_GRAYED | MF_DISABLED, 0, hdr.as_ptr());
+                for item in snapshot.unread.iter().take(6) {
+                    let id = CMD_CHAT_BASE + chat_keys.len();
+                    chat_keys.push(item.key.clone());
+                    let text = wide_z(&format_menu_label(item));
+                    AppendMenuW(menu, MF_STRING, id, text.as_ptr());
+                }
+            }
+            if !snapshot.recent.is_empty() {
+                if has_chats {
+                    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+                }
+                has_chats = true;
+                let hdr = wide_z("Недавние");
+                AppendMenuW(menu, MF_STRING | MF_GRAYED | MF_DISABLED, 0, hdr.as_ptr());
+                for item in snapshot.recent.iter().take(6) {
+                    let id = CMD_CHAT_BASE + chat_keys.len();
+                    chat_keys.push(item.key.clone());
+                    let text = wide_z(&format_menu_label(item));
+                    AppendMenuW(menu, MF_STRING, id, text.as_ptr());
+                }
+            }
+            if has_chats {
+                AppendMenuW(menu, MF_SEPARATOR, 0, null());
+            }
+            let new_s = wide_z("Новый чат");
+            let open_s = wide_z("Открыть");
+            let exit_s = wide_z("Выход");
             AppendMenuW(menu, MF_STRING, CMD_NEW_CHAT, new_s.as_ptr());
+            AppendMenuW(menu, MF_STRING, CMD_OPEN, open_s.as_ptr());
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
             AppendMenuW(menu, MF_STRING, CMD_EXIT, exit_s.as_ptr());
             let mut pt = Point { x: 0, y: 0 };
@@ -542,7 +667,7 @@ mod platform {
             let _ = SetForegroundWindow(hwnd);
             let cmd = TrackPopupMenu(
                 menu,
-                TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD,
+                TPM_RIGHTBUTTON | TPM_NONOTIFY | TPM_RETURNCMD | TPM_BOTTOMALIGN,
                 pt.x,
                 pt.y,
                 0,
@@ -555,6 +680,9 @@ mod platform {
                 CMD_OPEN => push_tray_cmd(TrayCommand::Open),
                 CMD_NEW_CHAT => push_tray_cmd(TrayCommand::NewChat),
                 CMD_EXIT => push_tray_cmd(TrayCommand::Exit),
+                id if id >= CMD_CHAT_BASE && (id - CMD_CHAT_BASE) < chat_keys.len() => {
+                    push_tray_cmd(TrayCommand::OpenChat(chat_keys[id - CMD_CHAT_BASE].clone()));
+                }
                 _ => {}
             }
         }
@@ -568,12 +696,21 @@ mod platform {
     ) -> isize {
         if msg == WM_TRAY {
             let event = (lparam & 0xffff) as usize;
-            if event == WM_LBUTTONDBLCLK {
+            if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
                 push_tray_cmd(TrayCommand::Open);
                 return 0;
             }
             if event == WM_RBUTTONUP || event == WM_CONTEXTMENU {
                 unsafe { show_tray_menu(hwnd) };
+                return 0;
+            }
+            if event == NIN_BALLOONUSERCLICK {
+                let target = tray_toast_key().lock().ok().and_then(|mut k| k.take());
+                if let Some(key) = target {
+                    push_tray_cmd(TrayCommand::OpenChat(key));
+                } else {
+                    push_tray_cmd(TrayCommand::Open);
+                }
                 return 0;
             }
         }
@@ -583,11 +720,11 @@ mod platform {
     pub(super) struct WinTaskbar {
         taskbar: *mut c_void,
         init_failed: bool,
-        icons_working: [isize; WORKING_FRAMES],
+        icon_working: isize,
         icon_attention: isize,
         icon_failed: isize,
         icon_completed: isize,
-        applied: Option<(isize, TaskbarState, usize)>,
+        applied: Option<(isize, TaskbarState)>,
         tray_hwnd: isize,
         tray_icon: isize,
         tray_added: bool,
@@ -601,7 +738,7 @@ mod platform {
             Self {
                 taskbar: null_mut(),
                 init_failed: false,
-                icons_working: [0; WORKING_FRAMES],
+                icon_working: 0,
                 icon_attention: 0,
                 icon_failed: 0,
                 icon_completed: 0,
@@ -651,16 +788,15 @@ mod platform {
             }
         }
 
-        fn icon_for(&mut self, state: TaskbarState, frame: usize) -> isize {
+        fn icon_for(&mut self, state: TaskbarState) -> isize {
             match state {
                 TaskbarState::Idle => 0,
                 TaskbarState::Working => {
-                    let idx = frame % WORKING_FRAMES;
-                    if self.icons_working[idx] == 0 {
-                        let rgba = render_overlay_rgba(state, idx);
-                        self.icons_working[idx] = create_hicon_from_rgba(&rgba).unwrap_or(0);
+                    if self.icon_working == 0 {
+                        let rgba = render_overlay_rgba(state, 0);
+                        self.icon_working = create_hicon_from_rgba(&rgba).unwrap_or(0);
                     }
-                    self.icons_working[idx]
+                    self.icon_working
                 }
                 TaskbarState::NeedsAttention => {
                     if self.icon_attention == 0 {
@@ -686,15 +822,15 @@ mod platform {
             }
         }
 
-        pub(super) fn set_overlay(&mut self, hwnd: isize, state: TaskbarState, frame: usize) {
-            let key = (hwnd, state, if state == TaskbarState::Working { frame % WORKING_FRAMES } else { 0 });
+        pub(super) fn set_overlay(&mut self, hwnd: isize, state: TaskbarState) {
+            let key = (hwnd, state);
             if self.applied == Some(key) {
                 return;
             }
             if !self.ensure_taskbar() {
                 return;
             }
-            let hicon = self.icon_for(state, key.2);
+            let hicon = self.icon_for(state);
             let desc = wide_z(state.description());
             let desc_ptr = if state == TaskbarState::Idle {
                 null()
@@ -837,6 +973,46 @@ mod platform {
             self.was_minimized = false;
         }
 
+        pub(super) fn show_toast(
+            &mut self,
+            title: &str,
+            body: &str,
+            thread_key: Option<String>,
+            state: TaskbarState,
+        ) {
+            if !self.ensure_tray_window() {
+                return;
+            }
+            if self.tray_icon == 0 {
+                self.tray_icon = load_tray_app_icon().unwrap_or(0);
+            }
+            if !self.tray_added {
+                let data = self.notify_data(NIF_MESSAGE | NIF_ICON | NIF_TIP, state);
+                if unsafe { Shell_NotifyIconW(NIM_ADD, &data) } != 0 {
+                    self.tray_added = true;
+                    self.tray_state = state;
+                }
+            }
+            if !self.tray_added {
+                return;
+            }
+            if let Ok(mut slot) = tray_toast_key().lock() {
+                *slot = thread_key;
+            }
+            let mut data = self.notify_data(NIF_INFO, state);
+            copy_utf16_fixed(&mut data.sz_info_title, title);
+            copy_utf16_fixed(&mut data.sz_info, body);
+            if self.tray_icon != 0 {
+                data.h_balloon_icon = self.tray_icon;
+                data.dw_info_flags = NIIF_USER | NIIF_NOSOUND | NIIF_LARGE_ICON;
+            } else {
+                data.dw_info_flags = NIIF_INFO | NIIF_NOSOUND;
+            }
+            unsafe {
+                let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+            }
+        }
+
         pub(super) fn remove_tray(&mut self) {
             if self.tray_added && self.tray_hwnd != 0 {
                 let data = self.notify_data(0, self.tray_state);
@@ -860,13 +1036,8 @@ mod platform {
                     let _ = DestroyIcon(self.tray_icon);
                     self.tray_icon = 0;
                 }
-                for icon in &mut self.icons_working {
-                    if *icon != 0 {
-                        let _ = DestroyIcon(*icon);
-                        *icon = 0;
-                    }
-                }
                 for icon in [
+                    &mut self.icon_working,
                     &mut self.icon_attention,
                     &mut self.icon_failed,
                     &mut self.icon_completed,
@@ -893,31 +1064,28 @@ mod platform {
     #[derive(Default)]
     pub(super) struct WinTaskbar;
     impl WinTaskbar {
-        pub(super) fn set_overlay(&mut self, _: isize, _: TaskbarState, _: usize) {}
+        pub(super) fn set_overlay(&mut self, _: isize, _: TaskbarState) {}
         pub(super) fn sync_tray(&mut self, _: isize, _: bool, _: TaskbarState) {}
         pub(super) fn hide_to_tray(&mut self, _: isize) {}
         pub(super) fn restore_window(&mut self, _: isize) {}
+        pub(super) fn show_toast(&mut self, _: &str, _: &str, _: Option<String>, _: TaskbarState) {}
         pub(super) fn remove_tray(&mut self) {}
     }
+    pub(super) fn set_tray_sender(_: async_channel::Sender<TrayCommand>) {}
+    pub(super) fn set_tray_menu_state(_: TrayMenuState) {}
     pub(super) fn drain_tray_cmds() -> Vec<TrayCommand> {
         Vec::new()
     }
 }
 
-pub(super) struct Controller {
-    inner: platform::WinTaskbar,
-    frame: usize,
-    last_frame_at: Option<Instant>,
+pub(super) fn set_tray_sender(tx: async_channel::Sender<TrayCommand>) {
+    platform::set_tray_sender(tx);
 }
 
-impl Default for Controller {
-    fn default() -> Self {
-        Self {
-            inner: platform::WinTaskbar::default(),
-            frame: 0,
-            last_frame_at: None,
-        }
-    }
+#[derive(Default)]
+pub(super) struct Controller {
+    inner: platform::WinTaskbar,
+    last_menu: Option<TrayMenuState>,
 }
 
 impl Controller {
@@ -927,20 +1095,25 @@ impl Controller {
         state: TaskbarState,
         tray_enabled: bool,
     ) {
-        if state == TaskbarState::Working {
-            let advance = self
-                .last_frame_at
-                .is_none_or(|t| t.elapsed() >= WORKING_FRAME_INTERVAL);
-            if advance {
-                self.frame = (self.frame + 1) % WORKING_FRAMES;
-                self.last_frame_at = Some(Instant::now());
-            }
-        } else {
-            self.frame = 0;
-            self.last_frame_at = None;
-        }
-        self.inner.set_overlay(hwnd, state, self.frame);
+        self.inner.set_overlay(hwnd, state);
         self.inner.sync_tray(hwnd, tray_enabled, state);
+    }
+
+    pub(super) fn set_menu_state(&mut self, menu: TrayMenuState) {
+        if self.last_menu.as_ref() != Some(&menu) {
+            platform::set_tray_menu_state(menu.clone());
+            self.last_menu = Some(menu);
+        }
+    }
+
+    pub(super) fn show_toast(
+        &mut self,
+        title: &str,
+        body: &str,
+        thread_key: Option<String>,
+        state: TaskbarState,
+    ) {
+        self.inner.show_toast(title, body, thread_key, state);
     }
 
     pub(super) fn hide_to_tray(&mut self, hwnd: isize) {
@@ -989,7 +1162,7 @@ mod tests {
         let working_0 = render_overlay_rgba(TaskbarState::Working, 0);
         let working_2 = render_overlay_rgba(TaskbarState::Working, 2);
         assert!(count_opaque(&working_0) > 20);
-        assert_ne!(working_0, working_2, "working arc must rotate between frames");
+        assert_eq!(working_0, working_2, "working badge must be static");
         assert!(has_color_near(&working_0, WORKING_RGB, 24));
         assert!(has_color_near(&working_0, OUTLINE_RGB, 24));
 
@@ -1009,5 +1182,17 @@ mod tests {
         assert_eq!(bgra[0], attn[2]);
         assert_eq!(bgra[2], attn[0]);
         assert_eq!(bgra[3], attn[3]);
+    }
+
+    #[test]
+    fn tray_menu_label_formats_title_and_project_subtitle() {
+        let with_sub = TrayChatItem {
+            key: "t1".into(),
+            title: "Полировка UI".into(),
+            subtitle: "CodexRust".into(),
+        };
+        assert_eq!(format_menu_label(&with_sub), "Полировка UI — CodexRust");
+        let empty = TrayChatItem::default();
+        assert_eq!(format_menu_label(&empty), "Чат");
     }
 }

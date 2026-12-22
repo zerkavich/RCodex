@@ -29,6 +29,9 @@ impl Start {
         self.pending = false;
         self.original.clear()
     }
+    pub fn is_pending(&self) -> bool {
+        self.pending
+    }
 }
 impl Desktop {
     fn pristine(&self) -> bool {

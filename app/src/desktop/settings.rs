@@ -100,18 +100,14 @@ pub(super) fn toggle(
         .px(px(2.))
         .rounded_full()
         .flex_shrink_0()
-        .bg(rgb(if enabled {
-            if c.bg == 0xffffff { 0x238549 } else { 0x589261 }
-        } else {
-            c.dim
-        }))
+        .bg(rgb(if enabled { c.fg } else { c.dim }))
         .hover(|s| s.opacity(0.88))
         .when(enabled, |s| s.justify_end())
         .child(
             div()
                 .size(px(16.))
                 .rounded_full()
-                .bg(rgb(0xffffff))
+                .bg(rgb(c.bg))
                 .shadow_sm(),
         )
 }
@@ -763,7 +759,7 @@ impl Desktop {
                 content = content.child(choices);
                 let mut colors = record(tr("Accent color"), tr("Color of your messages."), c);
                 let mut dots = row().gap(px(if compact { 4. } else { 9. }));
-                for (i, color) in [0x3b82f6, 0x374a73, 0x225f65, 0x614387, 0x914827, 0x383838]
+                for (i, color) in [0x383838, 0x3b82f6, 0x374a73, 0x225f65, 0x614387, 0x914827]
                     .into_iter()
                     .enumerate()
                 {

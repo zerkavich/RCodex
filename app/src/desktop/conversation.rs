@@ -1218,15 +1218,22 @@ impl Desktop {
         let open = chat.expanded.contains(&id);
         match m.role {
             Role::User => {
+                let (display_txt, pasted_blocks) = crate::model::parse_pasted_text_blocks(&txt);
+                let has_pasted = !pasted_blocks.is_empty();
+                let txt = display_txt;
                 let key = format!("user-expanded/{id}");
                 let motion_key = format!("{}-{key}", src.prefix());
-                let excerpt = revise::excerpt(
-                    &txt,
-                    width * 0.70 - 32.,
-                    14. * z,
-                    self.prefs().fonts.body(),
-                    w,
-                );
+                let excerpt = if txt.is_empty() {
+                    None
+                } else {
+                    revise::excerpt(
+                        &txt,
+                        width * 0.70 - 32.,
+                        14. * z,
+                        self.prefs().fonts.body(),
+                        w,
+                    )
+                };
                 let expanded = chat.expanded.contains(&key)
                     || (src == ChatSource::Main
                         && self.finder.place == Some(find_chat::Where::Chat)
@@ -1236,13 +1243,13 @@ impl Desktop {
                             .active()
                             .is_some_and(|hit| hit.id == m.id));
                 let long = excerpt.is_some();
-                let bubble_bg = if long { c.raised } else { self.prefs().accent };
+                let bubble_bg = c.raised;
                 let bubble_anim = if long && !self.motion.reduced {
                     self.motion.user_bubble_anim(&motion_key)
                 } else {
                     None
                 };
-                let user_fg = if long { c.fg } else { 0xf5faf6 };
+                let user_fg = c.fg;
                 let text_el = if bubble_anim.is_some() {
                     typography::user_message_with_swatches(
                         ("user-text", id_ix),
@@ -1463,28 +1470,137 @@ impl Desktop {
                         .child(chevron),
                     )
                 }
-                inner = inner.items_end().child(
-                    div()
-                        .relative()
-                        .bg(rgb(bubble_bg))
-                        .text_color(rgb(if long { c.fg } else { 0xe8e9ec }))
-                        .px(px(16.))
-                        .pt(px(10.))
-                        .pb(px(10.8))
-                        .rounded(px(20.))
-                        .max_w(px(width * 0.70))
-                        .min_w(px(24.))
-                        .when(long, |s| {
-                            s.child(
-                                canvas(|_, _, _| (), move |b, _, _, _| bubble_bounds.set(Some(b)))
-                                    .absolute()
-                                    .top_0()
-                                    .left_0()
-                                    .size_full(),
-                            )
-                        })
-                        .child(shown),
-                )
+                if has_pasted {
+                    let mut chips = col().gap(px(6.)).mb(px(if txt.is_empty() { 0. } else { 6. })).items_end();
+                    for (pi, blk) in pasted_blocks.iter().enumerate() {
+                        let paste_key = format!("paste/{id}/{pi}");
+                        let paste_open = chat.expanded.contains(&paste_key);
+                        let lines = blk.body.lines().count().max(1);
+                        let bytes = blk.body.len() as u64;
+                        let meta = media::format_pasted_stats(lines, bytes);
+                        let meta_label = if blk.truncated {
+                            format!("{meta} · {}", tr("предпросмотр"))
+                        } else {
+                            meta
+                        };
+                        let preview_body = blk.body.clone();
+                        let mut card = col()
+                            .max_w(px(width * 0.70))
+                            .rounded(px(12.))
+                            .bg(rgb(c.raised))
+                            .border_1()
+                            .border_color(rgb(c.border))
+                            .child(
+                                tile(("pasted-chip", id_ix * 31 + pi), cx, move |t, _, _| {
+                                    let set = &mut t.source_chat_mut(src).expanded;
+                                    if !set.remove(&paste_key) {
+                                        set.insert(paste_key.clone());
+                                    }
+                                })
+                                .gap(px(8.))
+                                .px(px(12.))
+                                .py(px(8.))
+                                .rounded(px(12.))
+                                .hover(move |s| s.bg(rgb(c.hover)))
+                                .child(icon("file-text", 14., c.subtle))
+                                .child(
+                                    col()
+                                        .gap(px(1.))
+                                        .child(
+                                            label(tr("Вставленный текст"))
+                                                .text_size(px(12.5 * z))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(c.fg)),
+                                        )
+                                        .child(
+                                            label(format!("{} · {meta_label}", blk.name))
+                                                .text_size(px(11.5 * z))
+                                                .text_color(rgb(c.muted)),
+                                        ),
+                                )
+                                .child(icon(
+                                    if paste_open {
+                                        "chevron-up"
+                                    } else {
+                                        "chevron-down"
+                                    },
+                                    13.,
+                                    c.muted,
+                                )),
+                            );
+                        if paste_open {
+                            let copy_body = preview_body.clone();
+                            card = card.child(
+                                col()
+                                    .w(px((width * 0.68).min(560.)))
+                                    .border_t_1()
+                                    .border_color(rgb(c.border))
+                                    .child(
+                                        row()
+                                            .px(px(10.))
+                                            .py(px(5.))
+                                            .child(
+                                                label(blk.name.clone())
+                                                    .text_size(px(11.5 * z))
+                                                    .text_color(rgb(c.muted)),
+                                            )
+                                            .child(space())
+                                            .child(
+                                                tile(
+                                                    ("copy-paste", id_ix * 31 + pi),
+                                                    cx,
+                                                    move |_, _, cx| {
+                                                        clipboard(copy_body.clone(), cx)
+                                                    },
+                                                )
+                                                .child(icon("copy", 13., c.muted)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("paste-body", id_ix * 31 + pi))
+                                            .max_h(px(260.))
+                                            .overflow_y_scroll()
+                                            .px(px(10.))
+                                            .pb(px(8.))
+                                            .font_family(self.prefs().fonts.mono())
+                                            .text_size(px(12. * z * self.prefs().fonts.scale()))
+                                            .line_height(px(17. * z * self.prefs().fonts.scale()))
+                                            .text_color(rgb(c.fg))
+                                            .child(preview_body),
+                                    ),
+                            );
+                        }
+                        chips = chips.child(card);
+                    }
+                    inner = inner.items_end().child(chips);
+                }
+                if !txt.is_empty() || !has_pasted {
+                    inner = inner.items_end().child(
+                        div()
+                            .relative()
+                            .bg(rgb(bubble_bg))
+                            .border_1()
+                            .border_color(rgb(c.border))
+                            .text_color(rgb(user_fg))
+                            .px(px(16.))
+                            .pt(px(10.))
+                            .pb(px(10.8))
+                            .rounded(px(20.))
+                            .max_w(px(width * 0.70))
+                            .min_w(px(24.))
+                            .when(long, |s| {
+                                s.child(
+                                    canvas(|_, _, _| (), move |b, _, _, _| bubble_bounds.set(Some(b)))
+                                        .absolute()
+                                        .top_0()
+                                        .left_0()
+                                        .size_full(),
+                                )
+                            })
+                            .child(shown),
+                    );
+                }
             }
             Role::Agent | Role::Plan => {
                 let tx = self.browser.events.clone();
@@ -1618,6 +1734,9 @@ impl Desktop {
                 );
             }
             Role::Tool | Role::Reasoning => {
+                if m.role == Role::Reasoning && m.text.trim().is_empty() {
+                    return inner;
+                }
                 let is_mcp = m.sources.as_ref().is_some_and(|r| r.tool.is_some());
                 let name = if m.role == Role::Reasoning {
                     "brain"

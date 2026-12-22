@@ -370,4 +370,29 @@ mod tests {
 
         let _ = fs::remove_dir_all(&parent);
     }
+
+    #[test]
+    fn drafts_persist_across_restart_for_empty_email_identity() {
+        let parent =
+            Path::new(r"D:\CodexRust\work").join(format!("recovery-restart-{}", uuid::Uuid::new_v4()));
+        let scope = "true|apiKey|||acct-1";
+        let account = format!("{:x}", Sha256::digest(format!("CodexRust/local-draft/1/{scope}")));
+
+        let mut writer = Shelf::read(&parent, account.clone());
+        let mut chat = Chat::new(Default::default());
+        chat.info.cwd = r"D:\Project".into();
+        chat.info.title = "Restart check".into();
+        chat.draft.text = "unsent after restart".into();
+        let draft_id = chat.draft_id.clone();
+        assert!(writer.sync("thread-xyz", &chat, true).unwrap());
+        drop(writer);
+
+        // Simulate a fresh process re-reading the DPAPI shelf for the same scope.
+        let reader = Shelf::read(&parent, account);
+        assert!(reader.warning.is_none());
+        let rec = reader.entries.get(&draft_id).expect("draft survived restart");
+        assert_eq!(rec.thread.as_deref(), Some("thread-xyz"));
+        assert_eq!(rec.draft.text, "unsent after restart");
+        let _ = fs::remove_dir_all(&parent);
+    }
 }

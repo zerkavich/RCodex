@@ -181,11 +181,13 @@ impl Desktop {
         self.alerts.sync(&self.session);
         let foreground = w.is_window_active() && !win_flash::is_minimized(w);
         let mut added = false;
+        let mut should_flash = false;
+        let mut toast_payload: Option<(String, String, String, TaskbarState)> = None;
         while let Some(event) = self.session.alerts.pop() {
             if !event.kind.enabled(&self.prefs().alerts, foreground) {
                 continue;
             }
-            let Some((key, _)) = self.session.chats.iter().find(|(_, c)| event.valid(c)) else {
+            let Some((key, chat)) = self.session.chats.iter().find(|(_, c)| event.valid(c)) else {
                 continue;
             };
             if event.kind.request()
@@ -203,6 +205,57 @@ impl Desktop {
             if event.kind == Kind::Complete && !foreground {
                 self.alerts.completed_badge = true;
             }
+            if matches!(event.kind, Kind::Failed | Kind::Approval | Kind::Question) {
+                should_flash = true;
+            }
+            if !foreground {
+                let raw_title = if !chat.info.title.trim().is_empty() && chat.temporary.is_none() {
+                    chat.info.title.trim().to_owned()
+                } else {
+                    "Codex Rust".to_owned()
+                };
+                let (body, state) = match event.kind {
+                    Kind::Complete => {
+                        let summary = chat
+                            .messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.role == crate::model::Role::Agent && !m.text.trim().is_empty())
+                            .map(|m| {
+                                let clean: String = m
+                                    .text
+                                    .lines()
+                                    .map(str::trim)
+                                    .filter(|l| !l.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                clean.chars().take(160).collect::<String>()
+                            })
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| "Ход завершён.".to_owned());
+                        (summary, TaskbarState::Completed)
+                    }
+                    Kind::Failed => {
+                        let msg = chat
+                            .notice
+                            .as_deref()
+                            .unwrap_or("Произошла ошибка при выполнении хода.")
+                            .chars()
+                            .take(160)
+                            .collect();
+                        (msg, TaskbarState::Failed)
+                    }
+                    Kind::Approval => (
+                        "Требуется подтверждение действия.".to_owned(),
+                        TaskbarState::NeedsAttention,
+                    ),
+                    Kind::Question => (
+                        "Агент задал вопрос — требуется ответ.".to_owned(),
+                        TaskbarState::NeedsAttention,
+                    ),
+                };
+                toast_payload = Some((key.clone(), raw_title, body, state));
+            }
             self.alerts.push(event);
             added = true
         }
@@ -217,9 +270,16 @@ impl Desktop {
                 let prefs = &self.prefs().alerts;
                 (prefs.taskbar, prefs.sound, prefs.sound_file.clone())
             };
-            if taskbar && !foreground && !alerts_suppressed() {
+            if taskbar && should_flash && !foreground && !alerts_suppressed() {
                 win_flash::flash(w, true);
                 self.alerts.flashing = true;
+            }
+            if let Some((thread_key, title, body, toast_state)) = toast_payload
+                && !alerts_suppressed()
+            {
+                self.alerts
+                    .taskbar
+                    .show_toast(&title, &body, Some(thread_key), toast_state);
             }
             if sound {
                 let err = play(&sound_file).err();
@@ -255,12 +315,104 @@ impl Desktop {
         }
         TaskbarState::Idle
     }
-    pub(super) fn hide_window_to_tray(&mut self, w: &Win) {
+    pub(super) fn hide_window_to_tray(&mut self, w: &Win, cx: &App) {
+        if self.prefs().remember_window
+            && let Some(captured) = crate::placement::Placement::capture(w, cx)
+        {
+            self.session.prefs.placement = Some(captured);
+            self.session.save();
+        }
         if let Some(hwnd) = win_flash::hwnd_of(w) {
             self.alerts.taskbar.hide_to_tray(hwnd);
         }
     }
-    fn sync_taskbar_and_tray(&mut self, w: &mut Win, cx: &mut Cx) {
+    fn tray_menu_state(&self) -> taskbar::TrayMenuState {
+        let project_label = |cwd: &str| -> String {
+            Path::new(cwd)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_owned()
+        };
+        let mut unread = Vec::new();
+        let mut seen_unread = std::collections::HashSet::new();
+        for event in &self.alerts.notices {
+            if let Some((key, chat)) = self.session.chats.iter().find(|(_, c)| event.valid(c))
+                && chat.temporary.is_none()
+                && seen_unread.insert(key.clone())
+            {
+                unread.push(taskbar::TrayChatItem {
+                    key: key.clone(),
+                    title: chat.info.title.clone(),
+                    subtitle: project_label(&chat.info.cwd),
+                });
+            }
+        }
+        let mut recent = Vec::new();
+        let mut sorted: Vec<_> = self
+            .session
+            .threads
+            .iter()
+            .filter(|t| !t.archived && !seen_unread.contains(&t.id))
+            .collect();
+        sorted.sort_by_key(|t| std::cmp::Reverse(t.updated));
+        for t in sorted.into_iter().take(6) {
+            recent.push(taskbar::TrayChatItem {
+                key: t.id.clone(),
+                title: t.title.clone(),
+                subtitle: project_label(&t.cwd),
+            });
+        }
+        taskbar::TrayMenuState { unread, recent }
+    }
+    pub(super) fn handle_tray_command(&mut self, cmd: TrayCommand, w: &mut Win, cx: &mut Cx) {
+        if alerts_suppressed() {
+            return;
+        }
+        let Some(hwnd) = win_flash::hwnd_of(w) else {
+            return;
+        };
+        match cmd {
+            TrayCommand::Open => {
+                self.alerts.taskbar.restore_window(hwnd);
+                cx.notify();
+            }
+            TrayCommand::OpenChat(key) => {
+                self.alerts.taskbar.restore_window(hwnd);
+                self.motion.drawer_open = false;
+                if self.session.active != key {
+                    self.switch(key, w, cx);
+                } else {
+                    self.sync_editor(w, cx);
+                }
+                cx.notify();
+            }
+            TrayCommand::NewChat => {
+                self.alerts.taskbar.restore_window(hwnd);
+                self.new_chat(String::new(), w, cx);
+                cx.notify();
+            }
+            TrayCommand::Exit => {
+                if self.git.busy {
+                    self.alerts.taskbar.restore_window(hwnd);
+                    self.session.banner = Some("Wait for Git to finish before closing.".into());
+                    cx.notify();
+                } else if self.files.saving() {
+                    self.alerts.taskbar.restore_window(hwnd);
+                    self.session.banner = Some(
+                        "A file is being saved. Wait for it to finish before closing.".into(),
+                    );
+                    cx.notify();
+                } else {
+                    self.alerts.taskbar.remove_tray();
+                    self.force_close = true;
+                    self.save_before_close(w, cx);
+                    w.remove_window();
+                }
+            }
+        }
+    }
+    pub(super) fn sync_taskbar_and_tray(&mut self, w: &mut Win, cx: &mut Cx) {
         if alerts_suppressed() {
             return;
         }
@@ -274,38 +426,10 @@ impl Desktop {
         }
         let state = self.taskbar_state(foreground);
         let tray_enabled = self.prefs().minimize_to_tray;
+        self.alerts.taskbar.set_menu_state(self.tray_menu_state());
         self.alerts.taskbar.sync(hwnd, state, tray_enabled);
         for cmd in self.alerts.taskbar.drain_commands() {
-            match cmd {
-                TrayCommand::Open => {
-                    self.alerts.taskbar.restore_window(hwnd);
-                    cx.notify();
-                }
-                TrayCommand::NewChat => {
-                    self.alerts.taskbar.restore_window(hwnd);
-                    self.new_chat(String::new(), w, cx);
-                }
-                TrayCommand::Exit => {
-                    if self.git.busy {
-                        self.alerts.taskbar.restore_window(hwnd);
-                        self.session.banner =
-                            Some("Wait for Git to finish before closing.".into());
-                        cx.notify();
-                    } else if self.files.saving() {
-                        self.alerts.taskbar.restore_window(hwnd);
-                        self.session.banner = Some(
-                            "A file is being saved. Wait for it to finish before closing.".into(),
-                        );
-                        cx.notify();
-                    } else {
-                        self.alerts.taskbar.remove_tray();
-                        self.force_close = true;
-                        self.save_before_close(w, cx);
-                        w.remove_window();
-                        return;
-                    }
-                }
-            }
+            self.handle_tray_command(cmd, w, cx);
         }
     }
     pub(super) fn arm_notifications(&mut self, w: &mut Win, cx: &mut Cx) {
@@ -662,17 +786,17 @@ mod tests {
     }
 
     #[test]
-    fn minimize_to_tray_defaults_false_and_round_trips() {
+    fn minimize_to_tray_defaults_true_and_round_trips() {
         let defaults = crate::model::Settings::default();
-        assert!(!defaults.minimize_to_tray);
+        assert!(defaults.minimize_to_tray);
 
         let missing: crate::model::Settings = serde_json::from_str("{}").unwrap();
-        assert!(!missing.minimize_to_tray);
+        assert!(missing.minimize_to_tray);
 
         let mut custom = defaults;
-        custom.minimize_to_tray = true;
+        custom.minimize_to_tray = false;
         let json = serde_json::to_string(&custom).unwrap();
         let restored: crate::model::Settings = serde_json::from_str(&json).unwrap();
-        assert!(restored.minimize_to_tray);
+        assert!(!restored.minimize_to_tray);
     }
 }

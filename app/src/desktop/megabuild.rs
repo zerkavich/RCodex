@@ -40,6 +40,14 @@ fn clamp_hud_pos(x: f32, y: f32, vw: f32, vh: f32, card_w: f32, card_h: f32) -> 
     (x.clamp(8., max_x).round(), y.clamp(8., max_y).round())
 }
 
+fn initial_pinned_pos(saved_pinned: bool, saved_pos: Option<(f32, f32)>) -> Option<(f32, f32)> {
+    if saved_pinned {
+        saved_pos.filter(|(x, y)| x.is_finite() && y.is_finite())
+    } else {
+        None
+    }
+}
+
 impl Hud {
     pub(super) fn new(
         w: &mut Win,
@@ -56,22 +64,9 @@ impl Hud {
         };
         let r = pricing.rates_for(&initial_model).unwrap_or_default();
         let img_rate = pricing.effective_image_rate();
-        let vw = f32::from(w.viewport_size().width);
-        let vh = f32::from(w.viewport_size().height);
-        let pinned_pos = if saved_pinned {
-            saved_pos
-                .filter(|(x, y)| x.is_finite() && y.is_finite())
-                .map(|(x, y)| {
-                    if vw > 32. && vh > 32. {
-                        let cw = (vw - 16.).clamp(236., 296.);
-                        clamp_hud_pos(x, y, vw, vh, cw, 180.)
-                    } else {
-                        (x.max(8.).round(), y.max(8.).round())
-                    }
-                })
-        } else {
-            None
-        };
+        // Keep saved coordinates unclamped until explicit drag/reset so
+        // pre-maximize startup sizes never overwrite the user's saved position.
+        let pinned_pos = initial_pinned_pos(saved_pinned, saved_pos);
         Self {
             reader: HudReader::spawn(transport::codex_home(), || {
                 let proxy = transport::proxy_json("/stats", Duration::from_millis(200))
@@ -1220,5 +1215,19 @@ mod tests {
         assert_eq!(super::clamp_hud_pos(9999.4, -20.0, 1280., 720., 296., 180.), (976., 8.));
         assert_eq!(super::clamp_hud_pos(-50., 2000., 800., 600., 296., 180.), (8., 412.));
         assert_eq!(super::clamp_hud_pos(120., 240., 200., 120., 296., 180.), (8., 8.));
+        // Restoring into a smaller initial viewport must preserve saved coords verbatim.
+        assert_eq!(
+            super::initial_pinned_pos(true, Some((1400., 800.))),
+            Some((1400., 800.))
+        );
+        assert_eq!(
+            super::initial_pinned_pos(true, Some((f32::NAN, 12.))),
+            None
+        );
+        assert_eq!(super::initial_pinned_pos(false, Some((100., 200.))), None);
+        assert_eq!(
+            super::clamp_hud_pos(1400., 800., 900., 600., 296., 180.),
+            (596., 412.)
+        );
     }
 }

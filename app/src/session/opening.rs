@@ -6,11 +6,16 @@ use super::*;
 pub struct Selection {
     revision: u64,
     ready: Option<(Thread, bool)>,
+    locating: Option<u64>,
 }
 impl Selection {
     pub fn cancel(&mut self) {
         self.revision = self.revision.wrapping_add(1);
-        self.ready = None
+        self.ready = None;
+        self.locating = None;
+    }
+    pub fn is_pending(&self) -> bool {
+        self.locating.is_some() || self.ready.is_some()
     }
 }
 impl Session {
@@ -27,6 +32,7 @@ impl Session {
             }
             return;
         }
+        self.selection.locating = Some(self.selection.revision);
         self.ask(Request::Locate{id:id.to_owned(),revision:self.selection.revision,startup},"thread/list",
             json!({"currentAccountOnly":true,"archived":false,"includedThreadIds":[id],"limit":1,"modelProviders":[]}))
     }
@@ -34,6 +40,7 @@ impl Session {
         if self.selection.revision != revision || !self.ready || !self.signed_in {
             return;
         }
+        self.selection.locating = None;
         let row = list(page, "data")
             .iter()
             .find(|r| s(r, "id") == id && r["archived"] != true && r["ephemeral"] != true);

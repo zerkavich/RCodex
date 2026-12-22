@@ -21,6 +21,32 @@ fn workspace(display: &dyn PlatformDisplay) -> Bounds<Pixels> {
 }
 impl Placement {
     pub fn capture(window: &Window, cx: &App) -> Option<Self> {
+        #[cfg(windows)]
+        let win_maximized = {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            #[link(name = "user32")]
+            unsafe extern "system" {
+                fn IsZoomed(hwnd: isize) -> i32;
+                fn IsWindowVisible(hwnd: isize) -> i32;
+                fn IsIconic(hwnd: isize) -> i32;
+            }
+            if let Ok(handle) = HasWindowHandle::window_handle(window)
+                && let RawWindowHandle::Win32(win32) = handle.as_raw()
+            {
+                let hwnd = win32.hwnd.get();
+                // SAFETY: `hwnd` is a valid top-level HWND owned by `window`.
+                unsafe {
+                    if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+                        return None;
+                    }
+                    Some(IsZoomed(hwnd) != 0)
+                }
+            } else {
+                None
+            }
+        };
+        #[cfg(not(windows))]
+        let win_maximized: Option<bool> = None;
         let display = window.display(cx)?;
         let state = window.window_bounds();
         let rect = state.get_bounds();
@@ -31,7 +57,7 @@ impl Placement {
             y: (rect.origin.y - area.origin.y).into(),
             width: rect.size.width.into(),
             height: rect.size.height.into(),
-            maximized: matches!(state, WindowBounds::Maximized(_)),
+            maximized: win_maximized.unwrap_or_else(|| matches!(state, WindowBounds::Maximized(_))),
         };
         saved.fit(area, true)?;
         Some(saved)

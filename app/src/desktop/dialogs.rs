@@ -131,12 +131,15 @@ impl Desktop {
     }
     pub(super) fn save_before_close(&mut self, w: &Win, cx: &App) {
         self.stop_owned_turns();
+        self.checkpoint();
         self.remember_selection();
-        self.session.prefs.placement = if self.prefs().remember_window {
-            crate::placement::Placement::capture(w, cx)
+        if self.prefs().remember_window {
+            if let Some(captured) = crate::placement::Placement::capture(w, cx) {
+                self.session.prefs.placement = Some(captured);
+            }
         } else {
-            None
-        };
+            self.session.prefs.placement = None;
+        }
         self.session.save()
     }
     pub(super) fn request_close(&mut self, w: &mut Win, cx: &mut Cx) {
