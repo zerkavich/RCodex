@@ -625,6 +625,7 @@ pub struct Desktop {
     hud: megabuild::Hud,
     profile_picker: profile_picker::Picker,
     reasoning_picker: reasoning_picker::Picker,
+    share_menu_anchor: Option<Bounds<Pixels>>,
     composer_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     composer_footer_height: std::rc::Rc<std::cell::Cell<f32>>,
     composer_add_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -666,7 +667,6 @@ pub struct Desktop {
     menu: Option<Menu>,
     menu_xy: (f32, f32),
     target: String,
-    hovered_thread: Option<String>,
     details_source: conversation::ChatSource,
     modal: Option<Modal>,
     panel: Option<Panel>,
@@ -806,6 +806,7 @@ impl Desktop {
             ),
             profile_picker: profile_picker::Picker::new(window, cx),
             reasoning_picker: Default::default(),
+            share_menu_anchor: None,
             composer_bounds: Default::default(),
             composer_footer_height: std::rc::Rc::new(std::cell::Cell::new(118.)),
             composer_add_bounds: Default::default(),
@@ -847,7 +848,6 @@ impl Desktop {
             menu: None,
             menu_xy: (0., 0.),
             target: String::new(),
-            hovered_thread: None,
             details_source: conversation::ChatSource::Main,
             modal: None,
             panel: None,
@@ -918,7 +918,11 @@ impl Desktop {
         .detach();
         let mut last_sync = std::time::Instant::now();
         cx.observe_window_activation(window, move |t, w, cx| {
-            t.arm_notifications(w, cx);
+            if w.is_window_active() {
+                t.dismiss_active_completion(w, cx);
+            } else {
+                t.arm_notifications(w, cx);
+            }
             t.peer_focus(w, cx);
             if w.is_window_active()
                 && t.session.ready
@@ -1016,7 +1020,6 @@ impl Desktop {
                             }
                             this.shelf = Default::default();
                             this.target.clear();
-                            this.hovered_thread = None;
                             this.global_search.reset();
                             this.global_search.rollout_generation += 1;
                             this.global_search.rollouts.clear();
@@ -1738,6 +1741,7 @@ impl Desktop {
         }
     }
     fn changed_thread(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.dismiss_active_completion(w, cx);
         self.start.cancel();
         self.hidden_panel = None;
         self.review.forget_edit();
@@ -1983,8 +1987,9 @@ impl Desktop {
             self.session.switch(key, true);
         }
         if old != self.session.active {
-            self.hovered_thread = None;
             self.changed_thread(w, cx);
+        } else {
+            self.dismiss_active_completion(w, cx);
         }
         self.open_rollout_fallback(w, cx);
     }

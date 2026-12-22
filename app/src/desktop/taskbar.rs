@@ -125,11 +125,18 @@ fn toast_xml(title: &str, body: &str, thread: Option<&str>, logo: Option<&str>) 
         })
         .unwrap_or_default();
     format!(
-        "<toast activationType=\"foreground\" launch=\"{}\"><visual><binding template=\"ToastGeneric\">{image}<text>{}</text><text>{}</text></binding></visual><audio silent=\"true\"/></toast>",
+        "<toast activationType=\"foreground\" duration=\"short\" launch=\"{}\"><visual><binding template=\"ToastGeneric\">{image}<text>{}</text><text>{}</text></binding></visual><audio silent=\"true\"/></toast>",
         xml_escape(thread.unwrap_or("")),
         xml_escape(title),
         xml_escape(body)
     )
+}
+
+fn completion_toast_tag(thread: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    thread.hash(&mut hash);
+    format!("{:016x}", hash.finish())
 }
 
 fn clamp01(v: f32) -> f32 {
@@ -508,6 +515,20 @@ mod platform {
         data3: 0x4e60,
         data4: [0x8b, 0x06, 0x17, 0x60, 0x91, 0x7c, 0x8b, 0x80],
     };
+    const IID_ITOAST_NOTIFICATION2: Guid = Guid {
+        data1: 0x9dfb_9fd1,
+        data2: 0x143a,
+        data3: 0x490e,
+        data4: [0x90, 0xbf, 0xb9, 0xfb, 0xa7, 0x13, 0x2d, 0xe7],
+    };
+    const IID_ITOAST_NOTIFICATION_MANAGER_STATICS2: Guid = Guid {
+        data1: 0x7ab9_3c52,
+        data2: 0x0e48,
+        data3: 0x4750,
+        data4: [0xba, 0x9d, 0x1a, 0x41, 0x13, 0x98, 0x18, 0x47],
+    };
+    const COMPLETION_TOAST_GROUP: &str = "complete";
+
     // TypedEventHandler<Windows.UI.Notifications.ToastNotification, IInspectable>
     const IID_TOAST_ACTIVATED_HANDLER: Guid = Guid {
         data1: 0xab54_de2d,
@@ -1194,7 +1215,72 @@ mod platform {
         url::Url::from_file_path(path).ok().map(|u| u.into())
     }
 
-    fn show_winrt_toast(title: &str, body: &str, thread_key: Option<String>) -> bool {
+    fn tag_completion_toast(api: &CombaseApi, toast: *mut c_void, key: &str) -> bool {
+        type SetString = unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32;
+        unsafe {
+            let tagged = com_qi(toast, &IID_ITOAST_NOTIFICATION2);
+            if tagged.is_null() {
+                return false;
+            }
+            let tag = make_hstring(api, &completion_toast_tag(key));
+            let group = make_hstring(api, COMPLETION_TOAST_GROUP);
+            let vtbl = (*tagged.cast::<ComObject>()).vtbl;
+            // IToastNotification2::SetTag and SetGroup.
+            let set_tag: SetString = std::mem::transmute(*vtbl.add(6));
+            let set_group: SetString = std::mem::transmute(*vtbl.add(8));
+            let ok = !tag.is_null() && !group.is_null()
+                && set_tag(tagged, tag) >= 0 && set_group(tagged, group) >= 0;
+            let _ = (api.delete_str)(tag);
+            let _ = (api.delete_str)(group);
+            com_release(tagged);
+            ok
+        }
+    }
+
+    fn dismiss_winrt_completion(key: &str) {
+        type History = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
+        type Remove = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void, *mut c_void) -> i32;
+        let Some(api) = combase_api() else {
+            return;
+        };
+        unsafe {
+            let hr = (api.ro_init)(RO_INIT_SINGLETHREADED);
+            if hr < 0 && hr != RPC_E_CHANGED_MODE {
+                return;
+            }
+            let class = make_hstring(api, "Windows.UI.Notifications.ToastNotificationManager");
+            let mut manager = null_mut();
+            let mut history = null_mut();
+            if !class.is_null()
+                && (api.get_factory)(class, &IID_ITOAST_NOTIFICATION_MANAGER_STATICS2, &mut manager) >= 0
+                && !manager.is_null()
+            {
+                // IToastNotificationManagerStatics2::History.
+                let get_history: History = std::mem::transmute(*(*manager.cast::<ComObject>()).vtbl.add(6));
+                if get_history(manager, &mut history) >= 0 && !history.is_null() {
+                    let tag = make_hstring(api, &completion_toast_tag(key));
+                    let group = make_hstring(api, COMPLETION_TOAST_GROUP);
+                    let app = make_hstring(api, APP_USER_MODEL_ID);
+                    if !tag.is_null() && !group.is_null() && !app.is_null() {
+                        // IToastNotificationHistory::RemoveGroupedTagWithId.
+                        let remove: Remove = std::mem::transmute(*(*history.cast::<ComObject>()).vtbl.add(8));
+                        let _ = remove(history, tag, group, app);
+                    }
+                    for value in [tag, group, app] {
+                        let _ = (api.delete_str)(value);
+                    }
+                }
+            }
+            com_release(history);
+            com_release(manager);
+            let _ = (api.delete_str)(class);
+            if hr >= 0 {
+                (api.ro_uninit)();
+            }
+        }
+    }
+
+    fn show_winrt_toast(title: &str, body: &str, thread_key: Option<String>, completion: bool) -> bool {
         let Some(api) = combase_api() else {
             return false;
         };
@@ -1293,7 +1379,9 @@ mod platform {
                                     }
                                     let no = notifier.cast::<ComObject>();
                                     let show: ShowToastFn = std::mem::transmute(*(*no).vtbl.add(6));
-                                    if show(notifier, toast) == S_OK {
+                                    let tagged = !completion || thread_key.as_deref()
+                                        .is_none_or(|key| tag_completion_toast(api, toast, key));
+                                    if tagged && show(notifier, toast) == S_OK {
                                         ok = true;
                                     }
                                 }
@@ -1517,8 +1605,8 @@ mod platform {
         M.get_or_init(|| Mutex::new(TrayMenuState::default()))
     }
 
-    fn tray_toast_key() -> &'static Mutex<Option<String>> {
-        static K: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    fn tray_toast_key() -> &'static Mutex<Option<(String, bool)>> {
+        static K: OnceLock<Mutex<Option<(String, bool)>>> = OnceLock::new();
         K.get_or_init(|| Mutex::new(None))
     }
 
@@ -2514,7 +2602,7 @@ mod platform {
                 return 0;
             }
             if event == NIN_BALLOONUSERCLICK {
-                let target = tray_toast_key().lock().ok().and_then(|mut k| k.take());
+                let target = tray_toast_key().lock().ok().and_then(|mut k| k.take().map(|(key, _)| key));
                 if let Some(key) = target {
                     push_tray_cmd(TrayCommand::OpenChat(key));
                 } else {
@@ -2822,6 +2910,19 @@ mod platform {
             self.hidden_to_tray = false;
         }
 
+        pub(super) fn dismiss_completion(&mut self, key: &str) {
+            dismiss_winrt_completion(key);
+            if let Ok(mut slot) = tray_toast_key().lock()
+                && slot.as_ref().is_some_and(|(chat, completion)| *completion && chat == key)
+            {
+                *slot = None;
+                if self.tray_added {
+                    let data = self.notify_data(NIF_INFO, TaskbarState::Completed);
+                    unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+                }
+            }
+        }
+
         pub(super) fn show_toast(
             &mut self,
             title: &str,
@@ -2830,7 +2931,8 @@ mod platform {
             state: TaskbarState,
         ) {
             // Primary: native WinRT Toast notification (shows in Windows 10/11 Notification Center).
-            if show_winrt_toast(title, body, thread_key.clone()) {
+            let completion = state == TaskbarState::Completed;
+            if show_winrt_toast(title, body, thread_key.clone(), completion) {
                 return;
             }
             // Fallback: Shell_NotifyIconW balloon.
@@ -2851,7 +2953,7 @@ mod platform {
                 return;
             }
             if let Ok(mut slot) = tray_toast_key().lock() {
-                *slot = thread_key;
+                *slot = thread_key.map(|key| (key, completion));
             }
             let mut data = self.notify_data(NIF_INFO, state);
             copy_utf16_fixed(&mut data.sz_info_title, title);
@@ -2997,6 +3099,7 @@ mod platform {
         pub(super) fn hide_to_tray(&mut self, _: isize) {}
         pub(super) fn restore_window(&mut self, _: isize) {}
         pub(super) fn show_toast(&mut self, _: &str, _: &str, _: Option<String>, _: TaskbarState) {}
+        pub(super) fn dismiss_completion(&mut self, _: &str) {}
         pub(super) fn remove_tray(&mut self) {}
     }
     pub(super) fn set_tray_sender(_: async_channel::Sender<TrayCommand>) {}
@@ -3037,6 +3140,10 @@ impl Controller {
         state: TaskbarState,
     ) {
         self.inner.show_toast(title, body, thread_key, state);
+    }
+
+    pub(super) fn dismiss_completion(&mut self, key: &str) {
+        self.inner.dismiss_completion(key);
     }
 
     pub(super) fn hide_to_tray(&mut self, hwnd: isize) {
@@ -3139,6 +3246,15 @@ mod tests {
             rgba_to_bgra_topdown(&[200, 100, 50, 128]),
             [25, 50, 100, 128]
         );
+    }
+
+    #[test]
+    fn completion_toasts_use_short_duration_and_distinct_history_keys() {
+        let xml = toast_xml("Chat", "Done", Some("chat-a"), None);
+        assert!(xml.contains("duration=\"short\""));
+        assert!(!xml.contains("scenario="));
+        assert_ne!(completion_toast_tag("chat-a"), completion_toast_tag("chat-b"));
+        assert_eq!(completion_toast_tag("chat-a").len(), 16);
     }
 
     #[test]

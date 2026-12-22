@@ -475,6 +475,15 @@ fn arrow(
         .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
 }
 impl Desktop {
+    fn toggle_inline_edit(&mut self, src: conversation::ChatSource, key: &str, motion: &str) {
+        let expanded = &mut self.source_chat_mut(src).expanded;
+        let was_open = expanded.remove(key);
+        if !was_open {
+            expanded.insert(key.to_owned());
+        }
+        self.motion.toggle_ui_disclosure(motion, was_open);
+    }
+
     pub(super) fn compact_edit_message_in(
         &self,
         src: conversation::ChatSource,
@@ -532,16 +541,7 @@ impl Desktop {
                 tile(
                     ("message-edits", id_ix * 512 + file_idx),
                     cx,
-                    move |t, _, _| {
-                        let set = &mut t.source_chat_mut(src).expanded;
-                        let was_open = set.contains(&toggle_key);
-                        if was_open {
-                            set.remove(&toggle_key);
-                        } else {
-                            set.insert(toggle_key.clone());
-                        }
-                        t.motion.toggle_ui_disclosure(&toggle_motion, was_open);
-                    },
+                    move |t, _, _| t.toggle_inline_edit(src, &toggle_key, &toggle_motion),
                 )
                 .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
                     t.motion.set_hover(hover_cb.clone(), *inside);
@@ -551,7 +551,7 @@ impl Desktop {
                 .h(px(24. * z))
                 .gap(px(7.))
                 .text_color(row_fg)
-                .child(icon("pencil", 14., c.muted))
+                .child(icon("pencil", 14., if h > 0.5 { c.subtle } else { c.muted }))
                 .child(label(action).flex_shrink_0())
                 .child(
                     tile(
@@ -872,6 +872,7 @@ impl Desktop {
 
         let ask_id = open_id.clone();
         let file_open_target = edit.file().to_owned();
+        let file_name_target = file_open_target.clone();
         col()
             .w_full()
             .mt(px(6.))
@@ -899,7 +900,15 @@ impl Desktop {
                         .gap(px(7.))
                         .text_size(px(12.5 * z))
                         .text_color(rgb(c.subtle))
-                        .child(label(name).id("name").hover(move |s| s.text_color(rgb(c.fg)).underline()))
+                        .child(
+                            tile(("inline-diff-filename", id_ix * 512 + file_idx), cx, move |t, w, cx| {
+                                t.open_file_in_panel(&file_name_target, w, cx)
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .min_w_0()
+                            .hover(move |s| s.text_color(rgb(c.fg)).underline())
+                            .child(label(name)),
+                        )
                         .child(stats(edit.added, edit.removed, c))
                         .tooltip(|w, cx| Tooltip::new(tr("View changes")).build(w, cx)),
                     )
@@ -998,7 +1007,14 @@ impl Desktop {
         let row_fg = rgb(tint);
         let add_fg = rgb(c.good);
         let del_fg = rgb(c.bad);
+        let action = |el: Tile| el.invisible().group_hover(group.clone(), |s| s.visible());
         let mut header = row()
+            .id(("edit-header", id_ix))
+            .group(group.clone())
+            .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                t.motion.set_hover(hover_cb.clone(), *inside);
+                cx.notify();
+            }))
             .w_full()
             .h(px(30. * z))
             .gap(px(5.))
@@ -1006,22 +1022,11 @@ impl Desktop {
             .child(
                 tile(("message-edits", id_ix), cx, move |t, w, cx| {
                     if let (Some(k), Some(mk)) = (&header_click_key, &header_motion_key) {
-                        let set = &mut t.source_chat_mut(src).expanded;
-                        let was_open = set.contains(k);
-                        if was_open {
-                            set.remove(k);
-                        } else {
-                            set.insert(k.clone());
-                        }
-                        t.motion.toggle_ui_disclosure(mk, was_open);
+                        t.toggle_inline_edit(src, k, mk);
                     } else {
                         t.inspect_edit(&id, None, w, cx)
                     }
                 })
-                .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
-                    t.motion.set_hover(hover_cb.clone(), *inside);
-                    cx.notify();
-                }))
                 .flex_1()
                 .min_w_0()
                 .h_full()
@@ -1029,7 +1034,7 @@ impl Desktop {
                 .gap(px(7.))
                 .px(px(2.))
                 .text_color(row_fg)
-                .child(icon("pencil", 14., tint))
+                .child(icon("pencil", 14., if h > 0.5 { c.subtle } else { tint }))
                 .child(if count == 1 {
                     let edit = &edits.files[0];
                     let action = tr(if message.running {
@@ -1107,7 +1112,7 @@ impl Desktop {
             let slot = chat.draft_id.clone();
             let item = message.id.clone();
             let undo = !self.changes.reversed.contains(&(slot, item.clone()));
-            header = header.child(arrow(
+            header = header.child(action(arrow(
                 id_ix,
                 0,
                 tr(if undo { "Undo" } else { "Reapply" }),
@@ -1115,10 +1120,10 @@ impl Desktop {
                 c,
                 cx,
                 move |t, w, cx| t.check_edit(&item, undo, w, cx),
-            ))
+            )))
         }
         let ask_focus = focus.clone();
-        header = header.child(arrow(
+        header = header.child(action(arrow(
             id_ix,
             3,
             tr("Спросить про diff"),
@@ -1126,8 +1131,8 @@ impl Desktop {
             c,
             cx,
             move |t, w, cx| t.ask_about_edit(&ask_focus, None, w, cx),
-        ));
-        header = header.child(arrow(
+        )));
+        header = header.child(action(arrow(
             id_ix,
             1,
             tr("View changed files"),
@@ -1135,9 +1140,9 @@ impl Desktop {
             c,
             cx,
             move |t, w, cx| t.inspect_edit(&focus, None, w, cx),
-        ));
+        )));
         if count > 1 {
-            header = header.child(arrow(
+            header = header.child(action(arrow(
                 id_ix,
                 2,
                 tr(if expanded {
@@ -1158,7 +1163,7 @@ impl Desktop {
                         set.insert(key.clone());
                     }
                 },
-            ));
+            )));
         }
         let mut view = col()
             .w(px(width))
@@ -1208,8 +1213,18 @@ impl Desktop {
                 if i > 0 {
                     body = body.child(line(c))
                 }
+                let inline_key = format!("inline-edit/{}/{i}", message.id);
+                let motion_key = src.disclosure_key(&inline_key);
+                let open = chat.expanded.contains(&inline_key);
+                let p = self.motion.ui_disclosure_progress(&motion_key, open);
+                let group = SharedString::from(format!("edit-file-row/{id_ix}/{i}"));
+                let row_key = id_ix * 512 + i;
                 body = body.child(
-                    row().px(px(11.))
+                    tile(("edit-file-row", row_key), cx, move |t, _, _| {
+                        t.toggle_inline_edit(src, &inline_key, &motion_key);
+                    })
+                    .group(group.clone())
+                    .px(px(11.))
                     .gap(px(8.))
                     .w_full()
                     .h(px(36. * z))
@@ -1218,6 +1233,7 @@ impl Desktop {
                         tile(("edit-file", id_ix * 512 + i), cx, move |t, w, cx| {
                             t.open_file_in_panel(&open_target, w, cx)
                         })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .min_w_0()
                         .max_w(px(width * 0.5))
                         .text_size(px(13. * z))
@@ -1244,6 +1260,8 @@ impl Desktop {
                         .flex_shrink_0()
                         .rounded_md()
                         .justify_center()
+                        .invisible()
+                        .group_hover(group.clone(), |s| s.visible())
                         .hover(move |s| s.bg(rgb(c.badge)))
                         .child(icon("git-branch", 12.5, c.muted))
                         .tooltip(|w, cx| Tooltip::new(tr("Показать изменения")).build(w, cx)),
@@ -1257,12 +1275,23 @@ impl Desktop {
                         .flex_shrink_0()
                         .rounded_md()
                         .justify_center()
+                        .invisible()
+                        .group_hover(group.clone(), |s| s.visible())
                         .hover(move |s| s.bg(rgb(c.badge)))
                         .child(icon("message-square", 12.5, c.muted))
                         .tooltip(|w, cx| Tooltip::new(tr("Спросить про diff")).build(w, cx)),
                     )
-                    .child(stats(edit.added, edit.removed, c)),
+                    .child(stats(edit.added, edit.removed, c))
+                    .child(
+                        div()
+                            .when(!open, |s| s.invisible().group_hover(group, |s| s.visible()))
+                            .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., c.subtle)),
+                    ),
                 );
+                if open || p > 0.005 {
+                    let card = self.inline_diff_card_in(src, message, edit, i, index, cx);
+                    body = body.child(self.disclose(card, p));
+                }
             }
             if count > 5 {
                 body = body.child(line(c)).child(

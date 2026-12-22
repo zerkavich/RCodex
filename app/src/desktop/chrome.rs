@@ -280,7 +280,14 @@ impl Desktop {
         .detach();
     }
 
-    pub(super) fn thread_row(&self, t: &Thread, indent: bool, index: usize, cx: &mut Cx) -> Tile {
+    pub(super) fn thread_row(
+        &self,
+        t: &Thread,
+        section: &str,
+        indent: bool,
+        index: usize,
+        cx: &mut Cx,
+    ) -> Tile {
         let c = self.colors();
         let id = t.id.clone();
         let target = id.clone();
@@ -290,7 +297,8 @@ impl Desktop {
         let busy = t.active || chat.is_some_and(Chat::busy);
         let waiting = t.waiting || chat.is_some_and(|c| !c.requests.is_empty());
         let z = self.prefs().zoom;
-        let grp = SharedString::from(format!("history-{}", t.id));
+        let row_key = format!("{}/{section}/{}", section.len(), t.id);
+        let grp = SharedString::from(format!("history/{row_key}"));
         let title = t.title.clone();
         let wt_branch = self.linked_worktree_badge(&t.cwd);
         let hint = SharedString::from(if let Some(ref b) = wt_branch {
@@ -299,30 +307,29 @@ impl Desktop {
             format!("{}\n{}", title, t.cwd)
         });
         let similar = self.repeated_titles.contains(&one_line(&title, 28));
-        let is_hovered = self.hovered_thread.as_deref() == Some(t.id.as_str());
-        let hover_id = t.id.clone();
         let can_manage = !t.id.starts_with('@')
             && !chat.is_some_and(|c| c.temporary.is_some());
         let pinned = self.prefs().pinned.contains(&t.id);
         let pin_id = t.id.clone();
         let archive_id = target;
-        let row_id = SharedString::from(format!("thread/{}", t.id));
-        let pin_el_id = SharedString::from(format!("thread-pin/{}", t.id));
-        let archive_el_id = SharedString::from(format!("thread-archive/{}", t.id));
+        let row_id = SharedString::from(format!("thread/{row_key}"));
+        let pin_el_id = SharedString::from(format!("thread-pin/{row_key}"));
+        let archive_el_id = SharedString::from(format!("thread-archive/{row_key}"));
 
         let displayed = t.clone();
         let mut entry = tile(row_id, cx, move |t, w, cx| {
             t.switch_displayed(displayed.clone(), w, cx)
         })
-        .group(grp)
+        .group(grp.clone())
         .w_full()
         .relative()
+        .overflow_hidden()
         .flex_shrink_0()
         .h(px(30. * z))
         .mb(px(1. * z))
         .rounded(px(10.))
         .pl(px(if indent { 32. } else { 8. }))
-        .pr(px(if is_hovered && can_manage { 5. } else { 11. }))
+        .pr(px(11.))
         .gap(px(5.))
         .when(selected, |s| {
             s.bg(c.chrome_selected()).text_color(rgb(c.fg))
@@ -330,17 +337,6 @@ impl Desktop {
         .when(!selected, |s| {
             s.hover(move |s| s.bg(c.chrome_hover()).text_color(rgb(c.fg)))
         })
-        .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
-            if *inside {
-                if t.hovered_thread.as_deref() != Some(hover_id.as_str()) {
-                    t.hovered_thread = Some(hover_id.clone());
-                    cx.notify();
-                }
-            } else if t.hovered_thread.as_deref() == Some(hover_id.as_str()) {
-                t.hovered_thread = None;
-                cx.notify();
-            }
-        }))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |t, e: &MouseDownEvent, _, cx| {
@@ -360,17 +356,47 @@ impl Desktop {
         if selected {
             entry = self.reveal.attach(entry, &self.side_scroll)
         }
-        if is_hovered && can_manage {
+        if waiting {
+            entry = entry.child(icon("circle-alert", 14., 0xf0b063))
+        } else if busy {
+            entry = entry.child(self.spinner(index, c.subtle))
+        } else if self.session.unread(&t.id) {
+            entry = entry.child(div().size(px(7.)).rounded_full().bg(rgb(self.prefs().accent)))
+        } else if self.prefs().show_times || similar {
+            entry = entry.child(
+                label(short_time(t.updated))
+                    .flex_shrink_0()
+                    .text_size(px(12. * z))
+                    .text_color(rgb(c.muted)),
+            )
+        }
+        if can_manage {
             let pin_tip = if pinned {
                 tr("Открепить")
             } else {
                 tr("Pin chat")
             };
+            let overlay = animation::lerp_rgb(
+                c.top,
+                if self.prefs().light { 0x0d0d0d } else { 0xffffff },
+                if selected { c.chrome_selected().a } else { c.chrome_hover().a },
+            );
             let actions = row()
-                .flex_shrink_0()
-                .items_center()
+                .id("thread-actions")
+                .absolute()
+                .right_0()
+                .top_0()
+                .bottom_0()
+                .invisible()
+                .group_hover(grp, |s| s.visible())
                 .gap(px(2.))
-                .pl(px(4.))
+                .pl(px(12.))
+                .pr(px(5.))
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(Rgba { a: 0., ..overlay }, 0.),
+                    linear_color_stop(overlay, 0.2),
+                ))
                 .child(
                     tile(pin_el_id, cx, move |t, _, _| {
                         if t.session.prefs.pinned.contains(&pin_id) {
@@ -404,19 +430,6 @@ impl Desktop {
                     .tooltip(|w, cx| Tooltip::new(tr("Архивировать")).build(w, cx)),
                 );
             entry = entry.child(actions);
-        } else if waiting {
-            entry = entry.child(icon("circle-alert", 14., 0xf0b063))
-        } else if busy {
-            entry = entry.child(self.spinner(index, c.subtle))
-        } else if self.session.unread(&t.id) {
-            entry = entry.child(div().size(px(7.)).rounded_full().bg(rgb(self.prefs().accent)))
-        } else if self.prefs().show_times || similar {
-            entry = entry.child(
-                label(short_time(t.updated))
-                    .flex_shrink_0()
-                    .text_size(px(12. * z))
-                    .text_color(rgb(c.muted)),
-            )
         }
         entry
     }
@@ -721,14 +734,16 @@ impl Desktop {
             scroll = self.activity_list(scroll, cx);
         } else {
             let mut shown = HashSet::new();
+            let threads = sidebar_threads(&self.session.threads).collect::<Vec<_>>();
             for key in &self.prefs().pinned {
-                if let Some(t) = self.session.threads.iter().find(|t| &t.id == key) {
+                if let Some(&t) = threads.iter().find(|t| &t.id == key)
+                    && shown.insert(t.id.clone())
+                {
                     if ix == 0 {
                         scroll = scroll.child(section(tr("Закреплённые")))
                     }
-                    scroll = scroll.child(self.thread_row(t, false, ix, cx));
+                    scroll = scroll.child(self.thread_row(t, "pinned", false, ix, cx));
                     ix += 1;
-                    shown.insert(t.id.clone());
                 }
             }
             let mut groups: Vec<(String, String, Vec<&Thread>)> = self
@@ -744,7 +759,7 @@ impl Desktop {
                     )
                 })
                 .collect();
-            for t in &self.session.threads {
+            for &t in &threads {
                 if t.section.is_empty() || shown.contains(&t.id) {
                     continue;
                 }
@@ -767,10 +782,9 @@ impl Desktop {
                     scroll = scroll.child(section(tr("Проекты")));
                 }
                 for dir in dirs.iter().take(limit) {
-                    let threads = self
-                        .session
-                        .threads
+                    let items = threads
                         .iter()
+                        .copied()
                         .filter(|t| {
                             t.section.is_empty()
                                 && self.session.projects.root(t).eq_ignore_ascii_case(dir)
@@ -783,7 +797,7 @@ impl Desktop {
                         .get(dir)
                         .cloned()
                         .unwrap_or_else(|| self.session.projects.label(dir));
-                    groups.push((dir.clone(), name, threads))
+                    groups.push((dir.clone(), name, items))
                 }
             }
             for (i, (dir, name, mut items)) in groups.into_iter().enumerate() {
@@ -798,9 +812,7 @@ impl Desktop {
                 let k = dir.clone();
                 let path = dir.clone();
                 let context = dir.clone();
-                for t in &items {
-                    shown.insert(t.id.clone());
-                }
+                items.retain(|t| shown.insert(t.id.clone()));
                 let mut folder = tile(("folder", i), cx, move |t, _, _| {
                     t.motion.disclosure(&k, !t.prefs().collapsed.contains(&k));
                     if !t.session.prefs.collapsed.remove(&k) {
@@ -886,7 +898,7 @@ impl Desktop {
                         self.prefs().limit_project_threads
                     };
                     for t in items.iter().take(lim) {
-                        content = content.child(self.thread_row(t, true, ix, cx));
+                        content = content.child(self.thread_row(t, &group_key, true, ix, cx));
                         ix += 1
                     }
                     if items.len() > self.prefs().limit_project_threads {
@@ -937,17 +949,15 @@ impl Desktop {
                 )
             }
             scroll = scroll.child(section(tr("Недавние")));
-            let mut recent = self
-                .session
-                .threads
-                .iter()
+            let mut recent = threads
+                .into_iter()
                 .filter(|t| !shown.contains(&t.id))
                 .collect::<Vec<_>>();
             self.prefs()
                 .order
                 .sort_chats(&mut recent, self.prefs().newest_first);
             for thread in recent {
-                scroll = scroll.child(self.thread_row(thread, false, ix, cx));
+                scroll = scroll.child(self.thread_row(thread, "recent", false, ix, cx));
                 ix += 1
             }
         }
@@ -1040,5 +1050,34 @@ impl Desktop {
                     .child(self.usage_indicator(c, cx)),
             );
         side
+    }
+}
+
+pub(super) fn sidebar_threads(threads: &[Thread]) -> impl Iterator<Item = &Thread> {
+    let mut ids = HashSet::new();
+    threads.iter().filter(move |t| ids.insert(t.id.as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Thread, sidebar_threads};
+
+    #[test]
+    fn sidebar_keeps_distinct_ids_with_the_same_title_and_deduplicates_rows() {
+        let thread = Thread {
+            id: "first".into(),
+            title: "Same conversation title".into(),
+            ..Default::default()
+        };
+        let threads = [
+            thread.clone(),
+            Thread {
+                section: "Other section".into(),
+                ..thread.clone()
+            },
+            Thread { id: "second".into(), ..thread },
+        ];
+        let ids = sidebar_threads(&threads).map(|t| t.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids, ["first", "second"]);
     }
 }

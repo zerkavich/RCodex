@@ -614,14 +614,20 @@ impl Desktop {
                         ));
                     }
                     if pinned.iter().any(|k| k == "share") {
-                        top = top.child(button(
-                            "share",
-                            "upload",
-                            tr("Copy"),
-                            c,
-                            cx,
-                            |t, _, _| t.popup(Menu::Share),
-                        ));
+                        let bounds = std::rc::Rc::new(std::cell::Cell::new(None));
+                        let anchor = bounds.clone();
+                        top = top.child(
+                            button("share", "upload", tr("Copy"), c, cx, move |t, _, _| {
+                                t.share_menu_anchor = anchor.get();
+                                t.popup(Menu::Share);
+                            })
+                            .relative()
+                            .child(
+                                canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
+                                    .absolute()
+                                    .inset_0(),
+                            ),
+                        );
                     }
                 }
             }

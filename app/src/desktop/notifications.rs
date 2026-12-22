@@ -34,6 +34,14 @@ impl Inbox {
     fn mark_read(&mut self, slot: &str) {
         self.unread.retain(|e| e.slot != slot);
     }
+    fn dismiss_completion(&mut self, slot: &str) {
+        let is_completion = |alert: &Alert| alert.kind == Kind::Complete && alert.slot == slot;
+        let front_removed = self.notices.front().is_some_and(is_completion);
+        self.notices.retain(|alert| !is_completion(alert));
+        if front_removed {
+            self.pause();
+        }
+    }
     fn pause(&mut self) {
         self.timer = self.timer.wrapping_add(1);
         self.armed = false
@@ -444,6 +452,7 @@ impl Desktop {
                 if self.session.active != key {
                     self.switch(key, w, cx);
                 } else {
+                    self.dismiss_active_completion(w, cx);
                     self.sync_editor(w, cx);
                 }
                 cx.notify();
@@ -494,20 +503,31 @@ impl Desktop {
             self.handle_tray_command(cmd, w, cx);
         }
     }
+    pub(super) fn dismiss_active_completion(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.alerts.dismiss_completion(&self.session.chat().draft_id);
+        if !alerts_suppressed() {
+            self.alerts.taskbar.dismiss_completion(&self.session.active);
+        }
+        self.arm_notifications(w, cx);
+        cx.notify();
+    }
+
     pub(super) fn arm_notifications(&mut self, w: &mut Win, cx: &mut Cx) {
         let foreground = w.is_window_active() && !win_flash::is_minimized(w);
-        if !foreground {
+        let completion = self.alerts.notices.front().is_some_and(|n| n.kind == Kind::Complete);
+        if foreground {
+            if self.alerts.flashing && !alerts_suppressed() {
+                win_flash::flash(w, false);
+                self.alerts.flashing = false;
+            }
+            self.alerts.failed_badge = false;
+            self.alerts.completed_badge = false;
+        } else if !completion {
             if self.alerts.armed {
                 self.alerts.pause()
             }
             return;
         }
-        if self.alerts.flashing && !alerts_suppressed() {
-            win_flash::flash(w, false);
-            self.alerts.flashing = false;
-        }
-        self.alerts.failed_badge = false;
-        self.alerts.completed_badge = false;
         if self.alerts.armed || self.alerts.notices.is_empty() {
             return;
         }
@@ -525,7 +545,8 @@ impl Desktop {
                     && account == t.session.account_epoch
                 {
                     t.alerts.pause();
-                    if w.is_window_active() && t.modal.is_none() && t.menu.is_none() {
+                    if completion || (w.is_window_active() && t.modal.is_none() && t.menu.is_none())
+                    {
                         t.alerts.notices.pop_front();
                     }
                     t.arm_notifications(w, cx);
@@ -551,9 +572,10 @@ impl Desktop {
             }
             self.motion.drawer_open = false;
             if self.session.active != key {
-                self.switch(key, w, cx)
+                self.switch(key, w, cx);
             } else {
-                self.sync_editor(w, cx)
+                self.dismiss_active_completion(w, cx);
+                self.sync_editor(w, cx);
             }
         }
         self.arm_notifications(w, cx);
@@ -857,6 +879,31 @@ mod tests {
         assert_eq!(inbox.unread.len(), 1);
         inbox.mark_read("other");
         assert!(inbox.unread.is_empty());
+    }
+
+    #[test]
+    fn viewing_chat_dismisses_only_its_completion_and_invalidates_its_timer() {
+        let mut inbox = Inbox::default();
+        for (slot, kind) in [
+            ("other", Kind::Complete),
+            ("request", Kind::Approval),
+            ("here", Kind::Complete),
+        ] {
+            inbox.push(Alert {
+                slot: slot.into(),
+                kind,
+                token: "turn".into(),
+            });
+        }
+        inbox.armed = true;
+        let timer = inbox.timer;
+        inbox.dismiss_completion("request");
+        assert_eq!(inbox.timer, timer);
+        inbox.dismiss_completion("here");
+        assert_ne!(inbox.timer, timer);
+        assert!(!inbox.armed);
+        let remaining = inbox.notices.iter().map(|n| n.slot.as_str()).collect::<Vec<_>>();
+        assert_eq!(remaining, ["request", "other"]);
     }
 
     #[test]

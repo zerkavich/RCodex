@@ -18,6 +18,17 @@ pub(super) fn menu_width(menu: Menu) -> f32 {
     }
 }
 
+fn share_menu_position(
+    anchor: Bounds<Pixels>,
+    menu_w: f32,
+    width: f32,
+    height: f32,
+) -> (f32, f32) {
+    let x = (f32::from(anchor.right()) - menu_w).clamp(6., (width - menu_w - 6.).max(6.));
+    let y = (f32::from(anchor.bottom()) + 4.).clamp(6., (height - 46.).max(6.));
+    (x, y)
+}
+
 pub(super) fn access_icon(access: &Access) -> &'static str {
     match access {
         Access::ReadOnly => "eye",
@@ -1238,6 +1249,8 @@ impl Desktop {
                     } else {
                         tr("Закрепить в шапке")
                     };
+                    let bounds = Rc::new(std::cell::Cell::new(None));
+                    let anchor = bounds.clone();
                     let row_el = row()
                         .w_full()
                         .h(px(32.))
@@ -1265,7 +1278,10 @@ impl Desktop {
                                     "review" => t.open_panel(Panel::Review, w, cx),
                                     "terminal" => t.open_panel(Panel::Terminal, w, cx),
                                     "browser" => t.open_panel(Panel::Browser, w, cx),
-                                    "share" => t.popup(Menu::Share),
+                                    "share" => {
+                                        t.share_menu_anchor = anchor.get();
+                                        t.popup(Menu::Share)
+                                    }
                                     _ => {}
                                 }
                             })
@@ -1275,6 +1291,13 @@ impl Desktop {
                             .px(px(7.))
                             .gap(px(9.))
                             .rounded(px(6.))
+                            .when(*key == "share", |s| {
+                                s.relative().child(
+                                    canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
+                                        .absolute()
+                                        .inset_0(),
+                                )
+                            })
                             .when(!enabled, |s| s.opacity(0.45))
                             .hover(move |s| s.bg(rgb(c.pop_hover)))
                             .child(icon(sym, 15., c.subtle))
@@ -2261,7 +2284,13 @@ impl Desktop {
                     .stop(t.session.active.clone()));
             }
         }
-        let max_h = if let Some(anchor) = add.or_else(|| {
+        let share_position = (menu == Menu::Share)
+            .then_some(self.share_menu_anchor)
+            .flatten()
+            .map(|anchor| share_menu_position(anchor, menu_w, width, height));
+        let max_h = if let Some((_, top)) = share_position {
+            total.min((height - top - 6.).max(0.))
+        } else if let Some(anchor) = add.or_else(|| {
             matches!(menu, Menu::ComposerAccess | Menu::ConfirmFull)
                 .then(|| self.composer_access_bounds.get())
                 .flatten()
@@ -2277,8 +2306,15 @@ impl Desktop {
         } else {
             (y - max_h - 10.).max(6.)
         };
+        let dy = if share_position.is_some() {
+            0.
+        } else if y < self.menu_xy.1 {
+            5.
+        } else {
+            -5.
+        };
+        let (x, y) = share_position.unwrap_or((x, y));
         let enter = self.motion.menu_opacity;
-        let dy = if y < self.menu_xy.1 { 5. } else { -5. };
         let is_add = menu == Menu::Add;
         let light = self.prefs().light;
         let add_bg = if light { 0xffffff } else { 0x2e2d2e };
@@ -2319,6 +2355,7 @@ impl Desktop {
                     return;
                 }
                 let trigger = match menu {
+                    Menu::Share => t.share_menu_anchor,
                     Menu::Add => t.composer_add_bounds.get(),
                     Menu::ComposerAccess | Menu::ConfirmFull => t.composer_access_bounds.get(),
                     _ => None,
@@ -2376,5 +2413,19 @@ impl Desktop {
                 .children(children);
         }
         popup
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Bounds, point, px, share_menu_position, size};
+
+    #[test]
+    fn share_menu_aligns_to_button_and_clamps_to_window() {
+        let anchor = Bounds::new(point(px(290.), px(12.)), size(px(28.), px(28.)));
+        assert_eq!(share_menu_position(anchor, 242., 460., 400.), (76., 44.));
+        assert_eq!(share_menu_position(anchor, 242., 300., 80.), (52., 34.));
+        let left = Bounds::new(point(px(8.), px(12.)), size(px(28.), px(28.)));
+        assert_eq!(share_menu_position(left, 242., 460., 400.), (6., 44.));
     }
 }

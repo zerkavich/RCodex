@@ -1102,7 +1102,9 @@ impl Render for Desktop {
                     .h_full()
                     .flex_shrink_0()
                     .overflow_hidden()
-                    .child(self.sidebar(sidebar_width, cx).absolute().right_0().top_0()),
+                    .when(drawer <= 0.001, |s| {
+                        s.child(self.sidebar(sidebar_width, cx).absolute().right_0().top_0())
+                    }),
             )
         }
         if middle > 0.01 {

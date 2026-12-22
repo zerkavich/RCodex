@@ -620,6 +620,7 @@ impl Desktop {
                 c.muted
             };
             let name = SharedString::from(format!("{}-command-{i}", src.prefix()));
+            let hover_group = name.clone();
             let hover_cb = name.clone();
             let h = self.motion.hover_progress(&name);
             let chev_opacity = if open { 1. } else { h };
@@ -631,6 +632,7 @@ impl Desktop {
                     t.motion.set_hover(hover_cb.clone(), *inside);
                     cx.notify();
                 }))
+                .group(hover_group.clone())
                 .w_full()
                 .h(px(24. * z))
                 .gap(px(10.))
@@ -691,7 +693,8 @@ impl Desktop {
                         .size(px(21.))
                         .rounded(px(5.))
                         .justify_center()
-                        .opacity(h)
+                        .invisible()
+                        .group_hover(hover_group.clone(), |s| s.visible())
                         .hover(move |s| s.bg(rgb(c.raised)))
                         .child(icon("arrow-up-right", 14., tint))
                         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),

@@ -122,7 +122,7 @@ impl Desktop {
         let z = self.prefs().zoom;
         let today = chrono::Local::now().date_naive();
         let mut groups: [Vec<&Thread>; 7] = Default::default();
-        for thread in &self.session.threads {
+        for thread in super::chrome::sidebar_threads(&self.session.threads) {
             let group = if self.prefs().activity_priority
                 && (self.session.priority(thread) || self.attention.held.contains(&thread.id))
             {
@@ -179,8 +179,9 @@ impl Desktop {
                     .text_size(px(13.)),
                 )
             }
+            let section = format!("activity/{g}");
             for thread in items {
-                scroll = scroll.child(self.thread_row(thread, false, i, cx));
+                scroll = scroll.child(self.thread_row(thread, &section, false, i, cx));
                 i += 1
             }
         }
