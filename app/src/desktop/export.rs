@@ -25,22 +25,21 @@ fn save_markdown(mut path: PathBuf, text: &str) -> io::Result<PathBuf> {
 }
 impl Desktop {
     pub(super) fn notify_success(&mut self, text: impl Into<String>, cx: &mut Cx) {
-        self.toast_seq += 1;
-        let id = self.toast_seq;
-        self.toast = Some((id, text.into()));
+        self.toast = Some(text.into());
+        self.toast_shown_since = None;
         cx.notify();
-        cx.spawn(async move |weak, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(2600))
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                if this.toast_seq == id {
-                    this.toast = None;
-                    cx.notify()
-                }
-            });
-        })
-        .detach()
+    }
+
+    pub(super) fn update_success_toast(&mut self, visible: bool, cx: &mut Cx) {
+        if !visible || self.toast.is_none() {
+            self.toast_shown_since = None;
+        } else if self.toast_shown_since.get_or_insert_with(std::time::Instant::now).elapsed()
+            >= Duration::from_millis(2600)
+        {
+            self.toast = None;
+            self.toast_shown_since = None;
+            cx.notify();
+        }
     }
     pub(super) fn toast_view(&self, width: f32, cx: &mut Cx) -> Option<Div> {
         let c = self.colors();
@@ -48,7 +47,7 @@ impl Desktop {
         let text = if busy {
             "Loading conversation…".into()
         } else {
-            self.toast.as_ref()?.1.clone()
+            self.toast.as_ref()?.clone()
         };
         let message = row()
             .id("toast-content")

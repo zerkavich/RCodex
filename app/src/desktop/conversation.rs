@@ -618,7 +618,7 @@ impl Desktop {
                         let anchor = bounds.clone();
                         top = top.child(
                             button("share", "upload", tr("Copy"), c, cx, move |t, _, _| {
-                                t.share_menu_anchor = anchor.get();
+                                t.share_menu_anchor = anchor.get().map(super::menus::ShareAnchor::Button);
                                 t.popup(Menu::Share);
                             })
                             .relative()

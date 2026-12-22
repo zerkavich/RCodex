@@ -619,13 +619,13 @@ pub struct Desktop {
     session: Session,
     start: startup::Start,
     alerts: notifications::Inbox,
-    toast: Option<(u64, String)>,
-    toast_seq: u64,
+    toast: Option<String>,
+    toast_shown_since: Option<std::time::Instant>,
     meter: usage::Meter,
     hud: megabuild::Hud,
     profile_picker: profile_picker::Picker,
     reasoning_picker: reasoning_picker::Picker,
-    share_menu_anchor: Option<Bounds<Pixels>>,
+    share_menu_anchor: Option<menus::ShareAnchor>,
     composer_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     composer_footer_height: std::rc::Rc<std::cell::Cell<f32>>,
     composer_add_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
@@ -794,7 +794,7 @@ impl Desktop {
             session,
             alerts: Default::default(),
             toast: None,
-            toast_seq: 0,
+            toast_shown_since: None,
             meter: Default::default(),
             hud: megabuild::Hud::new(
                 window,
@@ -918,11 +918,7 @@ impl Desktop {
         .detach();
         let mut last_sync = std::time::Instant::now();
         cx.observe_window_activation(window, move |t, w, cx| {
-            if w.is_window_active() {
-                t.dismiss_active_completion(w, cx);
-            } else {
-                t.arm_notifications(w, cx);
-            }
+            t.arm_notifications(w, cx);
             t.peer_focus(w, cx);
             if w.is_window_active()
                 && t.session.ready
@@ -1053,6 +1049,8 @@ impl Desktop {
                             this.query.update(cx, |s, c| s.set_value("", window, c));
                             this.answer.update(cx, |s, c| s.set_value("", window, c));
                         }
+                        // Native delivery follows transport events even when the window cannot draw.
+                        this.collect_notifications(window);
                         if !this.shelf.connected()
                             && this.shelf.connect(this.session.recovery_scope())
                         {
@@ -1093,7 +1091,8 @@ impl Desktop {
                             this.open_rollout_fallback(window, cx);
                         }
                         this.project_events(window, cx);
-                        this.collect_notifications(window, cx);
+                        this.arm_notifications(window, cx);
+                        this.sync_taskbar_and_tray(window, cx);
                         let chat = this.session.chat();
                         if (at_end || count == 0)
                             && chat.auto_scroll
@@ -1530,6 +1529,7 @@ impl Desktop {
                 if weak
                     .update_in(cx, |this, w, cx| {
                         this.peer_preferences(w, cx);
+                        this.arm_notifications(w, cx);
                         this.timestamp += 1;
                         if this.checkpoint()
                             || (this.prefs().show_context || this.hud.open())
@@ -1741,7 +1741,7 @@ impl Desktop {
         }
     }
     fn changed_thread(&mut self, w: &mut Win, cx: &mut Cx) {
-        self.dismiss_active_completion(w, cx);
+        self.arm_notifications(w, cx);
         self.start.cancel();
         self.hidden_panel = None;
         self.review.forget_edit();
@@ -1989,7 +1989,7 @@ impl Desktop {
         if old != self.session.active {
             self.changed_thread(w, cx);
         } else {
-            self.dismiss_active_completion(w, cx);
+            self.arm_notifications(w, cx);
         }
         self.open_rollout_fallback(w, cx);
     }

@@ -364,6 +364,8 @@ mod platform {
     const WM_MOUSELEAVE: u32 = 0x02A3;
     const WM_APP: u32 = 0x8000;
     const WM_TRAY: u32 = WM_APP + 42;
+    const NIN_BALLOONHIDE: usize = 0x0403;
+    const NIN_BALLOONTIMEOUT: usize = 0x0404;
     const NIN_BALLOONUSERCLICK: usize = 0x0405;
 
     const WA_INACTIVE: usize = 0;
@@ -2601,6 +2603,12 @@ mod platform {
                 unsafe { show_tray_menu(hwnd) };
                 return 0;
             }
+            if matches!(event, NIN_BALLOONHIDE | NIN_BALLOONTIMEOUT) {
+                if let Ok(mut slot) = tray_toast_key().lock() {
+                    *slot = None;
+                }
+                return 0;
+            }
             if event == NIN_BALLOONUSERCLICK {
                 let target = tray_toast_key().lock().ok().and_then(|mut k| k.take().map(|(key, _)| key));
                 if let Some(key) = target {
@@ -2865,7 +2873,10 @@ mod platform {
                 if self.hidden_to_tray {
                     self.restore_window(main_hwnd);
                 }
-                self.remove_tray();
+                // Removing a temporary tray icon also cancels its pending balloon.
+                if !tray_toast_key().lock().is_ok_and(|slot| slot.is_some()) {
+                    self.remove_tray();
+                }
                 return;
             }
             if !self.ensure_tray_window() {
@@ -2964,8 +2975,10 @@ mod platform {
             } else {
                 data.dw_info_flags = NIIF_INFO | NIIF_NOSOUND;
             }
-            unsafe {
-                let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
+            if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0
+                && let Ok(mut slot) = tray_toast_key().lock()
+            {
+                *slot = None;
             }
         }
 

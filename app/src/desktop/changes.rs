@@ -466,6 +466,7 @@ fn arrow(
     f: impl Fn(&mut Desktop, &mut Win, &mut Cx) + 'static,
 ) -> Tile {
     tile(("edit-action", id * 4 + index), cx, f)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .size(px(26.))
         .justify_center()
         .rounded(px(7.))
@@ -526,9 +527,9 @@ impl Desktop {
             } else {
                 self.motion.hover_progress(&hover_key)
             };
-            let row_fg = rgb(c.muted);
-            let add_fg = rgb(c.good);
-            let del_fg = rgb(c.bad);
+            let row_fg = animation::lerp_rgb(c.muted, hover_fg, h);
+            let add_fg = animation::lerp_rgb(c.muted, c.good, h);
+            let del_fg = animation::lerp_rgb(c.muted, c.bad, h);
             let action = tr(if message.running {
                 "Editing"
             } else {
@@ -561,7 +562,7 @@ impl Desktop {
                     )
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .rounded(px(4.))
-                    .text_color(row_fg)
+                    .text_color(rgb(c.muted))
                     .hover(move |s| s.text_color(rgb(c.fg)).underline())
                     .child(label(name))
                     .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
@@ -999,17 +1000,32 @@ impl Desktop {
         let header_motion_key = single_motion_key.clone();
         let hover_fg = c.strong();
         let hover_cb = group.clone();
-        let h = if single_open {
+        let list_open = count > 1 && expanded;
+        let h = if single_open || list_open {
             1.
         } else {
             self.motion.hover_progress(&group)
         };
-        let row_fg = rgb(tint);
-        let add_fg = rgb(c.good);
-        let del_fg = rgb(c.bad);
+        let row_fg = animation::lerp_rgb(tint, hover_fg, h);
+        let add_fg = animation::lerp_rgb(c.muted, c.good, h);
+        let del_fg = animation::lerp_rgb(c.muted, c.bad, h);
         let action = |el: Tile| el.invisible().group_hover(group.clone(), |s| s.visible());
-        let mut header = row()
-            .id(("edit-header", id_ix))
+        let toggle_list = move |t: &mut Desktop, _: &mut Win, _: &mut Cx| {
+            let set = &mut t.source_chat_mut(src).expanded;
+            if !set.remove(&key) {
+                set.insert(key.clone());
+            }
+        };
+        let toggle_header_list = toggle_list.clone();
+        let mut header = tile(("message-edits", id_ix), cx, move |t, w, cx| {
+            if let (Some(k), Some(mk)) = (&header_click_key, &header_motion_key) {
+                t.toggle_inline_edit(src, k, mk);
+            } else if count > 1 {
+                toggle_header_list(t, w, cx);
+            } else {
+                t.inspect_edit(&id, None, w, cx);
+            }
+        })
             .group(group.clone())
             .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
                 t.motion.set_hover(hover_cb.clone(), *inside);
@@ -1020,13 +1036,7 @@ impl Desktop {
             .gap(px(5.))
             .flex_shrink_0()
             .child(
-                tile(("message-edits", id_ix), cx, move |t, w, cx| {
-                    if let (Some(k), Some(mk)) = (&header_click_key, &header_motion_key) {
-                        t.toggle_inline_edit(src, k, mk);
-                    } else {
-                        t.inspect_edit(&id, None, w, cx)
-                    }
-                })
+                row()
                 .flex_1()
                 .min_w_0()
                 .h_full()
@@ -1058,7 +1068,7 @@ impl Desktop {
                             )
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .rounded(px(4.))
-                            .text_color(row_fg)
+                            .text_color(rgb(tint))
                             .hover(move |s| s.text_color(rgb(c.fg)).underline())
                             .child(label(file_name(edit.file())))
                             .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
@@ -1085,18 +1095,18 @@ impl Desktop {
                             .opacity(h)
                             .flex_shrink_0()
                             .child(icon(
-                                if single_open {
+                                if single_open || list_open {
                                     "chevron-down"
                                 } else {
                                     "chevron-right"
                                 },
                                 12.,
-                                if single_open { c.subtle } else { hover_fg },
+                                if single_open || list_open { c.subtle } else { hover_fg },
                             )),
                     )
-                })
-                .tooltip(|w, cx| Tooltip::new(tr("View changes")).build(w, cx)),
-            );
+                }),
+            )
+            .tooltip(|w, cx| Tooltip::new(tr("View changes")).build(w, cx));
         if count == 0 {
             return col().w(px(width)).mb(px(11.)).child(header);
         }
@@ -1157,12 +1167,7 @@ impl Desktop {
                 },
                 c,
                 cx,
-                move |t, _, _| {
-                    let set = &mut t.source_chat_mut(src).expanded;
-                    if !set.remove(&key) {
-                        set.insert(key.clone());
-                    }
-                },
+                toggle_list,
             )));
         }
         let mut view = col()
@@ -1228,6 +1233,7 @@ impl Desktop {
                     .gap(px(8.))
                     .w_full()
                     .h(px(36. * z))
+                    .hover(move |s| s.bg(rgb(c.hover)))
                     .child(icon(symbol, 14., color))
                     .child(
                         tile(("edit-file", id_ix * 512 + i), cx, move |t, w, cx| {

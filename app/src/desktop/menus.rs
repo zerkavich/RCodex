@@ -1,5 +1,5 @@
 use super::*;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::{Cell, RefCell}, rc::Rc};
 type MenuAction = Rc<dyn Fn(&mut Desktop, &mut Win, &mut Cx)>;
 #[derive(Default)]
 pub(super) struct MenuKeys {
@@ -18,15 +18,26 @@ pub(super) fn menu_width(menu: Menu) -> f32 {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ShareAnchor {
+    Button(Bounds<Pixels>),
+    ReplacedMenu(Point<Pixels>),
+}
+
 fn share_menu_position(
-    anchor: Bounds<Pixels>,
+    anchor: ShareAnchor,
     menu_w: f32,
     width: f32,
     height: f32,
 ) -> (f32, f32) {
-    let x = (f32::from(anchor.right()) - menu_w).clamp(6., (width - menu_w - 6.).max(6.));
-    let y = (f32::from(anchor.bottom()) + 4.).clamp(6., (height - 46.).max(6.));
-    (x, y)
+    let (x, y) = match anchor {
+        ShareAnchor::Button(bounds) => (f32::from(bounds.right()) - menu_w, f32::from(bounds.bottom()) + 4.),
+        ShareAnchor::ReplacedMenu(origin) => (f32::from(origin.x), f32::from(origin.y)),
+    };
+    (
+        x.clamp(6., (width - menu_w - 6.).max(6.)),
+        y.clamp(6., (height - 46.).max(6.)),
+    )
 }
 
 pub(super) fn access_icon(access: &Access) -> &'static str {
@@ -105,6 +116,7 @@ impl Desktop {
             |bounds| f32::from(bounds.size.width),
         );
         let mut children: Vec<AnyElement> = vec![];
+        let header_origin = Rc::new(Cell::new(None));
         let mut total = 12.;
         self.menu_keys.callbacks.borrow_mut().clear();
         macro_rules! item {
@@ -1249,8 +1261,7 @@ impl Desktop {
                     } else {
                         tr("Закрепить в шапке")
                     };
-                    let bounds = Rc::new(std::cell::Cell::new(None));
-                    let anchor = bounds.clone();
+                    let anchor = header_origin.clone();
                     let row_el = row()
                         .w_full()
                         .h(px(32.))
@@ -1279,7 +1290,7 @@ impl Desktop {
                                     "terminal" => t.open_panel(Panel::Terminal, w, cx),
                                     "browser" => t.open_panel(Panel::Browser, w, cx),
                                     "share" => {
-                                        t.share_menu_anchor = anchor.get();
+                                        t.share_menu_anchor = anchor.get().map(ShareAnchor::ReplacedMenu);
                                         t.popup(Menu::Share)
                                     }
                                     _ => {}
@@ -1291,13 +1302,6 @@ impl Desktop {
                             .px(px(7.))
                             .gap(px(9.))
                             .rounded(px(6.))
-                            .when(*key == "share", |s| {
-                                s.relative().child(
-                                    canvas(move |b, _, _| bounds.set(Some(b)), |_, _, _, _| {})
-                                        .absolute()
-                                        .inset_0(),
-                                )
-                            })
                             .when(!enabled, |s| s.opacity(0.45))
                             .hover(move |s| s.bg(rgb(c.pop_hover)))
                             .child(icon(sym, 15., c.subtle))
@@ -2315,6 +2319,10 @@ impl Desktop {
         };
         let (x, y) = share_position.unwrap_or((x, y));
         let enter = self.motion.menu_opacity;
+        let top = y + dy * (1. - enter);
+        if menu == Menu::HeaderActions {
+            header_origin.set(Some(point(px(x), px(top))));
+        }
         let is_add = menu == Menu::Add;
         let light = self.prefs().light;
         let add_bg = if light { 0xffffff } else { 0x2e2d2e };
@@ -2329,7 +2337,7 @@ impl Desktop {
                 popup.relative().top(px(5. * (1. - enter)))
             })
             .when(!anchored_composer, |popup| {
-                popup.absolute().left(px(x)).top(px(y + dy * (1. - enter)))
+                popup.absolute().left(px(x)).top(px(top))
             })
             .w(px(menu_w))
             .max_h(px(max_h))
@@ -2355,7 +2363,10 @@ impl Desktop {
                     return;
                 }
                 let trigger = match menu {
-                    Menu::Share => t.share_menu_anchor,
+                    Menu::Share => match t.share_menu_anchor {
+                        Some(ShareAnchor::Button(bounds)) => Some(bounds),
+                        _ => None,
+                    },
                     Menu::Add => t.composer_add_bounds.get(),
                     Menu::ComposerAccess | Menu::ConfirmFull => t.composer_access_bounds.get(),
                     _ => None,
@@ -2418,14 +2429,20 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Bounds, point, px, share_menu_position, size};
+    use super::{Bounds, ShareAnchor, point, px, share_menu_position, size};
 
     #[test]
     fn share_menu_aligns_to_button_and_clamps_to_window() {
-        let anchor = Bounds::new(point(px(290.), px(12.)), size(px(28.), px(28.)));
+        let anchor = ShareAnchor::Button(Bounds::new(point(px(290.), px(12.)), size(px(28.), px(28.))));
         assert_eq!(share_menu_position(anchor, 242., 460., 400.), (76., 44.));
         assert_eq!(share_menu_position(anchor, 242., 300., 80.), (52., 34.));
-        let left = Bounds::new(point(px(8.), px(12.)), size(px(28.), px(28.)));
+        let left = ShareAnchor::Button(Bounds::new(point(px(8.), px(12.)), size(px(28.), px(28.))));
         assert_eq!(share_menu_position(left, 242., 460., 400.), (6., 44.));
+    }
+
+    #[test]
+    fn share_replaces_the_header_menu_at_its_rendered_origin() {
+        let anchor = ShareAnchor::ReplacedMenu(point(px(160.), px(49.)));
+        assert_eq!(share_menu_position(anchor, 242., 460., 400.), (160., 49.));
     }
 }

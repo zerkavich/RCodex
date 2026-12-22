@@ -623,6 +623,7 @@ impl Desktop {
             let hover_group = name.clone();
             let hover_cb = name.clone();
             let h = self.motion.hover_progress(&name);
+            let row_fg = animation::lerp_rgb(tint, c.strong(), h);
             let chev_opacity = if open { 1. } else { h };
             let mut wrap = col().w_full().flex_shrink_0().child(
                 tile(("command-label", id_ix), cx, move |t, _, _| {
@@ -636,13 +637,13 @@ impl Desktop {
                 .w_full()
                 .h(px(24. * z))
                 .gap(px(10.))
-                .text_color(rgb(tint))
+                .text_color(row_fg)
                 .child(
                     svg()
                         .path(format!("icons/{}.svg", msg.activity.symbol()))
                         .size(px(14.))
                         .flex_shrink_0()
-                        .text_color(rgb(tint)),
+                        .text_color(row_fg),
                 )
                 .child({
                     let title_text = crate::i18n::activity_title(msg);
@@ -667,6 +668,7 @@ impl Desktop {
                                 })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .min_w_0()
+                                .text_color(rgb(tint))
                                 .hover(move |s| s.text_color(rgb(c.fg)).underline())
                                 .child(label(name))
                                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
@@ -695,6 +697,7 @@ impl Desktop {
                         .justify_center()
                         .invisible()
                         .group_hover(hover_group.clone(), |s| s.visible())
+                        .opacity(h)
                         .hover(move |s| s.bg(rgb(c.raised)))
                         .child(icon("arrow-up-right", 14., tint))
                         .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),

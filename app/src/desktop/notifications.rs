@@ -12,6 +12,7 @@ pub(super) struct Inbox {
     unread: Vec<Alert>,
     timer: u64,
     armed: bool,
+    foreground_chat: Option<String>,
     flashing: bool,
     failed_badge: bool,
     completed_badge: bool,
@@ -34,12 +35,13 @@ impl Inbox {
     fn mark_read(&mut self, slot: &str) {
         self.unread.retain(|e| e.slot != slot);
     }
-    fn dismiss_completion(&mut self, slot: &str) {
-        let is_completion = |alert: &Alert| alert.kind == Kind::Complete && alert.slot == slot;
-        let front_removed = self.notices.front().is_some_and(is_completion);
-        self.notices.retain(|alert| !is_completion(alert));
-        if front_removed {
-            self.pause();
+    fn finish_timer(&mut self, stamp: u64, can_dismiss: bool) {
+        if stamp != self.timer {
+            return;
+        }
+        self.pause();
+        if can_dismiss {
+            self.notices.pop_front();
         }
     }
     fn pause(&mut self) {
@@ -61,7 +63,7 @@ impl Inbox {
         });
         let front = self.notices.front().cloned();
         self.notices
-            .retain(|e| session.chats.values().any(|c| e.valid(c)));
+            .retain(|e| session.chats.values().any(|c| e.belongs_to(c)));
         if self.notices.front() != front.as_ref() {
             self.pause()
         }
@@ -115,6 +117,8 @@ mod win_flash {
     unsafe extern "system" {
         fn FlashWindowEx(pfwi: *const FlashWInfo) -> i32;
         fn IsIconic(hwnd: isize) -> i32;
+        fn IsWindowVisible(hwnd: isize) -> i32;
+        fn GetForegroundWindow() -> isize;
         fn MessageBeep(u_type: u32) -> i32;
     }
 
@@ -125,8 +129,10 @@ mod win_flash {
         }
     }
 
-    pub(super) fn is_minimized(w: &impl HasWindowHandle) -> bool {
-        hwnd_of(w).is_some_and(|hwnd| unsafe { IsIconic(hwnd) != 0 })
+    pub(super) fn is_visible_and_focused(w: &impl HasWindowHandle) -> bool {
+        hwnd_of(w).is_some_and(|hwnd| unsafe {
+            IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && GetForegroundWindow() == hwnd
+        })
     }
 
     pub(super) fn flash(w: &impl HasWindowHandle, active: bool) {
@@ -161,11 +167,15 @@ mod win_flash {
     pub(super) fn hwnd_of(_: &impl raw_window_handle::HasWindowHandle) -> Option<isize> {
         None
     }
-    pub(super) fn is_minimized(_: &impl raw_window_handle::HasWindowHandle) -> bool {
-        false
+    pub(super) fn is_visible_and_focused(_: &impl raw_window_handle::HasWindowHandle) -> bool {
+        true
     }
     pub(super) fn flash(_: &impl raw_window_handle::HasWindowHandle, _: bool) {}
     pub(super) fn beep() {}
+}
+
+fn notification_foreground(w: &Win) -> bool {
+    w.is_window_active() && win_flash::is_visible_and_focused(w)
 }
 
 fn alerts_suppressed() -> bool {
@@ -222,9 +232,9 @@ fn play(file: &str) -> Result<(), &'static str> {
 }
 
 impl Desktop {
-    pub(super) fn collect_notifications(&mut self, w: &mut Win, cx: &mut Cx) {
+    pub(super) fn collect_notifications(&mut self, w: &Win) {
         self.alerts.sync(&self.session);
-        let foreground = w.is_window_active() && !win_flash::is_minimized(w);
+        let foreground = notification_foreground(w);
         let mut added = false;
         let mut should_flash = false;
 
@@ -340,8 +350,6 @@ impl Desktop {
                 self.alerts.warning = err.map(str::to_owned);
             }
         }
-        self.arm_notifications(w, cx);
-        self.sync_taskbar_and_tray(w, cx)
     }
     fn taskbar_state(&self, foreground: bool, unread_count: usize) -> TaskbarState {
         let needs_attention = self.session.chats.values().any(|c| !c.requests.is_empty())
@@ -375,6 +383,9 @@ impl Desktop {
         }
         if let Some(hwnd) = win_flash::hwnd_of(w) {
             self.alerts.taskbar.hide_to_tray(hwnd);
+            self.alerts.foreground_chat = None;
+            self.alerts.pause();
+            self.toast_shown_since = None;
         }
     }
     fn unread_items(&self) -> Vec<taskbar::TrayChatItem> {
@@ -452,7 +463,7 @@ impl Desktop {
                 if self.session.active != key {
                     self.switch(key, w, cx);
                 } else {
-                    self.dismiss_active_completion(w, cx);
+                    self.arm_notifications(w, cx);
                     self.sync_editor(w, cx);
                 }
                 cx.notify();
@@ -488,7 +499,7 @@ impl Desktop {
         let Some(hwnd) = win_flash::hwnd_of(w) else {
             return;
         };
-        let foreground = w.is_window_active() && !win_flash::is_minimized(w);
+        let foreground = notification_foreground(w);
         if foreground {
             self.alerts.mark_read(&self.session.chat().draft_id);
             self.alerts.failed_badge = false;
@@ -503,26 +514,32 @@ impl Desktop {
             self.handle_tray_command(cmd, w, cx);
         }
     }
-    pub(super) fn dismiss_active_completion(&mut self, w: &mut Win, cx: &mut Cx) {
-        self.alerts.dismiss_completion(&self.session.chat().draft_id);
-        if !alerts_suppressed() {
-            self.alerts.taskbar.dismiss_completion(&self.session.active);
-        }
-        self.arm_notifications(w, cx);
-        cx.notify();
+    fn notification_surface_open(&self) -> bool {
+        self.modal.is_none() && self.menu.is_none() && !self.motion.drawer_open
     }
 
     pub(super) fn arm_notifications(&mut self, w: &mut Win, cx: &mut Cx) {
-        let foreground = w.is_window_active() && !win_flash::is_minimized(w);
-        let completion = self.alerts.notices.front().is_some_and(|n| n.kind == Kind::Complete);
+        let foreground = notification_foreground(w);
+        let surface_open = foreground && self.notification_surface_open();
+        self.update_success_toast(surface_open && self.alerts.notices.is_empty(), cx);
         if foreground {
+            if self.alerts.foreground_chat.as_deref() != Some(self.session.active.as_str()) {
+                self.alerts.foreground_chat = Some(self.session.active.clone());
+                if !alerts_suppressed() {
+                    self.alerts.taskbar.dismiss_completion(&self.session.active);
+                }
+                self.sync_taskbar_and_tray(w, cx);
+            }
             if self.alerts.flashing && !alerts_suppressed() {
                 win_flash::flash(w, false);
                 self.alerts.flashing = false;
             }
             self.alerts.failed_badge = false;
             self.alerts.completed_badge = false;
-        } else if !completion {
+        } else {
+            self.alerts.foreground_chat = None;
+        }
+        if !surface_open {
             if self.alerts.armed {
                 self.alerts.pause()
             }
@@ -537,18 +554,15 @@ impl Desktop {
         let account = self.session.account_epoch;
         cx.spawn_in(w, async move |weak, ctx| {
             ctx.background_executor()
-                .timer(Duration::from_secs(6))
+                .timer(Duration::from_secs(3))
                 .await;
             let _ = weak.update_in(ctx, |t, w, cx| {
                 if stamp == t.alerts.timer
                     && generation == t.session_generation
                     && account == t.session.account_epoch
                 {
-                    t.alerts.pause();
-                    if completion || (w.is_window_active() && t.modal.is_none() && t.menu.is_none())
-                    {
-                        t.alerts.notices.pop_front();
-                    }
+                    let can_dismiss = notification_foreground(w) && t.notification_surface_open();
+                    t.alerts.finish_timer(stamp, can_dismiss);
                     t.arm_notifications(w, cx);
                     cx.notify()
                 }
@@ -565,7 +579,7 @@ impl Desktop {
             return;
         };
         self.alerts.pause();
-        if open && let Some((key, _)) = self.session.chats.iter().find(|(_, c)| event.valid(c)) {
+        if open && let Some((key, _)) = self.session.chats.iter().find(|(_, c)| event.belongs_to(c)) {
             let key = key.clone();
             if self.panel.is_some() && (self.web_zoom || self.last_bounds.0 < 700.) {
                 self.close_panel(w, cx)
@@ -574,7 +588,6 @@ impl Desktop {
             if self.session.active != key {
                 self.switch(key, w, cx);
             } else {
-                self.dismiss_active_completion(w, cx);
                 self.sync_editor(w, cx);
             }
         }
@@ -583,7 +596,7 @@ impl Desktop {
     }
     pub(super) fn alert_view(&self, width: f32, cx: &mut Cx) -> Option<Div> {
         let event = self.alerts.notices.front()?;
-        let chat = self.session.chats.values().find(|c| event.valid(c))?;
+        let chat = self.session.chats.values().find(|c| event.belongs_to(c))?;
         let c = self.colors();
         let stamp = self.alerts.timer;
         let (glyph, accent) = match event.kind {
@@ -882,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn viewing_chat_dismisses_only_its_completion_and_invalidates_its_timer() {
+    fn notification_timeout_preserves_background_notice_and_ignores_stale_timer() {
         let mut inbox = Inbox::default();
         for (slot, kind) in [
             ("other", Kind::Complete),
@@ -897,10 +910,14 @@ mod tests {
         }
         inbox.armed = true;
         let timer = inbox.timer;
-        inbox.dismiss_completion("request");
-        assert_eq!(inbox.timer, timer);
-        inbox.dismiss_completion("here");
-        assert_ne!(inbox.timer, timer);
+        inbox.finish_timer(timer, false);
+        assert!(!inbox.armed);
+        assert_eq!(inbox.notices.front().unwrap().slot, "here");
+        inbox.armed = true;
+        inbox.finish_timer(timer, true);
+        assert!(inbox.armed);
+        assert_eq!(inbox.notices.front().unwrap().slot, "here");
+        inbox.finish_timer(inbox.timer, true);
         assert!(!inbox.armed);
         let remaining = inbox.notices.iter().map(|n| n.slot.as_str()).collect::<Vec<_>>();
         assert_eq!(remaining, ["request", "other"]);
