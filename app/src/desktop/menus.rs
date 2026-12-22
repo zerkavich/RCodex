@@ -1219,7 +1219,6 @@ impl Desktop {
             Menu::HeaderActions => {
                 let cwd = self.cwd();
                 let has_dir = !cwd.is_empty() && Path::new(&cwd).is_dir();
-                heading!(tr("Действия шапки"));
                 let specs: &[(&str, &str, &str, bool)] = &[
                     ("vscode", "vscode", "Открыть в VS Code", has_dir),
                     ("explorer", "folder-open", "Открыть в Проводнике", has_dir),
@@ -1241,11 +1240,11 @@ impl Desktop {
                     };
                     let row_el = row()
                         .w_full()
-                        .h(px(34.))
+                        .h(px(32.))
                         .flex_shrink_0()
                         .items_center()
                         .gap(px(4.))
-                        .px(px(4.))
+                        .px(px(2.))
                         .rounded(px(7.))
                         .child(
                             tile(("header-act", i), cx, move |t, w, cx| {
@@ -1273,7 +1272,7 @@ impl Desktop {
                             .flex_1()
                             .min_w_0()
                             .h(px(30.))
-                            .px(px(6.))
+                            .px(px(7.))
                             .gap(px(9.))
                             .rounded(px(6.))
                             .when(!enabled, |s| s.opacity(0.45))
@@ -1299,26 +1298,67 @@ impl Desktop {
                                 t.session.save();
                                 t.menu = Some(Menu::HeaderActions);
                             })
-                            .size(px(26.))
+                            .size(px(24.))
                             .flex_shrink_0()
                             .justify_center()
                             .rounded(px(6.))
                             .when(pinned, |s| s.bg(rgb(c.badge)))
-                            .hover(move |s| s.bg(rgb(c.pop_hover)))
+                            .when(!pinned, |s| s.opacity(0.55))
+                            .hover(move |s| s.bg(rgb(c.pop_hover)).opacity(1.))
                             .child(icon(
                                 if pinned { "pin" } else { "pin-off" },
-                                13.5,
+                                13.,
                                 if pinned { c.fg } else { c.muted },
                             ))
                             .tooltip(move |w, cx| Tooltip::new(tip_pin).build(w, cx)),
                         );
                     children.push(row_el.into_any_element());
-                    total += 34.;
+                    total += 32.;
                 }
                 bar!();
-                item!("list-tree", tr("Все панели…"), "", |t, _, _| {
-                    t.popup(Menu::Panels)
-                });
+                item!("list-tree", tr("Summary"), "", |t, w, cx| t.open_panel(
+                    Panel::Summary,
+                    w,
+                    cx
+                ));
+                if self.session.can_side_chat() {
+                    item!(
+                        "messages-square",
+                        tr("Дополнительный чат"),
+                        "Ctrl+Alt+S",
+                        |t, w, cx| t.show_side_chat(false, w, cx)
+                    );
+                }
+                item!("folder", tr("Файлы"), "Ctrl+Shift+E", |t, w, cx| t
+                    .open_panel(Panel::Files, w, cx));
+                item!(
+                    "git-commit-horizontal",
+                    tr("Коммит или отправка"),
+                    "",
+                    Self::git_dialog
+                );
+                item!(
+                    "git-branch",
+                    tr("Переключить ветку"),
+                    "",
+                    Self::branch_picker
+                );
+                item!("library", tr("Источники"), "", |t, w, cx| t.open_panel(
+                    Panel::Sources,
+                    w,
+                    cx
+                ));
+                item!("users-round", tr("Субагенты"), "", |t, w, cx| t
+                    .open_panel(Panel::Agents, w, cx));
+                if self.panel.is_some() {
+                    bar!();
+                    item!(
+                        "panel-right",
+                        tr("Закрыть панель"),
+                        "Ctrl+W",
+                        |t, w, cx| t.close_panel(w, cx)
+                    );
+                }
             }
             Menu::Share => {
                 if self.session.stored() {

@@ -1557,7 +1557,10 @@ impl Desktop {
         let weak = cx.weak_entity();
         window.on_window_should_close(cx, move |w, cx| {
             weak.update(cx, |this, cx| {
-                if !this.force_close && this.prefs().minimize_to_tray {
+                if taskbar::should_hide_to_tray_on_close(
+                    this.force_close,
+                    this.prefs().minimize_to_tray,
+                ) {
                     this.hide_window_to_tray(w, cx);
                     cx.notify();
                     return false;

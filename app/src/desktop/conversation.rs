@@ -629,7 +629,7 @@ impl Desktop {
                 .child(button(
                     "header-more",
                     "ellipsis",
-                    tr("Действия чата и закрепление кнопок"),
+                    tr("Действия и панели"),
                     c,
                     cx,
                     |t, _, _| t.popup(Menu::HeaderActions),

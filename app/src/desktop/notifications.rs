@@ -292,7 +292,7 @@ impl Desktop {
         self.arm_notifications(w, cx);
         self.sync_taskbar_and_tray(w, cx)
     }
-    fn taskbar_state(&self, foreground: bool) -> TaskbarState {
+    fn taskbar_state(&self, foreground: bool, unread_count: usize) -> TaskbarState {
         let needs_attention = self
             .session
             .chats
@@ -307,6 +307,9 @@ impl Desktop {
         {
             return TaskbarState::Failed;
         }
+        if unread_count > 0 {
+            return TaskbarState::Unread(unread_count.min(10) as u8);
+        }
         if self.session.chats.values().any(Chat::busy) {
             return TaskbarState::Working;
         }
@@ -316,6 +319,7 @@ impl Desktop {
         TaskbarState::Idle
     }
     pub(super) fn hide_window_to_tray(&mut self, w: &Win, cx: &App) {
+        self.remember_selection();
         if self.prefs().remember_window
             && let Some(captured) = crate::placement::Placement::capture(w, cx)
         {
@@ -326,7 +330,7 @@ impl Desktop {
             self.alerts.taskbar.hide_to_tray(hwnd);
         }
     }
-    fn tray_menu_state(&self) -> taskbar::TrayMenuState {
+    fn unread_items(&self) -> Vec<taskbar::TrayChatItem> {
         let project_label = |cwd: &str| -> String {
             Path::new(cwd)
                 .file_name()
@@ -335,11 +339,11 @@ impl Desktop {
                 .to_owned()
         };
         let mut unread = Vec::new();
-        let mut seen_unread = std::collections::HashSet::new();
+        let mut seen = std::collections::HashSet::new();
         for event in &self.alerts.notices {
             if let Some((key, chat)) = self.session.chats.iter().find(|(_, c)| event.valid(c))
                 && chat.temporary.is_none()
-                && seen_unread.insert(key.clone())
+                && seen.insert(key.clone())
             {
                 unread.push(taskbar::TrayChatItem {
                     key: key.clone(),
@@ -348,6 +352,40 @@ impl Desktop {
                 });
             }
         }
+        for (key, chat) in &self.session.chats {
+            if chat.unread && chat.temporary.is_none() && !chat.info.archived && seen.insert(key.clone()) {
+                unread.push(taskbar::TrayChatItem {
+                    key: key.clone(),
+                    title: chat.info.title.clone(),
+                    subtitle: project_label(&chat.info.cwd),
+                });
+            }
+        }
+        for t in &self.session.threads {
+            if !t.archived
+                && self.session.unread(&t.id)
+                && seen.insert(t.id.clone())
+            {
+                unread.push(taskbar::TrayChatItem {
+                    key: t.id.clone(),
+                    title: t.title.clone(),
+                    subtitle: project_label(&t.cwd),
+                });
+            }
+        }
+        unread
+    }
+    fn tray_menu_state(&self) -> taskbar::TrayMenuState {
+        let project_label = |cwd: &str| -> String {
+            Path::new(cwd)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_owned()
+        };
+        let unread = self.unread_items();
+        let seen_unread: std::collections::HashSet<String> =
+            unread.iter().map(|i| i.key.clone()).collect();
         let mut recent = Vec::new();
         let mut sorted: Vec<_> = self
             .session
@@ -356,7 +394,7 @@ impl Desktop {
             .filter(|t| !t.archived && !seen_unread.contains(&t.id))
             .collect();
         sorted.sort_by_key(|t| std::cmp::Reverse(t.updated));
-        for t in sorted.into_iter().take(6) {
+        for t in sorted.into_iter().take(15) {
             recent.push(taskbar::TrayChatItem {
                 key: t.id.clone(),
                 title: t.title.clone(),
@@ -424,9 +462,10 @@ impl Desktop {
             self.alerts.failed_badge = false;
             self.alerts.completed_badge = false;
         }
-        let state = self.taskbar_state(foreground);
+        let menu_state = self.tray_menu_state();
+        let state = self.taskbar_state(foreground, menu_state.unread.len());
         let tray_enabled = self.prefs().minimize_to_tray;
-        self.alerts.taskbar.set_menu_state(self.tray_menu_state());
+        self.alerts.taskbar.set_menu_state(menu_state);
         self.alerts.taskbar.sync(hwnd, state, tray_enabled);
         for cmd in self.alerts.taskbar.drain_commands() {
             self.handle_tray_command(cmd, w, cx);

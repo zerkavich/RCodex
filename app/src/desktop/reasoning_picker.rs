@@ -674,9 +674,36 @@ impl Desktop {
                 .max(measure_effort_width(w, &family, &effort_label(display_effort), 16.))
                 .clamp(96., 168.)
                 + 8.;
-            let effort_el = col()
-                .items_center()
-                .child(blur_morph_label(
+            let effort_el = if hold_active && !hold_ready {
+                let target_text = effort_label("persistent");
+                let chars: Vec<char> = target_text.chars().collect();
+                let n = chars.len().max(1);
+                let fill_p = hold_progress.clamp(0., 1.);
+                let base_rgb = if light { 0x6b7280 } else { 0x9ca3af };
+                let mut filled_row = row()
+                    .h(px(24.))
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(16.))
+                    .line_height(px(24.))
+                    .font_weight(FontWeight::SEMIBOLD);
+                for (idx, ch) in chars.iter().enumerate() {
+                    let frac = (idx as f32 + 0.5) / n as f32;
+                    let t = ((fill_p - frac + 0.14) / 0.24).clamp(0., 1.);
+                    let ch_col = animation::lerp_rgb(base_rgb, persistent_title, t);
+                    filled_row = filled_row.child(
+                        div()
+                            .flex_shrink_0()
+                            .text_color(ch_col)
+                            .child(ch.to_string()),
+                    );
+                }
+                col()
+                    .items_center()
+                    .min_w(px(effort_slot_w.ceil()))
+                    .child(filled_row)
+            } else {
+                col().items_center().child(blur_morph_label(
                     effort_label(display_effort),
                     header_effort_color,
                     self.motion.effort_label_prev.clone(),
@@ -688,29 +715,7 @@ impl Desktop {
                     Some(effort_slot_w.ceil()),
                     false,
                 ))
-                .when(hold_active && !hold_ready, |s| {
-                    let bar_w = (effort_slot_w * 0.72).clamp(64., 116.);
-                    s.child(
-                        div()
-                            .relative()
-                            .w(px(bar_w))
-                            .h(px(2.5))
-                            .rounded_full()
-                            .bg(rgba(if light { 0x00000018 } else { 0xffffff22 }))
-                            .overflow_hidden()
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(px(bar_w * hold_progress.clamp(0., 1.)))
-                                    .rounded_full()
-                                    .bg(linear_gradient(
-                                        90.,
-                                        linear_color_stop(rgb(0x0285ff), 0.),
-                                        linear_color_stop(rgb(persistent_title), 1.),
-                                    )),
-                            ),
-                    )
-                });
+            };
             let model_label = row()
                 .gap(px(3.))
                 .items_center()
@@ -785,7 +790,7 @@ impl Desktop {
                         .mt(px(4.))
                         .mb(px(2.))
                         .text_size(px(12.5))
-                        .text_color(rgb(if light { 0x4b1dbc } else { 0xb28cff }))
+                        .text_color(rgb(c.muted))
                         .child(tr("Продолжайте удерживать ползунок…")),
                 );
             } else if ultra_selected {
@@ -929,41 +934,30 @@ impl Desktop {
                                     size(fill_w_px, px(TRACK_HEIGHT)),
                                 );
                                 let fill_bg = if ultra_blend > 0.01 || persist_t > 0.01 {
-                                    // Official Codex Gradient-XYvFYG (chart-blue #0285ff <-> chart-purple #924ff7)
-                                    // with 3s reversing drift wave + Persistent radial deep-purple/lavender overlay.
+                                    // Official Codex `.Gradient-XYvFYG`: seamless 3s reversing blue<->purple wave
+                                    // with zero vertical seam, blending into deep-purple/persistent-solid on Persistent.
                                     let wave = (anim_phase * (std::f32::consts::TAU / 3.0)).sin() * 0.5 + 0.5;
                                     let ultra_strength = ultra_blend.max(persist_t);
-                                    let left_ultra = animation::lerp_rgb(BLUE_FILL, PURPLE_ULTRA, wave * 0.35);
-                                    let right_ultra = animation::lerp_rgb(PURPLE_ULTRA, BLUE_FILL, (1. - wave) * 0.25);
+                                    let rgb_u32 = |r: gpui::Rgba| {
+                                        (((r.r * 255.).round() as u32) << 16)
+                                            | (((r.g * 255.).round() as u32) << 8)
+                                            | ((r.b * 255.).round() as u32)
+                                    };
+                                    let left_u = rgb_u32(animation::lerp_rgb(BLUE_FILL, PURPLE_ULTRA, wave * 0.55));
+                                    let right_u = rgb_u32(animation::lerp_rgb(PURPLE_ULTRA, BLUE_FILL, wave * 0.55));
                                     let deep_purple = if light { 0x4b1dbc } else { 0x4525a0 };
-                                    let lavender = if light { 0xb48bff } else { 0xb28cff };
+                                    let persistent_solid = if light { 0x6d28d9 } else { 0x9b72ff };
+                                    let left_base = rgb_u32(animation::lerp_rgb(BLUE_FILL, left_u, ultra_strength));
+                                    let right_base = rgb_u32(animation::lerp_rgb(BLUE_FILL, right_u, ultra_strength));
                                     let left_col = if persist_t > 0.01 {
-                                        let u = (((left_ultra.r * 255.).round() as u32) << 16)
-                                            | (((left_ultra.g * 255.).round() as u32) << 8)
-                                            | ((left_ultra.b * 255.).round() as u32);
-                                        animation::lerp_rgb(u, deep_purple, persist_t)
+                                        animation::lerp_rgb(left_base, deep_purple, persist_t)
                                     } else {
-                                        animation::lerp_rgb(
-                                            BLUE_FILL,
-                                            (((left_ultra.r * 255.).round() as u32) << 16)
-                                                | (((left_ultra.g * 255.).round() as u32) << 8)
-                                                | ((left_ultra.b * 255.).round() as u32),
-                                            ultra_strength,
-                                        )
+                                        animation::lerp_rgb(BLUE_FILL, left_u, ultra_strength)
                                     };
                                     let right_col = if persist_t > 0.01 {
-                                        let u = (((right_ultra.r * 255.).round() as u32) << 16)
-                                            | (((right_ultra.g * 255.).round() as u32) << 8)
-                                            | ((right_ultra.b * 255.).round() as u32);
-                                        animation::lerp_rgb(u, lavender, persist_t)
+                                        animation::lerp_rgb(right_base, persistent_solid, persist_t)
                                     } else {
-                                        animation::lerp_rgb(
-                                            BLUE_FILL,
-                                            (((right_ultra.r * 255.).round() as u32) << 16)
-                                                | (((right_ultra.g * 255.).round() as u32) << 8)
-                                                | ((right_ultra.b * 255.).round() as u32),
-                                            ultra_strength,
-                                        )
+                                        animation::lerp_rgb(BLUE_FILL, right_u, ultra_strength)
                                     };
                                     linear_gradient(
                                         90.,
@@ -978,47 +972,99 @@ impl Desktop {
                                         .corner_radii(px(TRACK_RADIUS)),
                                 );
 
-                                // Subtle luminous top sheen across gradient when Ultra/Persistent active
-                                if ultra_blend > 0.05 || persist_t > 0.05 {
-                                    let sheen_a = ((0.14 * ultra_blend.max(persist_t)) * 255.) as u32;
-                                    let sheen_pos = (anim_phase * 0.35).rem_euclid(1.0);
-                                    let sheen_w = (f32::from(fill_w_px) * 0.42).max(24.);
-                                    let sheen_x = f32::from(track_bounds.left())
-                                        + sheen_pos * (f32::from(fill_w_px) - sheen_w).max(0.);
-                                    w.paint_quad(
-                                        gpui::fill(
-                                            Bounds::new(
-                                                point(px(sheen_x), track_top),
-                                                size(px(sheen_w), px(TRACK_HEIGHT)),
-                                            ),
-                                            linear_gradient(
-                                                90.,
-                                                linear_color_stop(rgba(0xffffff00), 0.),
-                                                linear_color_stop(rgba(0xffffff00 | (sheen_a & 0xff)), 0.55),
-                                            ),
-                                        )
-                                        .corner_radii(px(TRACK_RADIUS)),
-                                    );
-                                }
-
-                                // Sticky metaball bridge between thumb & ∞ when pulling into Persistent
-                                if has_persistent && join_t > 0.12 && persist_t < 0.99 {
-                                    let bridge_h = (TRACK_HEIGHT * (0.42 + 0.58 * join_t)).min(TRACK_HEIGHT);
-                                    let bridge_x = f32::from(end) - 2.;
-                                    let bridge_right = f32::from(bounds.right()) - TRACK_PAD_X;
-                                    let bridge_w = (bridge_right - bridge_x).max(0.);
-                                    if bridge_w > 1. {
-                                        let ba = ((0.75 * join_t * (1. - persist_t * 0.3)) * 255.) as u32;
-                                        w.paint_quad(
-                                            gpui::fill(
-                                                Bounds::new(
-                                                    point(px(bridge_x), bounds.center().y - px(bridge_h / 2.)),
-                                                    size(px(bridge_w), px(bridge_h)),
-                                                ),
-                                                rgba(0x924ff700 | (ba & 0xff)),
-                                            )
-                                            .corner_radii(px(bridge_h / 2.)),
-                                        );
+                                // Pure white metaball bridge (`Lenses-zy6Jjg` from official Codex 491653.e35740aad0.js)
+                                // connecting the draggable thumb and the ∞ button cleanly during pull/hold.
+                                let inf_center_x = f32::from(bounds.right())
+                                    + (THUMB_REST + 6.) * (1. - persist_t)
+                                    - TRACK_PAD_X * persist_t
+                                    - THUMB_INSET;
+                                let inf_center_y = f32::from(bounds.center().y);
+                                let thumb_cx = f32::from(end);
+                                let lens_gap = (inf_center_x - thumb_cx).max(0.);
+                                let mut metaball_fused = false;
+                                let metaball_active = has_persistent
+                                    && persist_t < 0.99
+                                    && (hold_active || join_t > 0.12)
+                                    && lens_gap > 0.5
+                                    && lens_gap < 48.;
+                                if metaball_active {
+                                    let pinch_t = (lens_gap / (32. - 12.56)).clamp(0., 1.)
+                                        * (if persist_t > 0.01 { 1. - persist_t } else { 1. });
+                                    let lift = (1. - hold_progress / 0.18).max(0.).powi(3);
+                                    let r1 = THUMB_INSET * (1. + 0.10 * pinch_t);
+                                    let r2 = THUMB_INSET * (1. - 0.08 * lift * pinch_t + 0.08 * hold_progress);
+                                    let bridge_l = 8.0_f32.min(lens_gap - (r1 - r2).abs());
+                                    let sep = lens_gap - r1 - r2;
+                                    if bridge_l > 0.0 && sep < bridge_l {
+                                        metaball_fused = true;
+                                        let sample = |u: f32| -> (f32, f32) {
+                                            let r = r1 + bridge_l * u * u;
+                                            let rn = r2 + bridge_l * (1. - u) * (1. - u);
+                                            let a = (lens_gap * lens_gap + r * r - rn * rn) / (2. * lens_gap);
+                                            let x = inf_center_x + a - lens_gap;
+                                            let y = (r * r - a * a).max(0.).sqrt();
+                                            (x, y)
+                                        };
+                                        let split = ((sep / bridge_l - 0.5) / 2.).max(0.).sqrt();
+                                        let mut pb = gpui::PathBuilder::fill();
+                                        if split <= 0.0 {
+                                            let (sx, sy) = sample(0.);
+                                            pb.move_to(point(px(sx), px(inf_center_y - sy)));
+                                            for k in 1..=16 {
+                                                let (x, y) = sample(k as f32 / 16.);
+                                                pb.line_to(point(px(x), px(inf_center_y - y)));
+                                            }
+                                            // Right cap arc around ∞ center
+                                            let (dx, dy) = sample(1.);
+                                            let a0 = (-dy).atan2(dx - inf_center_x);
+                                            let a1 = dy.atan2(dx - inf_center_x);
+                                            let mut sweep = a1 - a0;
+                                            if sweep < 0. {
+                                                sweep += std::f32::consts::TAU;
+                                            }
+                                            for k in 1..=14 {
+                                                let ang = a0 + sweep * (k as f32 / 14.);
+                                                pb.line_to(point(
+                                                    px(inf_center_x + ang.cos() * r2),
+                                                    px(inf_center_y + ang.sin() * r2),
+                                                ));
+                                            }
+                                            for k in (0..=16).rev() {
+                                                let (x, y) = sample(k as f32 / 16.);
+                                                pb.line_to(point(px(x), px(inf_center_y + y)));
+                                            }
+                                            // Left cap arc around thumb center
+                                            let bl0 = sy.atan2(sx - thumb_cx);
+                                            let bl1 = (-sy).atan2(sx - thumb_cx);
+                                            let mut lsweep = bl1 - bl0;
+                                            if lsweep < 0. {
+                                                lsweep += std::f32::consts::TAU;
+                                            }
+                                            for k in 1..=14 {
+                                                let ang = bl0 + lsweep * (k as f32 / 14.);
+                                                pb.line_to(point(
+                                                    px(thumb_cx + ang.cos() * r1),
+                                                    px(inf_center_y + ang.sin() * r1),
+                                                ));
+                                            }
+                                        } else {
+                                            // Just the smooth waist neck between circles
+                                            let (lx, ly) = sample(0.);
+                                            pb.move_to(point(px(lx), px(inf_center_y - ly)));
+                                            for k in 1..=12 {
+                                                let u = (0.5 - split) * (k as f32 / 12.);
+                                                let (x, y) = sample(u);
+                                                pb.line_to(point(px(x), px(inf_center_y - y)));
+                                            }
+                                            for k in (0..=12).rev() {
+                                                let u = (0.5 - split) * (k as f32 / 12.);
+                                                let (x, y) = sample(u);
+                                                pb.line_to(point(px(x), px(inf_center_y + y)));
+                                            }
+                                        }
+                                        if let Ok(path) = pb.build() {
+                                            w.paint_path(path, rgb(0xffffff));
+                                        }
                                     }
                                 }
 
@@ -1190,7 +1236,7 @@ impl Desktop {
                                 } else {
                                     1.
                                 };
-                                if thumb_vis > 0.02 {
+                                if thumb_vis > 0.02 && !metaball_fused {
                                     let thumb_d = THUMB_REST * thumb_scale;
                                     let thumb_r = thumb_d / 2.;
                                     let thumb_bounds = Bounds::new(
@@ -1198,15 +1244,10 @@ impl Desktop {
                                         size(px(thumb_d), px(thumb_d)),
                                     );
                                     let fill_a = ((thumb_vis * 255.) as u32) & 0xff;
-                                    let bd_a = ((thumb_vis * 51.) as u32) & 0xff;
-                                    w.paint_quad(gpui::quad(
-                                        thumb_bounds,
-                                        px(thumb_r),
-                                        rgba(0xffffff00 | fill_a),
-                                        px(0.5),
-                                        rgba(0x00000000 | bd_a),
-                                        gpui::BorderStyle::Solid,
-                                    ));
+                                    w.paint_quad(
+                                        gpui::fill(thumb_bounds, rgba(0xffffff00 | fill_a))
+                                            .corner_radii(px(thumb_r)),
+                                    );
                                 }
                             },
                         )
@@ -1233,8 +1274,10 @@ impl Desktop {
                     .justify_center()
                     .rounded(px(inf_d / 2.))
                     .bg(rgb(0xffffff))
-                    .border_1()
-                    .border_color(rgba(if hold_active { 0x924ff788 } else { 0x00000033 }))
+                    .when(!hold_active, |s| {
+                        s.border_1()
+                            .border_color(rgba(if light { 0x00000026 } else { 0x00000018 }))
+                    })
                     .cursor_pointer()
                     .aria_label(tr("Persistent"))
                     .tooltip(|w, cx| Tooltip::new(tr("Persistent")).build(w, cx))
