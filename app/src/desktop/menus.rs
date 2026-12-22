@@ -188,7 +188,7 @@ impl Desktop {
             Menu::Message => {
                 if let Some(message) = self.chat().messages.iter().find(|m| m.id == self.target) {
                     let text = message.text.clone();
-                    item!("copy", tr("Copy message"), "", move |_, _, cx| clipboard(
+                    item!("copy", tr("Copy"), "", move |_, _, cx| clipboard(
                         text.clone(),
                         cx
                     ));
@@ -1225,7 +1225,7 @@ impl Desktop {
                     ("review", "git-branch", "Изменения", true),
                     ("terminal", "square-terminal", "Терминал", true),
                     ("browser", "globe", "Браузер", true),
-                    ("share", "upload", "Поделиться / Копировать", true),
+                    ("share", "upload", "Копировать", true),
                 ];
                 for (i, (key, sym, label_text, enabled)) in specs.iter().enumerate() {
                     let key_s = (*key).to_owned();

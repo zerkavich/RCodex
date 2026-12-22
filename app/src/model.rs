@@ -1464,6 +1464,7 @@ pub struct Chat {
     pub suggestion: crate::session::Suggestion,
     pub temporary: Option<Temporary>,
     pub timeline_revision: u64,
+    pub history_generation: u64,
     pub draft_id: String,
     pub preparing_plan: bool,
     pub review_turn: bool,

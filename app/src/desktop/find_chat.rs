@@ -1,6 +1,14 @@
 //! Native find toolbar shared by conversations and the review pane.
 use super::*;
 use crate::model::Role;
+use gpui_base::text::{RangeHighlight, TextViewState};
+use std::{cell::RefCell, collections::HashMap, ops::Range};
+
+struct MarkdownMatchView {
+    state: Entity<TextViewState>,
+    source: String,
+    marks: Vec<RangeHighlight>,
+}
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Where {
     Chat,
@@ -12,6 +20,7 @@ pub(super) struct Finder {
     revision: u64,
     last_shown: u64,
     earlier: ScrollHandle,
+    markdown: RefCell<HashMap<String, MarkdownMatchView>>,
 }
 impl Finder {
     pub fn new(w: &mut Win, cx: &mut Cx) -> Self {
@@ -21,22 +30,40 @@ impl Finder {
             revision: 0,
             last_shown: 0,
             earlier: ScrollHandle::new(),
+            markdown: RefCell::default(),
         }
     }
 }
 pub(super) fn mark(active: bool) -> HighlightStyle {
-    if active {
-        HighlightStyle {
-            color: Some(rgb(0x251700).into()),
-            background_color: Some(rgba(0xffcb66e6).into()),
-            ..Default::default()
-        }
-    } else {
-        HighlightStyle {
-            background_color: Some(rgba(0xf5dc8060).into()),
-            ..Default::default()
-        }
+    mark_in_theme(active, true)
+}
+
+fn mark_in_theme(active: bool, light: bool) -> HighlightStyle {
+    let (fg, bg) = match (active, light) {
+        (true, true) => (0x241700, 0xffc247),
+        (false, true) => (0x352812, 0xf3e6ba),
+        (true, false) => (0xfff9e6, 0x865800),
+        (false, false) => (0xfff2d4, 0x4c3e29),
+    };
+    HighlightStyle {
+        color: Some(rgb(fg).into()),
+        background_color: Some(rgb(bg).into()),
+        ..Default::default()
     }
+}
+
+fn match_styles(
+    pattern: &regex::Regex,
+    text: &str,
+    active: Option<usize>,
+    light: bool,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    pattern
+        .find_iter(text)
+        .take(2000)
+        .enumerate()
+        .map(|(i, m)| (m.range(), mark_in_theme(active == Some(i), light)))
+        .collect()
 }
 
 pub(super) fn result_count_label(selected: usize, total: usize, more: bool) -> String {
@@ -75,7 +102,7 @@ pub(super) fn message_expand_keys(
     {
         insert.push(format!("turn-work/{turn}"));
     }
-    if msg.command.is_some() {
+    if msg.command.is_some() || matches!(msg.role, Role::Reasoning | Role::Tool) {
         let group = super::activity::work_groups(&chat.messages, range.clone())
             .into_iter()
             .find(|items| items.iter().any(|&(i, _)| i == ix))
@@ -96,9 +123,93 @@ pub(super) fn message_expand_keys(
     (insert, remove)
 }
 impl Desktop {
+    pub(super) fn chat_match_styles(
+        &self,
+        src: super::conversation::ChatSource,
+        id: &str,
+        text: &str,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        self.fragment_match_styles(src, id, text, 0)
+    }
+
+    pub(super) fn fragment_match_styles(
+        &self,
+        src: super::conversation::ChatSource,
+        id: &str,
+        text: &str,
+        preceding: usize,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        if src != super::conversation::ChatSource::Main || self.finder.place != Some(Where::Chat) {
+            return Vec::new();
+        }
+        let found = &self.session.found;
+        let active = found.active().filter(|hit| hit.id == id)
+            .and_then(|hit| hit.ordinal.checked_sub(preceding));
+        found.pattern().map_or_else(Vec::new, |re| {
+            match_styles(re, text, active, self.prefs().light)
+        })
+    }
+
+    pub(super) fn detail_match_styles(
+        &self,
+        src: super::conversation::ChatSource,
+        msg: &Message,
+        detail: &str,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        if src != super::conversation::ChatSource::Main || self.finder.place != Some(Where::Chat) {
+            return Vec::new();
+        }
+        let found = &self.session.found;
+        let Some(re) = found.pattern() else {
+            return Vec::new();
+        };
+        let preceding = msg.command.as_deref().unwrap_or(&msg.text);
+        let active = found.active().filter(|hit| hit.id == msg.id)
+            .and_then(|hit| hit.ordinal.checked_sub(re.find_iter(preceding).count()));
+        match_styles(re, detail, active, self.prefs().light)
+    }
+
+    pub(super) fn matching_markdown(
+        &self,
+        src: super::conversation::ChatSource,
+        id: &str,
+        text: &str,
+        cx: &mut Cx,
+    ) -> Option<TextView> {
+        let spans = self.chat_match_styles(src, id, text);
+        if spans.is_empty() {
+            return None;
+        }
+        let mut views = self.finder.markdown.borrow_mut();
+        let entry = views.entry(id.to_owned()).or_insert_with(|| MarkdownMatchView {
+            state: cx.new(|cx| TextViewState::markdown(text, cx)),
+            source: text.to_owned(),
+            marks: Vec::new(),
+        });
+        if entry.source != text {
+            entry.state.update(cx, |state, cx| state.set_text(text, cx));
+            entry.source = text.to_owned();
+            entry.marks.clear();
+        }
+        let rendered = entry.state.read(cx).rendered_text();
+        if rendered.source() == text {
+            let marks: Vec<_> = spans.into_iter().filter_map(|(source, style)| {
+                let range = rendered.range_for_source(source)?;
+                Some(RangeHighlight::new(range, style.background_color?))
+            }).collect();
+            if marks != entry.marks && entry.state.update(cx, |state, cx| {
+                state.set_range_highlights(marks.iter().cloned(), cx).is_ok()
+            }) {
+                entry.marks = marks;
+            }
+        }
+        Some(TextView::new(&entry.state))
+    }
+
     pub(super) fn clear_finder(&mut self) {
         if self.finder.place.take().is_some() {
             self.finder.revision += 1;
+            self.finder.markdown.get_mut().clear();
             self.session.stop_find();
             self.review.clear_search();
         }
@@ -453,11 +564,12 @@ impl Desktop {
                 Role::Reasoning => tr("Reasoning"),
                 _ => tr("Activity"),
             };
-            let spans = re
-                .find_iter(&m.text)
-                .take(2000)
-                .enumerate()
-                .map(|(n, r)| (r.range(), mark(m.id == hit.id && n == hit.ordinal)));
+            let spans = match_styles(
+                re,
+                &m.text,
+                (m.id == hit.id).then_some(hit.ordinal),
+                self.prefs().light,
+            );
             viewport = viewport.child(
                 col()
                     .w(px(width))
@@ -502,6 +614,20 @@ mod tests {
     use super::{message_expand_keys, result_count_label};
     use crate::model::{Chat, Message, Role};
     use std::time::Duration;
+
+    #[test]
+    fn styles_current_match_by_utf8_ordinal_in_both_themes() {
+        let re = crate::session::occurrences::literal("тест", false).unwrap();
+        let text = "Тест 😀 тест";
+        for light in [true, false] {
+            let spans = super::match_styles(&re, text, Some(1), light);
+            assert_eq!(spans.len(), 2);
+            assert_eq!(&text[spans[0].0.clone()], "Тест");
+            assert_eq!(&text[spans[1].0.clone()], "тест");
+            assert_ne!(spans[0].1.background_color, spans[1].1.background_color);
+            assert!(spans.iter().all(|(_, style)| style.color.is_some()));
+        }
+    }
 
     #[test]
     fn formats_russian_result_count_pluralization() {

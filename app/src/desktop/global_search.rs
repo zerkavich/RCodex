@@ -1,11 +1,11 @@
 //! Non-blocking full-text search across all local chats and rollout sessions.
 use super::*;
-use crate::model::{Thread, is_worker_update};
+use crate::model::{Role, Thread, is_worker_update};
 use regex::{Regex, RegexBuilder};
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -18,6 +18,7 @@ const MAX_ROLLOUT_LINES: usize = 20_000;
 #[derive(Clone, Debug)]
 pub(super) struct SearchHit {
     pub thread_id: String,
+    pub rollout: Option<Thread>,
     pub message_id: Option<String>,
     pub title: String,
     pub project: String,
@@ -55,6 +56,8 @@ pub(super) struct State {
     pub truncated: bool,
     pub generation: u64,
     pub pending_find: Option<PendingFind>,
+    pub rollouts: Vec<Thread>,
+    pub rollout_generation: u64,
 }
 
 impl State {
@@ -63,6 +66,7 @@ impl State {
         self.hits.clear();
         self.busy = false;
         self.truncated = false;
+        self.pending_find = None;
         self.generation += 1;
     }
 }
@@ -124,8 +128,7 @@ fn project_label(cwd: &str) -> String {
         .to_owned()
 }
 
-/// Extract searchable user/assistant text from a single Codex rollout JSONL line.
-pub(super) fn extract_rollout_text(line: &str) -> Option<String> {
+fn rollout_message(line: &str) -> Option<(Role, String)> {
     let trimmed = line.trim();
     if trimmed.is_empty() || !trimmed.starts_with('{') {
         return None;
@@ -152,7 +155,10 @@ pub(super) fn extract_rollout_text(line: &str) -> Option<String> {
                 }
             }
         }
-        return (!parts.is_empty()).then(|| parts.join("\n"));
+        return (!parts.is_empty()).then(|| (
+            if role == "user" { Role::User } else { Role::Agent },
+            parts.join("\n"),
+        ));
     }
     if kind == "event_msg" {
         let payload = v.get("payload")?;
@@ -162,7 +168,10 @@ pub(super) fn extract_rollout_text(line: &str) -> Option<String> {
                 .get("message")
                 .and_then(Value::as_str)
                 .filter(|s| !s.trim().is_empty())
-                .map(str::to_owned);
+                .map(|text| (
+                    if ptype == "user_message" { Role::User } else { Role::Agent },
+                    text.to_owned(),
+                ));
         }
         return None;
     }
@@ -172,7 +181,7 @@ pub(super) fn extract_rollout_text(line: &str) -> Option<String> {
         && let Some(t) = v.get("text").and_then(Value::as_str)
         && !t.trim().is_empty()
     {
-        return Some(t.to_owned());
+        return Some((if role == "user" { Role::User } else { Role::Agent }, t.to_owned()));
     }
     None
 }
@@ -197,7 +206,7 @@ fn search_rollout_file(path: &Path, re: &Regex, max_hits: usize) -> Vec<(String,
         let Ok(line) = line else {
             break;
         };
-        let Some(text) = extract_rollout_text(&line) else {
+        let Some((_, text)) = rollout_message(&line) else {
             continue;
         };
         if let Some(m) = re.find(&text) {
@@ -234,7 +243,7 @@ fn collect_rollout_files(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
 fn rollout_session_meta(path: &Path) -> Option<(String, String, i64)> {
     let file = fs::File::open(path).ok()?;
     let mut first = String::new();
-    BufReader::new(file).read_line(&mut first).ok()?;
+    BufReader::new(file.take(64 * 1024)).read_line(&mut first).ok()?;
     let v: Value = serde_json::from_str(first.trim()).ok()?;
     let payload = v.get("payload").unwrap_or(&v);
     let id = payload
@@ -242,7 +251,7 @@ fn rollout_session_meta(path: &Path) -> Option<(String, String, i64)> {
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    if id.is_empty() {
+    if id.is_empty() || id.starts_with('@') {
         return None;
     }
     let cwd = payload
@@ -257,6 +266,69 @@ fn rollout_session_meta(path: &Path) -> Option<(String, String, i64)> {
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     Some((id, cwd, ts))
+}
+
+fn local_rollouts(home: &Path) -> Vec<Thread> {
+    let mut titles = HashMap::new();
+    if let Ok(file) = fs::File::open(home.join("session_index.jsonl")) {
+        for line in BufReader::new(file.take(MAX_ROLLOUT_BYTES)).lines().map_while(Result::ok) {
+            if let Ok(row) = serde_json::from_str::<Value>(&line)
+                && let (Some(id), Some(title)) = (row["id"].as_str(), row["thread_name"].as_str())
+                && !title.trim().is_empty()
+            {
+                titles.insert(id.to_owned(), one_line(title, 160));
+            }
+        }
+    }
+    let mut rows = Vec::new();
+    for (folder, depth, archived) in [("sessions", 4, false), ("archived_sessions", 2, true)] {
+        let mut paths = Vec::new();
+        collect_rollout_files(&home.join(folder), depth, &mut paths);
+        rows.extend(paths.into_iter().filter_map(|path| {
+            let (id, cwd, updated) = rollout_session_meta(&path)?;
+            Some(Thread {
+                title: titles.get(&id).cloned().unwrap_or_else(|| tr("Локальный чат").to_owned()),
+                id,
+                cwd,
+                updated,
+                path: path.to_string_lossy().into_owned(),
+                archived,
+                ..Thread::default()
+            })
+        }));
+    }
+    rows.sort_by(|a, b| b.updated.cmp(&a.updated).then_with(|| a.archived.cmp(&b.archived)));
+    let mut seen = HashSet::new();
+    rows.retain(|row| seen.insert(row.id.clone()));
+    rows
+}
+
+fn read_rollout(thread: &Thread, home: &Path) -> Option<Vec<Message>> {
+    let path = Path::new(&thread.path).canonicalize().ok()?;
+    let home = home.canonicalize().ok()?;
+    if !path.starts_with(home.join("sessions"))
+        && !path.starts_with(home.join("archived_sessions"))
+    {
+        return None;
+    }
+    if rollout_session_meta(&path)?.0 != thread.id {
+        return None;
+    }
+    let file = fs::File::open(path).ok()?;
+    let mut messages: Vec<Message> = Vec::new();
+    for (index, line) in BufReader::new(file.take(MAX_ROLLOUT_BYTES))
+        .lines()
+        .take(MAX_ROLLOUT_LINES)
+        .enumerate()
+    {
+        let Ok(line) = line else { break };
+        let Some((role, text)) = rollout_message(&line) else { continue };
+        if messages.last().is_some_and(|msg| msg.role == role && msg.text == text) {
+            continue;
+        }
+        messages.push(Message::new(&format!("rollout-{index}"), role, text));
+    }
+    Some(messages)
 }
 
 pub(super) fn search_chats_blocking(
@@ -300,6 +372,7 @@ pub(super) fn search_chats_blocking(
             let (snippet, hl) = make_snippet(&title, m.start()..m.end());
             hits.push(SearchHit {
                 thread_id: l.id.clone(),
+                rollout: None,
                 message_id: None,
                 title: title.clone(),
                 project: project_label(&l.cwd),
@@ -322,6 +395,7 @@ pub(super) fn search_chats_blocking(
                 if seen_snippets.insert(snippet.clone()) {
                     hits.push(SearchHit {
                         thread_id: l.id.clone(),
+                        rollout: None,
                         message_id: msg_id.clone(),
                         title: title.clone(),
                         project: project_label(&l.cwd),
@@ -359,6 +433,7 @@ pub(super) fn search_chats_blocking(
                 let (snippet, hl) = make_snippet(&title, m.start()..m.end());
                 hits.push(SearchHit {
                     thread_id: t.id.clone(),
+                    rollout: None,
                     message_id: None,
                     title: title.clone(),
                     project: project_label(&t.cwd),
@@ -376,6 +451,7 @@ pub(super) fn search_chats_blocking(
                 for (snippet, hl) in search_rollout_file(path, &re, MAX_HITS_PER_THREAD - count) {
                     hits.push(SearchHit {
                         thread_id: t.id.clone(),
+                        rollout: None,
                         message_id: None,
                         title: title.clone(),
                         project: project_label(&t.cwd),
@@ -396,6 +472,7 @@ pub(super) fn search_chats_blocking(
                 let (snippet, hl) = make_snippet(&t.snippet, m.start()..m.end());
                 hits.push(SearchHit {
                     thread_id: t.id.clone(),
+                    rollout: None,
                     message_id: None,
                     title,
                     project: project_label(&t.cwd),
@@ -416,29 +493,24 @@ pub(super) fn search_chats_blocking(
 
     // 3) Fallback scan of local CODEX_HOME/sessions & archived_sessions for any unindexed rollouts.
     if !truncated {
-        let mut files = Vec::new();
-        collect_rollout_files(&home.join("sessions"), 4, &mut files);
-        collect_rollout_files(&home.join("archived_sessions"), 2, &mut files);
-        for file in files {
+        for row in local_rollouts(home) {
             if hits.len() >= max_results {
                 truncated = true;
                 break;
             }
-            let Some((id, cwd, mtime)) = rollout_session_meta(&file) else {
-                continue;
-            };
-            if seen_threads.contains(&id) {
+            let id = &row.id;
+            if seen_threads.contains(id) {
                 continue;
             }
-            let found = search_rollout_file(&file, &re, MAX_HITS_PER_THREAD);
+            let found = search_rollout_file(Path::new(&row.path), &re, MAX_HITS_PER_THREAD);
             if found.is_empty() {
                 continue;
             }
             seen_threads.insert(id.clone());
             let (title, real_cwd, updated, _) = thread_index
-                .get(&id)
+                .get(id)
                 .cloned()
-                .unwrap_or_else(|| (tr("Локальный чат").to_owned(), cwd, mtime, String::new()));
+                .unwrap_or_else(|| (row.title.clone(), row.cwd.clone(), row.updated, row.path.clone()));
             let title = if title.trim().is_empty() {
                 tr("Локальный чат").to_owned()
             } else {
@@ -447,6 +519,7 @@ pub(super) fn search_chats_blocking(
             for (snippet, hl) in found {
                 hits.push(SearchHit {
                     thread_id: id.clone(),
+                    rollout: Some(row.clone()),
                     message_id: None,
                     title: title.clone(),
                     project: project_label(&real_cwd),
@@ -478,6 +551,81 @@ pub(super) fn search_chats_blocking(
 }
 
 impl Desktop {
+    pub(super) fn refresh_rollout_catalog(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.global_search.rollout_generation += 1;
+        let generation = self.global_search.rollout_generation;
+        let epoch = self.session.account_epoch;
+        let home = crate::transport::codex_home();
+        let work = cx.background_executor().spawn(async move { local_rollouts(&home) });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let rows = work.await;
+            let _ = weak.update(ctx, |t, cx| {
+                if t.global_search.rollout_generation == generation && t.session.account_epoch == epoch {
+                    t.global_search.rollouts = rows;
+                    cx.notify();
+                }
+            });
+        }).detach();
+    }
+
+    pub(super) fn open_rollout_fallback(&mut self, w: &mut Win, cx: &mut Cx) {
+        let chat = self.chat();
+        if chat.loaded || chat.loading || (self.session.ready && chat.history_error != Some(false)) {
+            return;
+        }
+        let mut thread = chat.info.clone();
+        if thread.path.is_empty()
+            && let Some(local) = self.global_search.rollouts.iter().find(|row| row.id == thread.id)
+        {
+            thread.path.clone_from(&local.path);
+        }
+        if thread.path.is_empty() {
+            return;
+        }
+        let epoch = self.session.account_epoch;
+        let slot = chat.draft_id.clone();
+        let chat = self.session.chat_mut();
+        chat.history_generation = chat.history_generation.wrapping_add(1);
+        let generation = chat.history_generation;
+        chat.loading = true;
+        let home = crate::transport::codex_home();
+        let work = cx.background_executor().spawn(async move {
+            let messages = read_rollout(&thread, &home);
+            (thread.id, messages)
+        });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let (id, messages) = work.await;
+            let _ = weak.update_in(ctx, |t, w, cx| {
+                if t.session.account_epoch != epoch
+                    || !t.session.chats.get(&id).is_some_and(|chat| {
+                        chat.draft_id == slot
+                            && chat.history_generation == generation
+                            && chat.loading
+                            && !chat.loaded
+                    })
+                {
+                    return;
+                }
+                let chat = t.session.chats.get_mut(&id).unwrap();
+                chat.loading = false;
+                if !chat.loaded {
+                    if let Some(messages) = messages {
+                        chat.messages = messages;
+                        chat.timeline_revision += 1;
+                        chat.loaded = true;
+                        chat.history_error = None;
+                    } else {
+                        chat.history_error = Some(false);
+                    }
+                }
+                if t.session.active == id {
+                    t.apply_pending_global_find(w, cx);
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     pub(super) fn schedule_global_search(&mut self, term: String, w: &mut Win, cx: &mut Cx) {
         self.global_search.generation += 1;
         let generation = self.global_search.generation;
@@ -580,8 +728,15 @@ impl Desktop {
         let term = hit.term;
         let target = hit.thread_id;
         let message_id = hit.message_id;
-        if self.session.active != target {
+        if let Some(thread) = hit.rollout {
+            self.switch_displayed(thread, w, cx);
+        } else if self.session.active != target {
             self.switch(target.clone(), w, cx);
+        }
+        if self.session.active != target {
+            self.session.banner = Some(tr("Chat unavailable").to_owned());
+            cx.notify();
+            return;
         }
         self.global_search.pending_find = Some(PendingFind {
             thread_id: target,
@@ -658,6 +813,12 @@ mod tests {
         assert!(ids.contains("t-disk"));
         assert!(hits.iter().all(|h| !h.highlight.is_empty()));
         assert!(hits.iter().any(|h| h.project == "ProjDisk"));
+        let thread = hits.iter().find_map(|hit| hit.rollout.as_ref()).unwrap();
+        let messages = super::read_rollout(thread, &dir).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].role, crate::model::Role::User);
+        assert_eq!(messages[1].role, crate::model::Role::Agent);
+        assert!(super::read_rollout(&threads[0], &dir).is_none());
 
         let _ = fs::remove_dir_all(&dir);
     }

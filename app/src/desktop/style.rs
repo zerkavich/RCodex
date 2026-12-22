@@ -190,37 +190,6 @@ pub(super) fn composer_border(light: bool, focused: bool) -> u32 {
     }
 }
 
-pub(super) fn dotted_name(name: impl Into<SharedString>, dot_color: u32) -> Div {
-    div()
-        .relative()
-        .pb(px(1.))
-        .min_w_0()
-        .child(label(name))
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, w, _| {
-                    let y = bounds.bottom() - px(1.);
-                    let mut x = bounds.left();
-                    let right = bounds.right();
-                    while x + px(1.) <= right {
-                        let dot_w = (right - x).min(px(1.5));
-                        w.paint_quad(gpui::fill(
-                            Bounds::new(point(x, y), size(dot_w, px(1.))),
-                            rgb(dot_color),
-                        ));
-                        x += px(3.5);
-                    }
-                },
-            )
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .h(px(1.)),
-        )
-}
-
 pub(super) fn row() -> Div {
     div().flex().flex_row().items_center()
 }

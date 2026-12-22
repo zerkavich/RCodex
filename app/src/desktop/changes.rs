@@ -517,9 +517,9 @@ impl Desktop {
             } else {
                 self.motion.hover_progress(&hover_key)
             };
-            let row_fg = animation::lerp_rgb(c.muted, hover_fg, h);
-            let add_fg = animation::lerp_rgb(c.muted, c.good, h);
-            let del_fg = animation::lerp_rgb(c.muted, c.bad, h);
+            let row_fg = rgb(c.muted);
+            let add_fg = rgb(c.good);
+            let del_fg = rgb(c.bad);
             let action = tr(if message.running {
                 "Editing"
             } else {
@@ -551,7 +551,7 @@ impl Desktop {
                 .h(px(24. * z))
                 .gap(px(7.))
                 .text_color(row_fg)
-                .child(icon("pencil", 14., if h > 0.5 { c.subtle } else { c.muted }))
+                .child(icon("pencil", 14., c.muted))
                 .child(label(action).flex_shrink_0())
                 .child(
                     tile(
@@ -561,8 +561,9 @@ impl Desktop {
                     )
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .rounded(px(4.))
-                    .hover(move |s| s.text_color(rgb(c.fg)))
-                    .child(dotted_name(name, c.dim).text_color(row_fg))
+                    .text_color(row_fg)
+                    .hover(move |s| s.text_color(rgb(c.fg)).underline())
+                    .child(label(name))
                     .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
                 )
                 .child(
@@ -870,7 +871,6 @@ impl Desktop {
             ));
 
         let ask_id = open_id.clone();
-        let open_panel_id = open_id.clone();
         let file_open_target = edit.file().to_owned();
         col()
             .w_full()
@@ -899,8 +899,7 @@ impl Desktop {
                         .gap(px(7.))
                         .text_size(px(12.5 * z))
                         .text_color(rgb(c.subtle))
-                        .hover(move |s| s.text_color(rgb(c.fg)))
-                        .child(label(name))
+                        .child(label(name).id("name").hover(move |s| s.text_color(rgb(c.fg)).underline()))
                         .child(stats(edit.added, edit.removed, c))
                         .tooltip(|w, cx| Tooltip::new(tr("View changes")).build(w, cx)),
                     )
@@ -923,14 +922,7 @@ impl Desktop {
                             ("inline-diff-open-file", id_ix * 512 + file_idx),
                             cx,
                             move |t, w, cx| {
-                                if let Some((path, _)) =
-                                    workspace::links::target(Path::new(&t.cwd()), &file_open_target)
-                                {
-                                    t.panel = Some(Panel::Files);
-                                    t.open_files(Some(path), w, cx);
-                                } else {
-                                    t.inspect_edit(&open_panel_id, Some(file_idx), w, cx);
-                                }
+                                t.open_file_in_panel(&file_open_target, w, cx);
                             },
                         )
                         .size(px(24.))
@@ -1003,9 +995,9 @@ impl Desktop {
         } else {
             self.motion.hover_progress(&group)
         };
-        let row_fg = animation::lerp_rgb(tint, hover_fg, h);
-        let add_fg = animation::lerp_rgb(c.muted, c.good, h);
-        let del_fg = animation::lerp_rgb(c.muted, c.bad, h);
+        let row_fg = rgb(tint);
+        let add_fg = rgb(c.good);
+        let del_fg = rgb(c.bad);
         let mut header = row()
             .w_full()
             .h(px(30. * z))
@@ -1037,7 +1029,7 @@ impl Desktop {
                 .gap(px(7.))
                 .px(px(2.))
                 .text_color(row_fg)
-                .child(icon("pencil", 14., if h > 0.5 { c.subtle } else { tint }))
+                .child(icon("pencil", 14., tint))
                 .child(if count == 1 {
                     let edit = &edits.files[0];
                     let action = tr(if message.running {
@@ -1061,8 +1053,9 @@ impl Desktop {
                             )
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .rounded(px(4.))
-                            .hover(move |s| s.text_color(rgb(c.fg)))
-                            .child(dotted_name(file_name(edit.file()), c.dim).text_color(row_fg))
+                            .text_color(row_fg)
+                            .hover(move |s| s.text_color(rgb(c.fg)).underline())
+                            .child(label(file_name(edit.file())))
                             .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
                         )
                         .into_any_element()
@@ -1216,20 +1209,22 @@ impl Desktop {
                     body = body.child(line(c))
                 }
                 body = body.child(
-                    tile(("edit-file", id_ix * 512 + i), cx, move |t, w, cx| {
-                        t.open_file_in_panel(&open_target, w, cx)
-                    })
-                    .px(px(11.))
+                    row().px(px(11.))
                     .gap(px(8.))
                     .w_full()
                     .h(px(36. * z))
-                    .hover(move |s| s.bg(rgb(c.hover)))
                     .child(icon(symbol, 14., color))
                     .child(
-                        label(display.1)
-                            .max_w(px(width * 0.5))
-                            .text_size(px(13. * z))
-                            .text_color(rgb(c.subtle)),
+                        tile(("edit-file", id_ix * 512 + i), cx, move |t, w, cx| {
+                            t.open_file_in_panel(&open_target, w, cx)
+                        })
+                        .min_w_0()
+                        .max_w(px(width * 0.5))
+                        .text_size(px(13. * z))
+                        .text_color(rgb(c.subtle))
+                        .hover(move |s| s.text_color(rgb(c.fg)).underline())
+                        .child(label(display.1))
+                        .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
                     )
                     .child(
                         label(display.0)
@@ -1266,8 +1261,7 @@ impl Desktop {
                         .child(icon("message-square", 12.5, c.muted))
                         .tooltip(|w, cx| Tooltip::new(tr("Спросить про diff")).build(w, cx)),
                     )
-                    .child(stats(edit.added, edit.removed, c))
-                    .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
+                    .child(stats(edit.added, edit.removed, c)),
                 );
             }
             if count > 5 {

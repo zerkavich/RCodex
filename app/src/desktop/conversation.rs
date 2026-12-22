@@ -617,7 +617,7 @@ impl Desktop {
                         top = top.child(button(
                             "share",
                             "upload",
-                            tr("Share or copy"),
+                            tr("Copy"),
                             c,
                             cx,
                             |t, _, _| t.popup(Menu::Share),
@@ -1274,37 +1274,17 @@ impl Desktop {
                     None
                 };
                 let user_fg = c.fg;
-                let text_el = if bubble_anim.is_some() {
-                    typography::user_message_with_swatches(
-                        ("user-text", id_ix),
-                        id_ix,
-                        &txt,
-                        z,
-                        self.prefs().light,
-                        user_fg,
-                        self.prefs().fonts.mono(),
-                    )
-                } else if let Some(part) = excerpt.filter(|_| !expanded) {
-                    typography::user_message_with_swatches(
-                        ("user-text", id_ix),
-                        id_ix,
-                        &format!("{part}…"),
-                        z,
-                        self.prefs().light,
-                        user_fg,
-                        self.prefs().fonts.mono(),
-                    )
-                } else {
-                    typography::user_message_with_swatches(
-                        ("user-text", id_ix),
-                        id_ix,
-                        &txt,
-                        z,
-                        self.prefs().light,
-                        user_fg,
-                        self.prefs().fonts.mono(),
-                    )
-                };
+                let display = excerpt.filter(|_| !expanded && bubble_anim.is_none())
+                    .map_or_else(|| txt.clone(), |part| format!("{part}…"));
+                let text_el = typography::user_message_with_swatches(
+                    id_ix,
+                    &display,
+                    z,
+                    self.prefs().light,
+                    user_fg,
+                    self.prefs().fonts.mono(),
+                    |text| self.chat_match_styles(src, &m.id, text),
+                );
                 let text_wrap = if long {
                     let top_mid = ((0.45) * 255.0_f32).round().clamp(0., 255.) as u32;
                     let fade_overlay = col()
@@ -1496,9 +1476,18 @@ impl Desktop {
                 }
                 if has_pasted {
                     let mut chips = col().gap(px(6.)).mb(px(if txt.is_empty() { 0. } else { 6. })).items_end();
+                    let mut preceding_matches = self.session.found.pattern()
+                        .map_or(0, |re| re.find_iter(&txt).count());
                     for (pi, blk) in pasted_blocks.iter().enumerate() {
+                        let match_offset = preceding_matches;
+                        preceding_matches += self.session.found.pattern()
+                            .map_or(0, |re| re.find_iter(&blk.body).count());
                         let paste_key = format!("paste/{id}/{pi}");
-                        let paste_open = chat.expanded.contains(&paste_key);
+                        let paste_open = chat.expanded.contains(&paste_key)
+                            || (src == ChatSource::Main
+                                && self.finder.place == Some(find_chat::Where::Chat)
+                                && self.session.found.active().is_some_and(|hit| hit.id == m.id)
+                                && self.session.found.pattern().is_some_and(|re| re.is_match(&blk.body)));
                         let lines = blk.body.lines().count().max(1);
                         let bytes = blk.body.len() as u64;
                         let meta = media::format_pasted_stats(lines, bytes);
@@ -1591,7 +1580,12 @@ impl Desktop {
                                             .text_size(px(12. * z * self.prefs().fonts.scale()))
                                             .line_height(px(17. * z * self.prefs().fonts.scale()))
                                             .text_color(rgb(c.fg))
-                                            .child(preview_body),
+                                            .child(gpui_base::SelectableText::new(
+                                                ("paste-text", id_ix * 31 + pi),
+                                                preview_body.clone(),
+                                            ).highlights(self.fragment_match_styles(
+                                                src, &m.id, &preview_body, match_offset,
+                                            ))),
                                     ),
                             );
                         }
@@ -1631,12 +1625,13 @@ impl Desktop {
                 let source_key = self.session.active.clone();
                 let thread_key = self.source_thread(src);
                 let source = chat_markdown_style(
-                    TextView::markdown(
-                        SharedString::from(format!("answer-{}-{thread_key}-{i}", src.prefix())),
-                        txt.clone(),
-                    )
-                    .selectable(true)
-                    .scrollable(false),
+                    self.matching_markdown(src, &m.id, &txt, cx)
+                        .unwrap_or_else(|| TextView::markdown(
+                            SharedString::from(format!("answer-{}-{thread_key}-{i}", src.prefix())),
+                            txt.clone(),
+                        ))
+                        .selectable(true)
+                        .scrollable(false),
                     c,
                     z,
                     self.prefs().light,
@@ -1867,8 +1862,12 @@ impl Desktop {
                                     .line_height(px(18. * z * self.prefs().fonts.scale()))
                                     .child(gpui_base::SelectableText::new(
                                         ("tool-detail", id_ix),
-                                        detail,
-                                    )),
+                                        detail.clone(),
+                                    ).highlights(if m.role == Role::Reasoning {
+                                        self.chat_match_styles(src, &m.id, &detail)
+                                    } else {
+                                        self.detail_match_styles(src, m, &detail)
+                                    })),
                             ),
                     )
                 }
@@ -1942,7 +1941,7 @@ impl Desktop {
             .rounded_md()
             .hover(move |s| s.bg(rgb(c.raised)))
             .child(icon("copy", 13., c.muted))
-            .tooltip(|w, cx| Tooltip::new(tr("Copy message")).build(w, cx)),
+            .tooltip(|w, cx| Tooltip::new(tr("Copy")).build(w, cx)),
         );
         if final_answer {
             if src == ChatSource::Main {

@@ -107,6 +107,7 @@ impl Session {
             chat.planning = edit.opts.planning;
             chat.speed.selected = edit.opts.speed.clone();
             if check && chat.info.cwd == edit.opts.cwd {
+                chat.history_generation = chat.history_generation.wrapping_add(1);
                 chat.loading = true;
                 self.chats.insert(id.clone(), chat);
                 self.switch(id.clone(), true);

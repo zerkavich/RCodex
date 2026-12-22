@@ -42,6 +42,68 @@ fn open(s: &mut Session, rx: &mpsc::Receiver<Value>, key: &str) {
     response(s, &req, json!({"data":[]}));
 }
 #[test]
+fn switch_displayed_chat_while_archived_history_is_loading() {
+    let (mut session, rx) = test_session();
+    session.archived.push(Thread {
+        id: "archive".into(),
+        archived: true,
+        ..Thread::default()
+    });
+    session.switch("archive".into(), true);
+    let archived_request = rx.recv_timeout(TEST_WAIT).unwrap();
+    assert_eq!(archived_request["method"], "thread/turns/list");
+    assert_eq!(archived_request["params"]["threadId"], "archive");
+    assert!(session.chat().info.archived && session.chat().loading);
+
+    session.search.push(Thread {
+        id: "hit".into(),
+        title: "Search hit".into(),
+        ..Thread::default()
+    });
+    let displayed = session.search.pop().unwrap();
+    session.switch_thread(displayed);
+    let hit_request = rx.recv_timeout(TEST_WAIT).unwrap();
+    assert_eq!(hit_request["params"]["threadId"], "hit");
+    assert_eq!(session.active, "hit");
+
+    response(&mut session, &archived_request, json!({"data":[]}));
+    assert_eq!(session.active, "hit");
+    assert!(session.chat().loading);
+    assert!(session.chats["archive"].loaded);
+    response(&mut session, &hit_request, json!({"data":[]}));
+    assert_eq!(session.chat().info.title, "Search hit");
+    assert!(session.chat().loaded);
+}
+
+#[test]
+fn find_user_pasted_blocks_uses_visible_fragment_ordinals() {
+    let (mut session, _) = test_session();
+    session.ready = false;
+    session.chat_mut().push(Message::new("pasted", Role::User,
+        "needle before\n\nPasted text (pasted-text-needle.txt):\nneedle body\n\nReferenced local file: D:\\needle.txt\n\nneedle after"));
+    session.find_in_chat("needle".into());
+    let hits = &session.found.hits;
+    assert_eq!(hits.len(), 3);
+    assert_eq!(hits.iter().map(|hit| hit.ordinal).collect::<Vec<_>>(), vec![0, 1, 2]);
+    assert!(hits[1].excerpt.contains("after"));
+    assert!(hits[2].excerpt.contains("body"));
+}
+
+#[test]
+fn history_load_invalidates_an_older_rollout_generation() {
+    let (mut session, rx) = test_session();
+    session.threads.push(Thread { id: "history-generation".into(), ..Thread::default() });
+    session.switch("history-generation".into(), true);
+    let request = rx.recv_timeout(TEST_WAIT).unwrap();
+    let first = session.chat().history_generation;
+    session.event(json!({"id":request["id"], "error":{"message":"unavailable"}}));
+    assert!(!session.chat().loading);
+    session.history(false);
+    assert!(session.chat().loading);
+    assert!(session.chat().history_generation > first);
+}
+
+#[test]
 fn start_stream_steer_and_interrupt() {
     let (mut s, rx) = test_session();
     s.chat_mut().info.model = "example".into();

@@ -401,9 +401,18 @@ impl Session {
         self.chats.insert(key.clone(), chat);
         self.switch(key, true);
     }
+    pub fn switch_thread(&mut self, thread: Thread) {
+        self.switch_to(thread.id.clone(), Some(thread), true);
+    }
     pub fn switch(&mut self, key: String, remember: bool) {
+        self.switch_to(key, None, remember);
+    }
+    fn switch_to(&mut self, key: String, displayed: Option<Thread>, remember: bool) {
         self.selection.cancel();
         if self.active == key {
+            if !self.chat().loaded {
+                self.history(false);
+            }
             return;
         }
         if !self.chats.contains_key(&key) {
@@ -414,6 +423,7 @@ impl Session {
                 .chain(&self.search)
                 .find(|t| t.id == key)
                 .cloned()
+                .or(displayed)
             {
                 let mut c = Chat::new(meta);
                 if self.prefs.default_read_only {
@@ -473,7 +483,9 @@ impl Session {
             return;
         }
         self.chat_mut().history_error = None;
-        self.chat_mut().loading = true;
+        let chat = self.chat_mut();
+        chat.history_generation = chat.history_generation.wrapping_add(1);
+        chat.loading = true;
         self.ask(Request::History(self.active.clone(), older),"thread/turns/list",json!({"threadId":self.active,"itemsView":"full","limit":8,"sortDirection":"desc","cursor":cursor}))
     }
     pub fn index(&mut self, archived: bool, next: bool) {

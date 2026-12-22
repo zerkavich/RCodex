@@ -622,7 +622,6 @@ impl Desktop {
             let name = SharedString::from(format!("{}-command-{i}", src.prefix()));
             let hover_cb = name.clone();
             let h = self.motion.hover_progress(&name);
-            let row_fg = animation::lerp_rgb(tint, c.strong(), h);
             let chev_opacity = if open { 1. } else { h };
             let mut wrap = col().w_full().flex_shrink_0().child(
                 tile(("command-label", id_ix), cx, move |t, _, _| {
@@ -635,31 +634,43 @@ impl Desktop {
                 .w_full()
                 .h(px(24. * z))
                 .gap(px(10.))
-                .text_color(row_fg)
+                .text_color(rgb(tint))
                 .child(
                     svg()
                         .path(format!("icons/{}.svg", msg.activity.symbol()))
                         .size(px(14.))
                         .flex_shrink_0()
-                        .text_color(row_fg),
+                        .text_color(rgb(tint)),
                 )
                 .child({
                     let title_text = crate::i18n::activity_title(msg);
                     if let Some(target_path) = msg.activity.target().map(str::to_owned) {
                         let tip = target_path.clone();
-                        tile(("activity-file-link", id_ix), cx, move |t, w, cx| {
-                            t.open_file_in_panel(&target_path, w, cx)
-                        })
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .flex_1()
-                        .min_w_0()
-                        .relative()
-                        .top(px(-0.75))
-                        .left(px(0.8))
-                        .hover(move |s| s.text_color(rgb(c.fg)))
-                        .child(label(title_text).flex_1())
-                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                        .into_any_element()
+                        let name = crate::model::file_name(&target_path);
+                        let (before, after) = title_text
+                            .rsplit_once(&name)
+                            .map_or_else(|| (format!("{title_text} "), String::new()), |(a, b)| {
+                                (a.to_owned(), b.to_owned())
+                            });
+                        row()
+                            .flex_1()
+                            .min_w_0()
+                            .relative()
+                            .top(px(-0.75))
+                            .left(px(0.8))
+                            .child(label(before))
+                            .child(
+                                tile(("activity-file-link", id_ix), cx, move |t, w, cx| {
+                                    t.open_file_in_panel(&target_path, w, cx)
+                                })
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .min_w_0()
+                                .hover(move |s| s.text_color(rgb(c.fg)).underline())
+                                .child(label(name))
+                                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                            )
+                            .child(label(after))
+                            .into_any_element()
                     } else {
                         label(title_text)
                             .relative()
@@ -756,7 +767,7 @@ impl Desktop {
                                 "output-text",
                                 id_ix,
                                 lines.as_ref(),
-                                Vec::new(),
+                                self.detail_match_styles(src, msg, &lines),
                                 z,
                                 self.prefs().light,
                                 c.fg,
@@ -900,6 +911,10 @@ impl Desktop {
                                 .child(gpui_base::SelectableText::new(
                                     ("cmd-text", id_ix),
                                     format!("$ {cmd}"),
+                                ).highlights(
+                                    self.chat_match_styles(src, &msg.id, cmd)
+                                        .into_iter()
+                                        .map(|(r, style)| (r.start + 2..r.end + 2, style)),
                                 )),
                         ),
                     )

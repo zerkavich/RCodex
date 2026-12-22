@@ -186,27 +186,27 @@ pub(super) fn inline_hex_text(
     id_prefix: &'static str,
     seed: usize,
     source: &str,
-    mention_spans: Vec<Range<usize>>,
+    spans: Vec<(Range<usize>, HighlightStyle)>,
     zoom: f32,
     light: bool,
     fg: u32,
     mono: SharedString,
 ) -> Div {
-    let matches = find_hex_colors(source);
+    let matches: Vec<_> = find_hex_colors(source).into_iter().filter(|(hex, _)| {
+        !spans.iter().any(|(span, style)| {
+            style.background_color.is_some() && span.start < hex.end && hex.start < span.end
+        })
+    }).collect();
+    let slice_spans = |start, end| {
+        spans.iter().filter_map(move |(span, style)| {
+            let a = span.start.max(start);
+            let b = span.end.min(end);
+            (a < b).then(|| (a - start..b - start, *style))
+        })
+    };
     if matches.is_empty() {
         return col().child(
-            SelectableText::new((id_prefix, seed), source.to_owned()).highlights(
-                mention_spans.into_iter().map(|span| {
-                    (
-                        span,
-                        HighlightStyle {
-                            color: Some(rgb(0x71e878).into()),
-                            font_weight: Some(FontWeight::SEMIBOLD),
-                            ..Default::default()
-                        },
-                    )
-                }),
-            ),
+            SelectableText::new((id_prefix, seed), source.to_owned()).highlights(spans),
         );
     }
 
@@ -227,14 +227,6 @@ pub(super) fn inline_hex_text(
             .collect();
 
         if line_matches.is_empty() {
-            let local_spans: Vec<_> = mention_spans
-                .iter()
-                .filter_map(|s| {
-                    let a = s.start.max(line_start);
-                    let b = s.end.min(eff_end);
-                    (a < b).then_some((a - line_start)..(b - line_start))
-                })
-                .collect();
             let txt = if line_str.is_empty() {
                 " ".to_owned()
             } else {
@@ -245,16 +237,7 @@ pub(super) fn inline_hex_text(
                     .w_full()
                     .child(
                         SelectableText::new((id_prefix, seed.wrapping_mul(1009).wrapping_add(text_ix)), txt)
-                            .highlights(local_spans.into_iter().map(|span| {
-                                (
-                                    span,
-                                    HighlightStyle {
-                                        color: Some(rgb(0x71e878).into()),
-                                        font_weight: Some(FontWeight::SEMIBOLD),
-                                        ..Default::default()
-                                    },
-                                )
-                            })),
+                            .highlights(slice_spans(line_start, eff_end)),
                     )
                     .into_any_element(),
             );
@@ -281,14 +264,7 @@ pub(super) fn inline_hex_text(
                     let word = &slice[w_start..w_end];
                     let abs_start = base_offset + w_start;
                     let abs_end = base_offset + w_end;
-                    let local_spans: Vec<_> = mention_spans
-                        .iter()
-                        .filter_map(|s| {
-                            let a = s.start.max(abs_start);
-                            let b = s.end.min(abs_end);
-                            (a < b).then_some((a - abs_start)..(b - abs_start))
-                        })
-                        .collect();
+                    let local_spans: Vec<_> = slice_spans(abs_start, abs_end).collect();
                     if local_spans.is_empty() {
                         segs.push(
                             div()
@@ -302,16 +278,7 @@ pub(super) fn inline_hex_text(
                                 (id_prefix, seed.wrapping_mul(1009).wrapping_add(*text_ix)),
                                 word.to_owned(),
                             )
-                            .highlights(local_spans.into_iter().map(|span| {
-                                (
-                                    span,
-                                    HighlightStyle {
-                                        color: Some(rgb(0x71e878).into()),
-                                        font_weight: Some(FontWeight::SEMIBOLD),
-                                        ..Default::default()
-                                    },
-                                )
-                            }))
+                            .highlights(local_spans)
                             .into_any_element(),
                         );
                         *text_ix += 1;
@@ -519,16 +486,22 @@ pub(super) fn plain_display_text(source: &str) -> String {
 }
 
 pub(super) fn user_message_with_swatches(
-    _id: impl Into<ElementId>,
     seed: usize,
     source: &str,
     zoom: f32,
     light: bool,
     fg: u32,
     mono: SharedString,
+    find: impl FnOnce(&str) -> Vec<(Range<usize>, HighlightStyle)>,
 ) -> Div {
     let (text, spans) = readable_mentions(source);
-    inline_hex_text("user-text", seed, &text, spans, zoom, light, fg, mono)
+    let matches = find(&text);
+    let mentions = spans.into_iter().map(|span| (span, HighlightStyle {
+        color: Some(rgb(0x71e878).into()),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..Default::default()
+    }));
+    inline_hex_text("user-text", seed, &text, mentions.chain(matches).collect(), zoom, light, fg, mono)
 }
 
 pub(super) fn scrollbar(handle: &ScrollHandle, light: bool) -> impl IntoElement {

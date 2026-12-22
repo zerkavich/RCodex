@@ -252,6 +252,10 @@ fn disk_components(path: &Path) -> Option<(u8, Vec<&str>)> {
 
 pub fn open_local_preview(path: &Path) -> anyhow::Result<std::fs::File> {
     anyhow::ensure!(preview_path(path), "Unsupported preview format");
+    open_referenced_file(path)
+}
+
+pub fn open_referenced_file(path: &Path) -> anyhow::Result<std::fs::File> {
     let file = open_local_target(path, true)?;
     anyhow::ensure!(file.metadata()?.is_file(), "Select a regular file");
     Ok(file)

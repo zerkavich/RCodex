@@ -7,6 +7,7 @@ pub(super) struct Picker {
     pub(super) track: Rc<Cell<Option<Bounds<Pixels>>>>,
     opened_anchor: Option<Bounds<Pixels>>,
     models_scroll: ScrollHandle,
+    pressed_at: Option<Pixels>,
     drag: Option<f32>,
     hold_started: Option<Instant>,
     hold_progress: f32,
@@ -23,7 +24,12 @@ const PERSISTENT_HOLD_RETREAT: f32 = 0.15;
 
 impl Picker {
     pub(super) fn is_dragging(&self) -> bool {
-        self.drag.is_some()
+        self.pressed_at.is_some()
+    }
+    fn moved_enough_to_drag(&self, x: Pixels) -> bool {
+        self.pressed_at.is_some_and(|start| {
+            self.drag.is_some() || (x - start).abs() >= px(3.)
+        })
     }
     pub(super) fn is_holding(&self) -> bool {
         self.hold_started.is_some()
@@ -142,15 +148,33 @@ fn blur_morph_label(
     weight: FontWeight,
     centered_w: Option<f32>,
     clip: bool,
+    progress_fill: Option<(f32, Rgba)>,
 ) -> AnyElement {
-    let styled = |text: String, color: Rgba| {
+    let styled = |text: String, color: Rgba, fill: Option<(f32, Rgba)>| {
         let mut el = div()
             .whitespace_nowrap()
             .flex_shrink_0()
             .text_color(color)
             .text_size(px(size_px))
             .font_weight(weight)
-            .child(text);
+            .relative()
+            .child(text.clone())
+            .when_some(fill, |el, (progress, fill_color)| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(relative(progress.clamp(0., 1.)))
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .whitespace_nowrap()
+                                .text_color(fill_color)
+                                .child(text),
+                        ),
+                )
+            });
         if let Some(lh) = line_h {
             el = el.line_height(px(lh));
         }
@@ -179,7 +203,7 @@ fn blur_morph_label(
                 .into_any_element()
         }
     };
-    let emit_blurred = |slot: &mut Vec<AnyElement>, text: &str, color: Rgba, vis: f32, blur: f32| {
+    let emit_blurred = |slot: &mut Vec<AnyElement>, text: &str, color: Rgba, vis: f32, blur: f32, fill| {
         if vis <= 0.008 {
             return;
         }
@@ -199,18 +223,18 @@ fn blur_morph_label(
                     (-rx_in, ry_in),
                     (rx_in, ry_in),
                 ] {
-                    slot.push(place(styled(text.to_owned(), color), dx, dy, in_a));
+                    slot.push(place(styled(text.to_owned(), color, fill), dx, dy, in_a));
                 }
             }
             if out_a > 0.008 {
                 for (dx, dy) in [(-rx_out, 0.), (rx_out, 0.), (0., -ry_out), (0., ry_out)] {
-                    slot.push(place(styled(text.to_owned(), color), dx, dy, out_a));
+                    slot.push(place(styled(text.to_owned(), color, fill), dx, dy, out_a));
                 }
             }
         }
         let core_a = (vis * (1. - 0.72 * blur)).clamp(0., 1.);
         if core_a > 0.008 {
-            slot.push(place(styled(text.to_owned(), color), 0., 0., core_a));
+            slot.push(place(styled(text.to_owned(), color, fill), 0., 0., core_a));
         }
     };
 
@@ -222,10 +246,10 @@ fn blur_morph_label(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(styled(curr, curr_color))
+                .child(styled(curr, curr_color, progress_fill))
                 .into_any_element();
         }
-        return styled(curr, curr_color).into_any_element();
+        return styled(curr, curr_color, progress_fill).into_any_element();
     };
 
     let in_vis = t.powf(0.82);
@@ -234,8 +258,8 @@ fn blur_morph_label(
     let out_blur = t.powf(1.15);
 
     let mut layers = Vec::with_capacity(18);
-    emit_blurred(&mut layers, &prev_text, prev_color, out_vis, out_blur);
-    emit_blurred(&mut layers, &curr, curr_color, in_vis, in_blur);
+    emit_blurred(&mut layers, &prev_text, prev_color, out_vis, out_blur, None);
+    emit_blurred(&mut layers, &curr, curr_color, in_vis, in_blur, progress_fill);
 
     if let Some(w) = centered_w {
         div()
@@ -251,7 +275,7 @@ fn blur_morph_label(
             .relative()
             .flex_shrink_0()
             .when(clip, |s| s.overflow_hidden())
-            .child(styled(curr, curr_color).opacity(0.))
+            .child(styled(curr, curr_color, progress_fill).opacity(0.))
             .children(layers)
             .into_any_element()
     }
@@ -332,6 +356,7 @@ impl Desktop {
             FontWeight::NORMAL,
             animated_w,
             true,
+            None,
         );
         row()
             .id("reasoning-picker")
@@ -340,6 +365,7 @@ impl Desktop {
             .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.click_xy = (e.position().x.into(), e.position().y.into());
+                this.reasoning_picker.pressed_at = None;
                 this.reasoning_picker.drag = None;
                 this.reasoning_picker.thumb_hovered = false;
                 if matches!(this.menu, Some(Menu::Reasoning | Menu::ReasoningModels)) {
@@ -388,7 +414,7 @@ impl Desktop {
     }
 
     pub(super) fn drag_effort(&mut self, x: Pixels, cx: &mut Cx) {
-        if self.reasoning_picker.drag.is_some()
+        if self.reasoning_picker.moved_enough_to_drag(x)
             && let Some(bounds) = self.reasoning_picker.track.get()
         {
             let ratio = ratio_at(bounds, x);
@@ -426,7 +452,8 @@ impl Desktop {
     pub(super) fn finish_effort_drag(&mut self, x: Pixels, cx: &mut Cx) {
         let hold_ready = self.reasoning_picker.hold_ready;
         self.reasoning_picker.clear_hold();
-        if self.reasoning_picker.drag.take().is_some()
+        self.reasoning_picker.drag = None;
+        if self.reasoning_picker.pressed_at.take().is_some()
             && let Some(bounds) = self.reasoning_picker.track.get()
             && let Some(model) = self.session.model()
         {
@@ -525,6 +552,9 @@ impl Desktop {
     pub(super) fn live_reasoning_effort(&self) -> (String, bool) {
         if let Some((_, effort)) = self.session.profile().locked_model() {
             return (effort.to_owned(), is_purple_effort(effort));
+        }
+        if self.reasoning_picker.is_holding() {
+            return ("persistent".to_owned(), true);
         }
         if let Some(model) = self.session.model()
             && !model.efforts.is_empty()
@@ -627,15 +657,6 @@ impl Desktop {
                 });
             let can_choose = locked.is_none() && !self.session.models.is_empty();
             let ultra_blend = self.motion.effort_ultra_blend;
-            let header_fill_t = if hold_ready {
-                1.
-            } else if hold_active {
-                hold_progress
-            } else if persistent_selected {
-                ultra_blend
-            } else {
-                0.
-            };
             let accent_blue = if light {
                 EFFORT_ACCENT_LIGHT
             } else {
@@ -643,12 +664,10 @@ impl Desktop {
             };
             let persistent_title = if light { 0x4b1dbc } else { 0xb28cff };
             let base_header_color = animation::lerp_rgb(accent_blue, PURPLE_ULTRA, ultra_blend);
-            let header_effort_color = if header_fill_t > 0.01 {
-                animation::lerp_rgb(
-                    if ultra_blend > 0.5 { PURPLE_ULTRA } else { accent_blue },
-                    persistent_title,
-                    header_fill_t,
-                )
+            let header_effort_color = if hold_active {
+                rgb(if light { 0x6b7280 } else { 0x9ca3af })
+            } else if persistent_selected {
+                animation::lerp_rgb(PURPLE_ULTRA, persistent_title, ultra_blend)
             } else {
                 base_header_color
             };
@@ -657,10 +676,10 @@ impl Desktop {
             } else {
                 accent_blue
             });
-            let display_effort = if hold_ready {
-                "persistent"
+            let display_effort = if self.motion.effort_label_curr.is_empty() {
+                effort_label(selected)
             } else {
-                selected
+                self.motion.effort_label_curr.clone()
             };
             let family = self.prefs().fonts.body();
             let effort_slot_w = model
@@ -671,51 +690,22 @@ impl Desktop {
                         .fold(0.0_f32, f32::max)
                 })
                 .unwrap_or(0.)
-                .max(measure_effort_width(w, &family, &effort_label(display_effort), 16.))
+                .max(measure_effort_width(w, &family, &display_effort, 16.))
                 .clamp(96., 168.)
                 + 8.;
-            let effort_el = if hold_active && !hold_ready {
-                let target_text = effort_label("persistent");
-                let chars: Vec<char> = target_text.chars().collect();
-                let n = chars.len().max(1);
-                let fill_p = hold_progress.clamp(0., 1.);
-                let base_rgb = if light { 0x6b7280 } else { 0x9ca3af };
-                let mut filled_row = row()
-                    .h(px(24.))
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(16.))
-                    .line_height(px(24.))
-                    .font_weight(FontWeight::SEMIBOLD);
-                for (idx, ch) in chars.iter().enumerate() {
-                    let frac = (idx as f32 + 0.5) / n as f32;
-                    let t = ((fill_p - frac + 0.14) / 0.24).clamp(0., 1.);
-                    let ch_col = animation::lerp_rgb(base_rgb, persistent_title, t);
-                    filled_row = filled_row.child(
-                        div()
-                            .flex_shrink_0()
-                            .text_color(ch_col)
-                            .child(ch.to_string()),
-                    );
-                }
-                col()
-                    .items_center()
-                    .min_w(px(effort_slot_w.ceil()))
-                    .child(filled_row)
-            } else {
-                col().items_center().child(blur_morph_label(
-                    effort_label(display_effort),
-                    header_effort_color,
-                    self.motion.effort_label_prev.clone(),
-                    prev_header_color,
-                    self.motion.effort_label_t,
-                    16.,
-                    Some(24.),
-                    FontWeight::SEMIBOLD,
-                    Some(effort_slot_w.ceil()),
-                    false,
-                ))
-            };
+            let effort_el = col().items_center().child(blur_morph_label(
+                display_effort,
+                header_effort_color,
+                self.motion.effort_label_prev.clone(),
+                prev_header_color,
+                self.motion.effort_label_t,
+                16.,
+                Some(24.),
+                FontWeight::SEMIBOLD,
+                Some(effort_slot_w.ceil()),
+                false,
+                hold_active.then_some((hold_progress, rgb(persistent_title))),
+            ));
             let model_label = row()
                 .gap(px(3.))
                 .items_center()
@@ -866,8 +856,8 @@ impl Desktop {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|t, e: &MouseDownEvent, _, cx| {
-                            if let Some(bounds) = t.reasoning_picker.track.get() {
-                                t.reasoning_picker.drag = Some(ratio_at(bounds, e.position.x));
+                            if t.reasoning_picker.track.get().is_some() {
+                                t.reasoning_picker.pressed_at = Some(e.position.x);
                                 cx.stop_propagation();
                                 cx.notify();
                             }
@@ -1494,6 +1484,7 @@ impl Desktop {
                 {
                     return;
                 }
+                t.reasoning_picker.pressed_at = None;
                 t.reasoning_picker.drag = None;
                 t.reasoning_picker.thumb_hovered = false;
                 t.reasoning_picker.opened_anchor = None;
@@ -1532,6 +1523,19 @@ mod tests {
         assert_eq!(step_at(bounds, px(128.), 5), 2);
         assert_eq!(step_at(bounds, px(250.), 5), 4);
         assert_eq!(step_at(bounds, px(180.), 1), 0);
+    }
+
+    #[test]
+    fn click_keeps_the_motion_track_until_drag_threshold() {
+        let mut picker = super::Picker {
+            pressed_at: Some(gpui::px(30.)),
+            ..Default::default()
+        };
+        assert!(!picker.moved_enough_to_drag(gpui::px(30.)));
+        assert!(!picker.moved_enough_to_drag(gpui::px(32.)));
+        assert!(picker.moved_enough_to_drag(gpui::px(33.)));
+        picker.drag = Some(0.5);
+        assert!(picker.moved_enough_to_drag(gpui::px(30.)));
     }
 
     #[test]

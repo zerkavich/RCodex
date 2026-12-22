@@ -75,6 +75,11 @@ pub fn open_chat_text(root: &Path, path: &Path) -> Result<Document> {
     read_text(root, path, path.to_owned(), file, true)
 }
 
+pub fn open_referenced_text(root: &Path, path: &Path) -> Result<Document> {
+    let file = super::links::open_referenced_file(path)?;
+    read_text(root, path, path.to_owned(), file, true)
+}
+
 pub fn open_attachment_text(root: &Path, path: &Path) -> Result<Document> {
     let raw_s = path.to_string_lossy();
     let norm = raw_s

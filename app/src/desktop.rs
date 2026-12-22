@@ -987,6 +987,7 @@ impl Desktop {
                         let identity = this.session.account_epoch;
                         let had_account = this.session.account_loaded;
                         let count = this.session.chat().messages.len();
+                        let was_loading = this.session.chat().loading;
                         let at_end = this.at_end();
                         if this.chat().loading
                             && let Some(anchor) = &mut this.earlier_anchor
@@ -1016,6 +1017,9 @@ impl Desktop {
                             this.shelf = Default::default();
                             this.target.clear();
                             this.hovered_thread = None;
+                            this.global_search.reset();
+                            this.global_search.rollout_generation += 1;
+                            this.global_search.rollouts.clear();
                             this.expanded.clear();
                             this.attention = Default::default();
                             this.side_scroll = ScrollHandle::new();
@@ -1081,6 +1085,9 @@ impl Desktop {
                         } else {
                             this.sync_editor(window, cx);
                             this.update_side(window, cx)
+                        }
+                        if was_loading && this.session.active == old {
+                            this.open_rollout_fallback(window, cx);
                         }
                         this.project_events(window, cx);
                         this.collect_notifications(window, cx);
@@ -1959,18 +1966,34 @@ impl Desktop {
         self.changed_thread(w, cx)
     }
     fn switch(&mut self, key: String, w: &mut Win, cx: &mut Cx) {
-        if self.session.active != key {
+        self.switch_chat(key, None, w, cx);
+    }
+    fn switch_displayed(&mut self, thread: Thread, w: &mut Win, cx: &mut Cx) {
+        self.switch_chat(thread.id.clone(), Some(thread), w, cx);
+    }
+    fn switch_chat(&mut self, key: String, displayed: Option<Thread>, w: &mut Win, cx: &mut Cx) {
+        let old = self.session.active.clone();
+        if old != key {
             self.flush_current_draft(cx);
+            self.prev_scroll();
         }
-        self.prev_scroll();
-        self.session.switch(key, true);
-        self.changed_thread(w, cx)
+        if let Some(thread) = displayed {
+            self.session.switch_thread(thread);
+        } else {
+            self.session.switch(key, true);
+        }
+        if old != self.session.active {
+            self.hovered_thread = None;
+            self.changed_thread(w, cx);
+        }
+        self.open_rollout_fallback(w, cx);
     }
     fn navigate(&mut self, back: bool, w: &mut Win, cx: &mut Cx) {
         self.flush_current_draft(cx);
         self.prev_scroll();
         self.session.navigate(back);
-        self.changed_thread(w, cx)
+        self.changed_thread(w, cx);
+        self.open_rollout_fallback(w, cx);
     }
     fn send(&mut self, w: &mut Win, cx: &mut Cx) {
         self.send_action(self.prefs().queue_default, w, cx)
@@ -2175,7 +2198,7 @@ impl Desktop {
             HidePanel => self.toggle_workspace(w, cx),
             Find => self.open_page_find(w, cx),
             New => self.add_tab(w, cx),
-            Palette => self.show_modal(Modal::Search, w, cx),
+            Palette => self.open_search(palette::Scope::All, w, cx),
             Bookmark => self.bookmark_current(w, cx),
             Bookmarks => self.show_modal(Modal::Bookmarks, w, cx),
             Annotate => self.toggle_annotation(w, cx),

@@ -98,11 +98,11 @@ enum Command {
 #[derive(Debug, Clone)]
 enum ResultAction {
     Do(Command),
-    Thread(String),
+    Thread(Thread),
     Tab(u64),
     File(String),
     TextHit(global_search::SearchHit),
-    More,
+    More(bool),
 }
 struct Hit {
     action: ResultAction,
@@ -295,6 +295,7 @@ fn last_code(text: &str) -> Option<String> {
 impl Desktop {
     pub(super) fn open_search(&mut self, scope: Scope, w: &mut Win, cx: &mut Cx) {
         self.show_modal(Modal::Search, w, cx);
+        self.refresh_rollout_catalog(w, cx);
         self.set_scope(scope, w, cx)
     }
     pub(super) fn set_scope(&mut self, scope: Scope, w: &mut Win, cx: &mut Cx) {
@@ -436,6 +437,8 @@ impl Desktop {
                 .iter()
                 .filter(|_| !q.is_empty() && fresh)
                 .chain(&self.session.threads)
+                .chain(&self.session.archived)
+                .chain(&self.global_search.rollouts)
             {
                 if seen.len() >= limit {
                     break;
@@ -467,7 +470,7 @@ impl Desktop {
                     )
                 };
                 hits.push(Hit {
-                    action: ResultAction::Thread(thread.id.clone()),
+                    action: ResultAction::Thread(thread.clone()),
                     label: thread.title.clone(),
                     info,
                     group,
@@ -494,13 +497,13 @@ impl Desktop {
                 && !self.session.searching
                 && !self.session.listing
                 && if q.is_empty() {
-                    self.session.more.is_some()
+                    self.session.more.is_some() || self.session.arch_more.is_some()
                 } else {
                     fresh && self.session.search_more.is_some()
                 }
             {
                 hits.push(Hit {
-                    action: ResultAction::More,
+                    action: ResultAction::More(self.session.more.is_none()),
                     label: tr("Load more chats").into(),
                     info: String::new(),
                     hotkey: "",
@@ -681,9 +684,9 @@ impl Desktop {
                 self.set_scope(Scope::Text, w, cx);
                 return;
             }
-            ResultAction::More => {
+            ResultAction::More(archived) => {
                 if self.query.read(cx).value().trim().is_empty() {
-                    self.session.index(false, true)
+                    self.session.index(archived, true)
                 } else {
                     self.session.load_more_search()
                 }
@@ -707,7 +710,7 @@ impl Desktop {
                     self.sync_url(w, cx)
                 }
             }
-            ResultAction::Thread(id) => self.switch(id, w, cx),
+            ResultAction::Thread(thread) => self.switch_displayed(thread, w, cx),
             ResultAction::TextHit(hit) => self.open_global_search_hit(hit, w, cx),
             ResultAction::Do(command) => match command {
                 WindowNew => self.launch_window(None, w, cx),
@@ -779,7 +782,7 @@ impl Desktop {
                 Forward => self.navigate(false, w, cx),
                 SearchFiles | SearchChats | SearchText => {}
             },
-            ResultAction::More => {}
+            ResultAction::More(_) => {}
         }
         cx.notify()
     }
@@ -874,10 +877,18 @@ impl Desktop {
             }
             let selected = i == self.selected_index;
             let action = hit.action;
+            let row_id = SharedString::from(match &action {
+                ResultAction::Thread(thread) => format!("palette-chat/{}", thread.id),
+                ResultAction::TextHit(hit) => format!(
+                    "palette-text/{}/{}/{}/{}",
+                    hit.thread_id, hit.title_match, hit.highlight.start, hit.snippet,
+                ),
+                _ => format!("palette-hit/{i}"),
+            });
             let row = if let Some((snippet, hl)) = hit.snippet {
                 let snippet_el =
                     StyledText::new(snippet).with_highlights([(hl, match_mark)]);
-                tile(("palette-hit", i), cx, move |t, w, cx| {
+                tile(row_id, cx, move |t, w, cx| {
                     t.activate_hit(action.clone(), w, cx)
                 })
                 .w_full()
@@ -922,7 +933,7 @@ impl Desktop {
                         .child(snippet_el),
                 )
             } else {
-                tile(("palette-hit", i), cx, move |t, w, cx| {
+                tile(row_id, cx, move |t, w, cx| {
                     t.activate_hit(action.clone(), w, cx)
                 })
                 .h(px(37.))

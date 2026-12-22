@@ -212,6 +212,10 @@ pub(super) fn resolve_project_file_path(
     workspace::links::target(Path::new(cwd), trimmed).map(|(p, _)| p)
 }
 
+fn open_external_referenced(root: &Path, path: &Path) -> anyhow::Result<Loaded> {
+    document::open_referenced_text(root, path).map(Loaded::Text)
+}
+
 impl Desktop {
     pub(super) fn open_file_in_panel(&mut self, raw_path: &str, w: &mut Win, cx: &mut Cx) {
         let cwd = self.cwd();
@@ -223,9 +227,14 @@ impl Desktop {
             .map(|(rel, _)| rel.clone())
             .chain(self.review.visible_files().into_iter().map(|(p, _, _, _)| p))
             .collect();
-        if let Some(path) = resolve_project_file_path(&cwd, raw_path, &known) {
+        let project_path = resolve_project_file_path(&cwd, raw_path, &known);
+        let reference = links::absolute_preview(raw_path);
+        if let Some(path) = project_path {
             self.panel = Some(Panel::Files);
-            self.open_files(Some(path), w, cx);
+            self.open_location(Some(path), reference.and_then(|(_, loc)| loc), w, cx);
+        } else if let Some((path, loc)) = reference {
+            self.panel = Some(Panel::Files);
+            self.open_file_location(Some(path), loc, true, w, cx);
         } else {
             self.session.banner = Some("The file is outside the current project.".into());
             cx.notify();
@@ -239,7 +248,9 @@ impl Desktop {
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_else(|| abs_path.to_string_lossy().replace('\\', "/"));
         self.open_panel(Panel::Review, w, cx);
-        if self.review.has_chat_file(&rel) && self.review.snapshot.error.is_some() {
+        if self.review.has_chat_file(&rel)
+            && (!abs_path.starts_with(&root) || self.review.snapshot.error.is_some())
+        {
             self.review.select(workspace::review::Scope::Chat);
         }
         self.review.jump(&rel);
@@ -269,7 +280,8 @@ impl Desktop {
             }
             self.files.close(&path);
         }
-        self.open_files(Some(path), w, cx)
+        let external = path.is_absolute() && !path.starts_with(&self.files.root);
+        self.open_file_location(Some(path), None, external, w, cx)
     }
     pub(super) fn open_files(&mut self, path: Option<PathBuf>, w: &mut Win, cx: &mut Cx) {
         self.open_location(path, None, w, cx)
@@ -457,6 +469,16 @@ impl Desktop {
         w: &mut Win,
         cx: &mut Cx,
     ) {
+        self.open_file_location(path, loc, false, w, cx)
+    }
+    fn open_file_location(
+        &mut self,
+        path: Option<PathBuf>,
+        loc: Option<Location>,
+        external: bool,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
         let root = PathBuf::from(self.cwd());
         let path = path.unwrap_or_else(|| root.clone());
         let f = &mut self.files;
@@ -486,7 +508,11 @@ impl Desktop {
         f.selected = None;
         f.loading = true;
         let work = cx.background_executor().spawn(async move {
-            let result = document::open(&root, &path);
+            let result = if external {
+                open_external_referenced(&root, &path)
+            } else {
+                document::open(&root, &path)
+            };
             (root, path, result)
         });
         cx.spawn_in(w, async move |weak, ctx| {
@@ -827,7 +853,7 @@ impl Desktop {
                 cx,
                 |t, w, cx| {
                     let next = if let Some(path) = &t.files.selected {
-                        path.parent()
+                        path.parent().filter(|p| p.starts_with(&t.files.root))
                     } else if t.files.dir != t.files.root {
                         t.files.dir.parent()
                     } else {
@@ -1088,6 +1114,34 @@ impl Desktop {
 mod tests {
     use super::resolve_project_file_path;
     use std::{fs, path::Path};
+
+    #[test]
+    fn open_external_referenced() {
+        let dir = std::env::temp_dir().join(format!("files-reference-{}", uuid::Uuid::new_v4()));
+        let root = dir.join("chat-cwd");
+        fs::create_dir_all(&root).unwrap();
+        let target = dir.join("outside.rs");
+        fs::write(&target, "fn outside() {}").unwrap();
+
+        let super::Loaded::Text(doc) = super::open_external_referenced(&root, &target).unwrap()
+        else {
+            panic!("expected text preview");
+        };
+        assert_eq!(doc.text.as_ref(), "fn outside() {}");
+        assert!(doc.read_only);
+        assert!(super::open_external_referenced(&root, &dir.join("missing.rs")).is_err());
+        assert!(super::open_external_referenced(&root, &dir).is_err());
+        fs::write(&target, b"binary\0data").unwrap();
+        assert!(super::open_external_referenced(&root, &target).is_err());
+        fs::write(&target, vec![b'x'; 1_048_577]).unwrap();
+        let super::Loaded::Text(doc) = super::open_external_referenced(&root, &target).unwrap()
+        else {
+            panic!("expected bounded text preview");
+        };
+        assert!(doc.text.ends_with("Preview limited to 1 MB"));
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn resolves_relative_and_bare_project_file_paths() {

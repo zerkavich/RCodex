@@ -3,7 +3,7 @@
 //! live timeline or consumes its independent pagination cursor.
 use super::*;
 use regex::{Regex, RegexBuilder};
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 const MAX_HITS: usize = 2000;
 #[derive(Clone, Debug)]
 pub struct Hit {
@@ -94,16 +94,32 @@ impl Results {
         for msg in &chat.messages {
             if crate::model::is_worker_update(msg)
                 || (!work && matches!(msg.role, Role::Reasoning | Role::Tool))
-                || msg.text.trim().is_empty()
             {
                 continue;
             }
-            for (ordinal, m) in re.find_iter(&msg.text).enumerate() {
+            let text = if let Some(command) = &msg.command { command } else { &msg.text };
+            let details = if msg.role == Role::Tool { msg.detail.as_str() } else { "" };
+            let (user_text, pasted) = if msg.role == Role::User {
+                crate::model::parse_pasted_text_blocks(&msg.text)
+            } else {
+                Default::default()
+            };
+            let mut sources = if msg.role == Role::User {
+                vec![user_text.as_str()]
+            } else {
+                vec![text.as_str(), details]
+            };
+            sources.extend(pasted.iter().map(|block| block.body.as_str()));
+            for (ordinal, (source, range)) in sources
+                .into_iter()
+                .flat_map(|source| re.find_iter(source).map(move |m| (source, m.range())))
+                .enumerate()
+            {
                 if self.hits.len() >= MAX_HITS {
                     self.capped = true;
                     return;
                 }
-                let (excerpt, highlight) = capture(&msg.text, m.range());
+                let (excerpt, highlight) = capture(source, range);
                 self.hits.push(Hit {
                     id: msg.id.clone(),
                     cursor: None,
@@ -280,12 +296,13 @@ impl Session {
                     && Some(next) != cursor.as_deref()
                     && self.found.hits.len() > start)
                     .then(|| next.into());
-                if self.found.hits.is_empty()
-                    && let Some(saved) = saved
-                    && !saved.is_empty()
-                {
-                    self.found.hits = saved;
-                    self.found.local_only = true;
+                if let Some(saved) = saved {
+                    if self.found.hits.is_empty() && !saved.is_empty() {
+                        self.found.local_only = true;
+                    }
+                    let loaded: HashSet<_> = self.chat().messages.iter().map(|m| m.id.clone()).collect();
+                    self.found.hits.retain(|hit| !loaded.contains(&hit.id));
+                    self.found.hits.extend(saved);
                 }
                 if self.found.hits.len() >= MAX_HITS && self.found.more.is_some() {
                     self.found.capped = true

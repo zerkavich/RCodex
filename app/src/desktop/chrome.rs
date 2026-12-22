@@ -310,8 +310,9 @@ impl Desktop {
         let pin_el_id = SharedString::from(format!("thread-pin/{}", t.id));
         let archive_el_id = SharedString::from(format!("thread-archive/{}", t.id));
 
+        let displayed = t.clone();
         let mut entry = tile(row_id, cx, move |t, w, cx| {
-            t.switch(id.clone(), w, cx)
+            t.switch_displayed(displayed.clone(), w, cx)
         })
         .group(grp)
         .w_full()
