@@ -44,6 +44,7 @@ mod export;
 mod files;
 mod find_chat;
 mod find_page;
+mod global_search;
 mod fonts;
 mod forms;
 mod gallery;
@@ -170,6 +171,7 @@ enum Modal {
     GoLine,
     Implement,
     Search,
+    GlobalSearch,
     Archived,
     Settings,
     Skills,
@@ -677,6 +679,7 @@ pub struct Desktop {
     tabs_error: Option<String>,
     finder: find_chat::Finder,
     find_page: find_page::FindPage,
+    global_search: global_search::State,
     git: git_ui::GitState,
     branches: branch_ui::Picker,
     browser: Browser,
@@ -776,6 +779,7 @@ impl Desktop {
             tabs_error: None,
             finder: find_chat::Finder::new(window, cx),
             find_page: find_page::FindPage::new(window, cx),
+            global_search: Default::default(),
             git: git_ui::GitState::new(window, cx),
             branches: Default::default(),
             session,
@@ -1361,6 +1365,9 @@ impl Desktop {
                             });
                         })
                         .detach()
+                    } else if this.modal == Some(Modal::GlobalSearch) {
+                        let term = query.read(cx).value().to_string();
+                        this.schedule_global_search(term, w, cx);
                     }
                     cx.notify();
                 }
@@ -1504,6 +1511,7 @@ impl Desktop {
                         {
                             cx.notify()
                         }
+                        this.apply_pending_global_find(w, cx);
                     })
                     .is_err()
                 {
@@ -1891,18 +1899,30 @@ impl Desktop {
         self.session.chat_mut().scroll_y = offset;
         self.session.chat_mut().visible_messages = self.visible_messages;
     }
+    fn flush_current_draft(&mut self, cx: &App) {
+        let text = self.editor.read(cx).value().to_string();
+        if self.session.chat().draft.text != text {
+            self.session.chat_mut().draft.text = text;
+        }
+        self.checkpoint();
+    }
     fn new_chat(&mut self, dir: String, w: &mut Win, cx: &mut Cx) {
+        self.flush_current_draft(cx);
         self.prev_scroll();
         self.home = Default::default();
         self.session.new_chat(dir);
         self.changed_thread(w, cx)
     }
     fn switch(&mut self, key: String, w: &mut Win, cx: &mut Cx) {
+        if self.session.active != key {
+            self.flush_current_draft(cx);
+        }
         self.prev_scroll();
         self.session.switch(key, true);
         self.changed_thread(w, cx)
     }
     fn navigate(&mut self, back: bool, w: &mut Win, cx: &mut Cx) {
+        self.flush_current_draft(cx);
         self.prev_scroll();
         self.session.navigate(back);
         self.changed_thread(w, cx)

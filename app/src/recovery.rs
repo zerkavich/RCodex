@@ -309,4 +309,65 @@ mod tests {
         fs::remove_dir(&loaded.folder).unwrap();
         fs::remove_dir(parent).unwrap()
     }
+
+    #[test]
+    fn per_chat_and_new_chat_drafts_persist_independently_and_clear() {
+        let parent =
+            Path::new(r"D:\CodexRust\work").join(format!("per-chat-drafts-{}", uuid::Uuid::new_v4()));
+        let mut shelf = Shelf::read(&parent, "acct".into());
+
+        let mut chat_a = Chat::new(Default::default());
+        chat_a.info.cwd = r"D:\ProjA".into();
+        chat_a.draft.text = "draft for A".into();
+        chat_a.draft.files.push(r"D:\ProjA\pasted-text-1.txt".into());
+
+        let mut chat_b = Chat::new(Default::default());
+        chat_b.info.cwd = r"D:\ProjB".into();
+        chat_b.draft.text = "draft for B".into();
+
+        let mut new_chat = Chat::new(Default::default());
+        new_chat.info.cwd = r"D:\ProjA".into();
+        new_chat.draft.text = "unsent new chat".into();
+
+        assert!(shelf.sync("thread-a", &chat_a, true).unwrap());
+        assert!(shelf.sync("thread-b", &chat_b, true).unwrap());
+        assert!(shelf.sync("@1", &new_chat, true).unwrap());
+        // No redundant disk write when unchanged
+        assert!(!shelf.sync("thread-a", &chat_a, true).unwrap());
+
+        let reloaded = Shelf::read(&parent, "acct".into());
+        assert_eq!(reloaded.entries.len(), 3);
+        let rec_a = reloaded
+            .entries
+            .values()
+            .find(|r| r.thread.as_deref() == Some("thread-a"))
+            .unwrap();
+        assert_eq!(rec_a.draft, chat_a.draft);
+        let rec_b = reloaded
+            .entries
+            .values()
+            .find(|r| r.thread.as_deref() == Some("thread-b"))
+            .unwrap();
+        assert_eq!(rec_b.draft.text, "draft for B");
+        let rec_new = reloaded
+            .entries
+            .values()
+            .find(|r| r.thread.is_none())
+            .unwrap();
+        assert_eq!(rec_new.draft.text, "unsent new chat");
+
+        // Sending chat_a clears only thread-a
+        chat_a.draft = Draft::default();
+        assert!(shelf.sync("thread-a", &chat_a, true).unwrap());
+        let after_send = Shelf::read(&parent, "acct".into());
+        assert_eq!(after_send.entries.len(), 2);
+        assert!(
+            after_send
+                .entries
+                .values()
+                .all(|r| r.thread.as_deref() != Some("thread-a"))
+        );
+
+        let _ = fs::remove_dir_all(&parent);
+    }
 }

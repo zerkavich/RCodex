@@ -101,6 +101,10 @@ impl Desktop {
                 self.session.search_for(String::new());
                 tr("Search")
             }
+            Modal::GlobalSearch => {
+                self.global_search.reset();
+                tr("Поиск по содержимому всех чатов…")
+            }
             Modal::Skills => {
                 self.session.skills();
                 tr("Search skills")
@@ -443,6 +447,10 @@ impl Desktop {
             self.commit_palette(w, cx);
             return;
         }
+        if m == Modal::GlobalSearch {
+            self.commit_global_search(w, cx);
+            return;
+        }
         let text = self.query.read(cx).value().trim().to_owned();
         match m {
             Modal::RenameTab => {
@@ -580,6 +588,9 @@ impl Desktop {
         if m == Modal::Search {
             return self.palette(width, height, cx);
         }
+        if m == Modal::GlobalSearch {
+            return self.global_search_dialog(width, height, cx);
+        }
         if m == Modal::Image {
             return self.lightbox_view(width, height, cx);
         }
@@ -629,6 +640,7 @@ impl Desktop {
             Modal::EditGoal => tr("Set a goal"),
             Modal::ClearGoal => tr("Remove this goal?"),
             Modal::Search => tr("Search chats"),
+            Modal::GlobalSearch => tr("Поиск по всем чатам"),
             Modal::Archived => tr("Archived chats"),
             Modal::Settings => tr("Settings"),
             Modal::Skills => tr("Skills"),

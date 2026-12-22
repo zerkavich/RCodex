@@ -470,6 +470,18 @@ impl Desktop {
                     .child(div().w(px(6.)))
                     .child(
                         button(
+                            "global-search",
+                            "message-square",
+                            self.hint(tr("Поиск по всем чатам · Ctrl+Shift+F")),
+                            c,
+                            cx,
+                            |t, w, cx| t.open_global_search(w, cx),
+                        )
+                        .text_color(rgb(c.muted)),
+                    )
+                    .child(div().w(px(6.)))
+                    .child(
+                        button(
                             "search",
                             "search",
                             self.hint(tr("Меню команд · Ctrl+K")),

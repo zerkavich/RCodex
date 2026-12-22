@@ -122,26 +122,32 @@ impl Desktop {
         rows.sort_by_key(|v| std::cmp::Reverse(v.edited));
         rows
     }
-    // Associate the most recent saved draft only with the exact thread. A
-    // projectless draft needs explicit selection under File > Drafts.
+    // Associate the most recent saved draft with the exact thread (or with the
+    // new-chat slot when switching back to a blank draft chat).
     pub(super) fn recover_active(&mut self) {
-        if !self.session.stored()
-            || !self.chat().draft.empty()
+        if !self.chat().draft.empty()
             || self.chat().busy()
             || self.chat().info.archived
             || !self.prefs().remember_drafts
         {
             return;
         }
+        let is_new = self.session.is_new();
         let key = &self.session.active;
+        let cwd = &self.chat().info.cwd;
         let Some(item) = self
             .shelf
             .entries
             .values()
             .filter(|r| {
-                r.thread.as_ref() == Some(key)
-                    && r.dir == self.chat().info.cwd
-                    && self.session.client.draft(&r.id, false)
+                let target_ok = if is_new {
+                    r.thread.is_none()
+                        && (cwd.is_empty() || r.dir == *cwd)
+                        && !self.session.chats.values().any(|c| c.draft_id == r.id)
+                } else {
+                    r.thread.as_ref() == Some(key) && r.dir == *cwd
+                };
+                target_ok && self.session.client.draft(&r.id, false)
             })
             .max_by_key(|r| r.edited)
         else {

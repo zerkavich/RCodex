@@ -1144,6 +1144,55 @@ mod turn_work_tests {
     }
 }
 
+pub const PASTED_TEXT_PREFIX: &str = "pasted-text-";
+const MAX_PASTED_TEXT_INLINE_BYTES: u64 = 256 * 1024;
+
+pub fn is_pasted_text_path(path: &str) -> bool {
+    let p = Path::new(path);
+    let ext_ok = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+    let stem_ok = p
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.starts_with(PASTED_TEXT_PREFIX));
+    ext_ok && stem_ok
+}
+
+fn read_pasted_text_block(file: &str) -> Option<String> {
+    let path = Path::new(file);
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("pasted-text.txt");
+    let handle = fs::File::open(path).ok()?;
+    let limit = MAX_PASTED_TEXT_INLINE_BYTES;
+    let mut buf = Vec::new();
+    handle.take(limit + 1).read_to_end(&mut buf).ok()?;
+    let truncated = buf.len() as u64 > limit;
+    if truncated {
+        buf.truncate(limit as usize);
+        while !buf.is_empty() && std::str::from_utf8(&buf).is_err() {
+            buf.pop();
+        }
+    }
+    let body = String::from_utf8_lossy(&buf);
+    if truncated {
+        Some(format!(
+            "Pasted text ({name}, preview truncated):\n{body}\n…\n\nReferenced local file: {file}"
+        ))
+    } else {
+        Some(format!(
+            "Pasted text ({name}):\n{body}\n\nReferenced local file: {file}"
+        ))
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Draft {
     pub text: String,
@@ -1170,6 +1219,15 @@ impl Draft {
                 content.push(json!({"type":"localImage","path":file}));
             } else if matches!(ext.as_str(), "wav" | "mp3" | "m4a" | "ogg" | "flac") {
                 content.push(json!({"type":"localAudio","path":file}));
+            } else if is_pasted_text_path(file) {
+                if let Some(block) = read_pasted_text_block(file) {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(&block);
+                } else {
+                    text.push_str(&format!("\n\nReferenced local file: {file}"));
+                }
             } else {
                 text.push_str(&format!("\n\nReferenced local file: {file}"))
             }

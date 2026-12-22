@@ -537,6 +537,7 @@ impl Desktop {
                             | Modal::Plugins
                             | Modal::Archived
                             | Modal::Project
+                            | Modal::GlobalSearch
                     )
                 )
             {
@@ -836,7 +837,13 @@ impl Desktop {
                 {
                     self.open_page_find(w, cx)
                 }
-                ("f", true) => self.full_view(w, cx),
+                ("f", true)
+                    if self.panel == Some(Panel::Browser)
+                        || self.hidden_panel == Some(Panel::Browser) =>
+                {
+                    self.full_view(w, cx)
+                }
+                ("f", true) => self.open_global_search(w, cx),
                 ("f", false) => self.open_finder(self.panel == Some(Panel::Review), w, cx),
                 ("o", false) => self.picker(true, w, cx),
                 ("b", false) | ("s", true) => self.toggle_sidebar(),

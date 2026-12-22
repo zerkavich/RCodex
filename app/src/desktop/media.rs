@@ -2,6 +2,98 @@ use super::*;
 use std::{fs, io::Write};
 
 const MAX_CLIPBOARD_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// Official Codex webview uses `KO: () => 5e3` (5,000 chars); we also chip
+/// multi-line pastes (>= 20 lines) so logs and snippets keep the composer clean.
+pub(super) const PASTED_TEXT_MIN_LINES: usize = 20;
+pub(super) const PASTED_TEXT_MIN_CHARS: usize = 5000;
+
+pub(super) fn should_attach_pasted_text(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
+    text.lines().count() >= PASTED_TEXT_MIN_LINES
+        || text.chars().count() >= PASTED_TEXT_MIN_CHARS
+}
+
+pub(super) fn pasted_text_file(text: &str) -> anyhow::Result<PathBuf> {
+    let folder = Path::new(DATA).join("attachments");
+    save_pasted_text(&folder, text)
+}
+
+fn save_pasted_text(folder: &Path, text: &str) -> anyhow::Result<PathBuf> {
+    fs::create_dir_all(folder)?;
+    let path = folder.join(format!(
+        "{}{}-{}.txt",
+        crate::model::PASTED_TEXT_PREFIX,
+        chrono::Local::now().format("%Y%m%d-%H%M%S-%6f"),
+        uuid::Uuid::new_v4()
+    ));
+    let mut file = fs::File::create_new(&path)?;
+    file.write_all(text.as_bytes())?;
+    Ok(path)
+}
+
+pub(super) fn pasted_text_stats(path: &str) -> Option<(usize, u64)> {
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, OnceLock},
+    };
+    static CACHE: OnceLock<Mutex<HashMap<String, (usize, u64)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    if let Ok(map) = cache.lock()
+        && let Some(hit) = map.get(path)
+    {
+        return Some(*hit);
+    }
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    let bytes = meta.len();
+    let lines = if bytes <= 4 * 1024 * 1024 {
+        let data = fs::read(path).ok()?;
+        let text = String::from_utf8_lossy(&data);
+        text.lines().count().max(1)
+    } else {
+        0
+    };
+    let stats = (lines, bytes);
+    if let Ok(mut map) = cache.lock() {
+        if map.len() > 256 {
+            map.clear();
+        }
+        map.insert(path.to_owned(), stats);
+    }
+    Some(stats)
+}
+
+pub(super) fn format_pasted_stats(lines: usize, bytes: u64) -> String {
+    let size = if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    };
+    if lines > 0 {
+        format!("{lines} {} · {size}", tr("стр."))
+    } else {
+        size
+    }
+}
+
+fn extract_pasted_text_target(item: Option<&ClipboardItem>) -> (Option<PathBuf>, Option<String>) {
+    let Some(text) = item.and_then(|c| c.text()) else {
+        return (None, None);
+    };
+    if !should_attach_pasted_text(&text) {
+        return (None, None);
+    }
+    match pasted_text_file(&text) {
+        Ok(p) => (Some(p), None),
+        Err(e) => (None, Some(e.to_string())),
+    }
+}
 
 pub(super) fn clipboard_file(image: &gpui::Image) -> anyhow::Result<PathBuf> {
     let extension = match image.format {
@@ -223,7 +315,14 @@ pub(super) fn can_preview(path: &str) -> bool {
 impl Desktop {
     pub(super) fn try_paste_attachment(&mut self, cx: &mut Cx) -> bool {
         let item = cx.read_from_clipboard();
-        let (paths, error) = extract_paste_targets(item.as_ref());
+        let (mut paths, mut error) = extract_paste_targets(item.as_ref());
+        if paths.is_empty() && error.is_none() {
+            let (text_path, text_error) = extract_pasted_text_target(item.as_ref());
+            if let Some(p) = text_path {
+                paths.push(p);
+            }
+            error = text_error;
+        }
         if paths.is_empty() && error.is_none() {
             return false;
         }
@@ -239,7 +338,14 @@ impl Desktop {
         let weak = cx.weak_entity();
         let thread = self.session.active.clone();
         input.on_paste(move |item, _, cx| {
-            let (paths, error) = extract_paste_targets(Some(item));
+            let (mut paths, mut error) = extract_paste_targets(Some(item));
+            if paths.is_empty() && error.is_none() {
+                let (text_path, text_error) = extract_pasted_text_target(Some(item));
+                if let Some(p) = text_path {
+                    paths.push(p);
+                }
+                error = text_error;
+            }
             if paths.is_empty() && error.is_none() {
                 return false;
             }
@@ -340,5 +446,48 @@ mod tests {
         dib_v5[16..20].copy_from_slice(&3u32.to_le_bytes());
         let bmp_v5 = dib_to_bmp(&dib_v5).unwrap();
         assert_eq!(u32::from_le_bytes(bmp_v5[10..14].try_into().unwrap()), 138);
+    }
+
+    #[test]
+    fn pasted_text_threshold_file_creation_and_input_expansion() {
+        use super::{
+            PASTED_TEXT_MIN_CHARS, PASTED_TEXT_MIN_LINES, save_pasted_text,
+            should_attach_pasted_text,
+        };
+        assert!(!should_attach_pasted_text(""));
+        assert!(!should_attach_pasted_text("   \n\n  "));
+        assert!(!should_attach_pasted_text("short single line"));
+        assert!(!should_attach_pasted_text(&"line\n".repeat(PASTED_TEXT_MIN_LINES - 1)));
+        assert!(should_attach_pasted_text(&"line\n".repeat(PASTED_TEXT_MIN_LINES)));
+        assert!(!should_attach_pasted_text(&"a".repeat(PASTED_TEXT_MIN_CHARS - 1)));
+        assert!(should_attach_pasted_text(&"a".repeat(PASTED_TEXT_MIN_CHARS)));
+
+        let dir = Path::new(r"D:\CodexRust\work")
+            .join(format!("pasted-text-test-{}", uuid::Uuid::new_v4()));
+        let body = (1..=25)
+            .map(|i| format!("log line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let path = save_pasted_text(&dir, &body).unwrap();
+        let path_text = path.to_string_lossy().to_string();
+        assert!(crate::model::is_pasted_text_path(&path_text));
+        assert!(!crate::model::is_pasted_text_path(r"D:\notes\readme.txt"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), body);
+        let stats = super::pasted_text_stats(&path_text).unwrap();
+        assert_eq!(stats.0, 25);
+        assert!(stats.1 > 0);
+        let draft = Draft {
+            text: "Please inspect".into(),
+            files: vec![path_text],
+            ..Draft::default()
+        };
+        let input = draft.input();
+        let text = input[0]["text"].as_str().unwrap();
+        assert!(text.contains("Please inspect"));
+        assert!(text.contains("log line 1"));
+        assert!(text.contains("log line 25"));
+        assert!(text.contains("Referenced local file:"));
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }

@@ -2471,7 +2471,21 @@ impl Desktop {
                             .into_any_element(),
                     };
                     let floating_badge = file_card_icon(raw_path, light, scale);
-                    let ext_pill = file_ext_pill(raw_path, hover_a, light, c);
+                    let is_pasted_text = crate::model::is_pasted_text_path(raw_path);
+                    let ext_pill = (!is_pasted_text)
+                        .then(|| file_ext_pill(raw_path, hover_a, light, c))
+                        .flatten();
+                    let card_caption = if is_pasted_text {
+                        tr("Вставленный текст").to_owned()
+                    } else {
+                        file_name(raw_path)
+                    };
+                    let pasted_meta = is_pasted_text
+                        .then(|| {
+                            media::pasted_text_stats(raw_path)
+                                .map(|(lines, bytes)| media::format_pasted_stats(lines, bytes))
+                        })
+                        .flatten();
                     let card = tile(("attachment", i), cx, move |t, w, cx| {
                         t.preview_attachment(&path, w, cx)
                     })
@@ -2520,7 +2534,7 @@ impl Desktop {
                             ),
                     )
                     .child(
-                        label(file_name(raw_path))
+                        label(card_caption)
                             .mt(px(5.))
                             .w_full()
                             .text_center()
@@ -2529,6 +2543,16 @@ impl Desktop {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(c.fg)),
                     )
+                    .when_some(pasted_meta, |s, meta| {
+                        s.child(
+                            label(meta)
+                                .w_full()
+                                .text_center()
+                                .text_size(px(11.))
+                                .line_height(px(14.))
+                                .text_color(rgb(c.muted)),
+                        )
+                    })
                     .children(ext_pill)
                     .child(remove_btn);
                     files = files.child(card);

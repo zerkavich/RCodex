@@ -77,6 +77,20 @@ impl Desktop {
         });
         cx.notify()
     }
+    pub(super) fn open_finder_with_term(&mut self, term: String, w: &mut Win, cx: &mut Cx) {
+        self.open_finder(false, w, cx);
+        if term.trim().is_empty() {
+            return;
+        }
+        self.finder.revision += 1;
+        self.finder.input.update(cx, |s, c| {
+            s.set_value(term.clone(), w, c);
+            s.select_all(w, c)
+        });
+        self.session.find_in_chat(term);
+        self.reveal_result();
+        cx.notify()
+    }
     pub(super) fn finder_changed(&mut self, term: String, w: &mut Win, cx: &mut Cx) {
         let Some(place) = self.finder.place else {
             return;
