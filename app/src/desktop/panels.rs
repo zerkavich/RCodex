@@ -41,7 +41,7 @@ fn panel_tab_meta(panel: Panel) -> (&'static str, &'static str) {
         Panel::Browser => ("New tab", "plus"),
         Panel::Terminal => ("Terminal", "square-terminal"),
         Panel::Files => ("Files", "folder"),
-        Panel::Review => ("Review", "git-branch"),
+        Panel::Review => ("Изменения", "git-branch"),
         Panel::Side => ("Side chat", "message-square"),
         Panel::Agents => ("Subagents", "bot"),
     }

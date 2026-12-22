@@ -1365,6 +1365,9 @@ impl Desktop {
                     this.results_scroll.set_offset(point(px(0.), px(0.)));
                     if this.modal == Some(Modal::Search) {
                         let term = query.read(cx).value().to_string();
+                        if matches!(this.scope, palette::Scope::All | palette::Scope::Text) {
+                            this.schedule_global_search(term.clone(), w, cx);
+                        }
                         this.search_generation += 1;
                         let generation = this.search_generation;
                         cx.spawn_in(w, async move |weak, cx| {

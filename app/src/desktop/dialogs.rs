@@ -604,7 +604,7 @@ impl Desktop {
             return self.palette(width, height, cx);
         }
         if m == Modal::GlobalSearch {
-            return self.global_search_dialog(width, height, cx);
+            return self.palette(width, height, cx);
         }
         if m == Modal::Image {
             return self.lightbox_view(width, height, cx);

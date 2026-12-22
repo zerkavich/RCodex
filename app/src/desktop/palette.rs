@@ -10,23 +10,32 @@ pub(super) enum Scope {
     Chats,
     Actions,
     Files,
+    Text,
 }
 impl Scope {
-    const ALL: [Self; 4] = [Self::All, Self::Chats, Self::Actions, Self::Files];
+    const ALL: [Self; 5] = [
+        Self::All,
+        Self::Chats,
+        Self::Actions,
+        Self::Files,
+        Self::Text,
+    ];
     fn label(self) -> &'static str {
         match self {
             Self::All => tr("All"),
             Self::Chats => tr("Chats"),
             Self::Actions => tr("Actions"),
             Self::Files => tr("Files"),
+            Self::Text => tr("Text"),
         }
     }
     fn placeholder(self) -> &'static str {
         match self {
-            Self::All => tr("Search"),
+            Self::All => tr("Поиск чатов, действий, файлов и текста…"),
             Self::Chats => tr("Search chats"),
             Self::Actions => tr("Search actions"),
             Self::Files => tr("Search files"),
+            Self::Text => tr("Поиск по тексту всех чатов…"),
         }
     }
 }
@@ -84,6 +93,7 @@ enum Command {
     Refresh,
     Back,
     Forward,
+    SearchText,
 }
 #[derive(Debug, Clone)]
 enum ResultAction {
@@ -91,6 +101,7 @@ enum ResultAction {
     Thread(String),
     Tab(u64),
     File(String),
+    TextHit(global_search::SearchHit),
     More,
 }
 struct Hit {
@@ -100,6 +111,7 @@ struct Hit {
     hotkey: &'static str,
     group: &'static str,
     icon: &'static str,
+    snippet: Option<(String, std::ops::Range<usize>)>,
 }
 const ACTIONS: &[(Command, &str, &str, &str)] = &[
     (Command::New, "New chat", "square-pen", "Ctrl+N"),
@@ -148,7 +160,7 @@ const ACTIONS: &[(Command, &str, &str, &str)] = &[
     (Command::Agents, "View subagents", "users-round", ""),
     (
         Command::Review,
-        "Open review tab",
+        "Открыть вкладку «Изменения»",
         "git-branch",
         "Ctrl+Shift+G",
     ),
@@ -294,7 +306,11 @@ impl Desktop {
             q.focus(w, c)
         });
         self.search_generation += 1;
-        self.query_palette(self.query.read(cx).value().trim().to_owned());
+        let term = self.query.read(cx).value().trim().to_owned();
+        self.query_palette(term.clone());
+        if matches!(scope, Scope::All | Scope::Text) {
+            self.schedule_global_search(term, w, cx);
+        }
         cx.notify()
     }
     pub(super) fn query_palette(&mut self, term: String) {
@@ -388,6 +404,7 @@ impl Desktop {
                         info: String::new(),
                         hotkey,
                         icon,
+                        snippet: None,
                         group: if all && q.is_empty() {
                             tr("Quick actions")
                         } else {
@@ -460,6 +477,7 @@ impl Desktop {
                         "message-square"
                     },
                     hotkey: "",
+                    snippet: None,
                 })
             }
             if all && seen.len() == limit {
@@ -470,6 +488,7 @@ impl Desktop {
                     hotkey: "",
                     icon: "chevron-right",
                     group,
+                    snippet: None,
                 })
             } else if !all
                 && !self.session.searching
@@ -487,6 +506,7 @@ impl Desktop {
                     hotkey: "",
                     icon: "chevron-down",
                     group,
+                    snippet: None,
                 })
             }
         }
@@ -501,6 +521,7 @@ impl Desktop {
                         hotkey: "",
                         group: tr("Browser tabs"),
                         icon: "globe",
+                        snippet: None,
                     })
                 }
             }
@@ -517,6 +538,7 @@ impl Desktop {
                         hotkey: "",
                         group: tr("Files"),
                         icon: "folder-open",
+                        snippet: None,
                     })
                 }
             } else if q.is_empty() {
@@ -527,6 +549,7 @@ impl Desktop {
                     hotkey: "Ctrl+Shift+E",
                     group: tr("Files"),
                     icon: "folder",
+                    snippet: None,
                 })
             } else if lookup.root == *dir && lookup.query.to_lowercase() == q {
                 for (rel, path) in lookup.files.iter().take(if all { 6 } else { 36 }) {
@@ -537,6 +560,7 @@ impl Desktop {
                         group: tr("Files"),
                         icon: "file-text",
                         hotkey: "",
+                        snippet: None,
                     })
                 }
                 if all && lookup.files.len() > 6 {
@@ -547,7 +571,44 @@ impl Desktop {
                         group: tr("Files"),
                         icon: "chevron-right",
                         hotkey: "Ctrl+P",
+                        snippet: None,
                     })
+                }
+            }
+        }
+        if (all && !q.is_empty()) || self.scope == Scope::Text {
+            let text_group = tr("Совпадения по тексту");
+            let gs_matches = !self.global_search.term.is_empty()
+                && self.global_search.term.trim().to_lowercase() == q;
+            if gs_matches {
+                let text_limit = if all { 5 } else { usize::MAX };
+                for h in self.global_search.hits.iter().take(text_limit) {
+                    let meta = match (h.date.is_empty(), h.project.is_empty()) {
+                        (false, false) => format!("{} · {}", h.date, h.project),
+                        (false, true) => h.date.clone(),
+                        (true, false) => h.project.clone(),
+                        (true, true) => String::new(),
+                    };
+                    hits.push(Hit {
+                        action: ResultAction::TextHit(h.clone()),
+                        label: h.title.clone(),
+                        info: meta,
+                        group: text_group,
+                        icon: "search",
+                        hotkey: "",
+                        snippet: Some((h.snippet.clone(), h.highlight.clone())),
+                    });
+                }
+                if all && self.global_search.hits.len() > text_limit {
+                    hits.push(Hit {
+                        action: ResultAction::Do(Command::SearchText),
+                        label: tr("Показать все совпадения по тексту").into(),
+                        info: format!("{}", self.global_search.hits.len()),
+                        group: text_group,
+                        icon: "chevron-right",
+                        hotkey: "Ctrl+Shift+F",
+                        snippet: None,
+                    });
                 }
             }
         }
@@ -616,6 +677,10 @@ impl Desktop {
                 self.set_scope(Scope::Chats, w, cx);
                 return;
             }
+            ResultAction::Do(SearchText) => {
+                self.set_scope(Scope::Text, w, cx);
+                return;
+            }
             ResultAction::More => {
                 if self.query.read(cx).value().trim().is_empty() {
                     self.session.index(false, true)
@@ -643,6 +708,7 @@ impl Desktop {
                 }
             }
             ResultAction::Thread(id) => self.switch(id, w, cx),
+            ResultAction::TextHit(hit) => self.open_global_search_hit(hit, w, cx),
             ResultAction::Do(command) => match command {
                 WindowNew => self.launch_window(None, w, cx),
                 WindowChat => self.launch_window(Some(self.session.active.clone()), w, cx),
@@ -711,7 +777,7 @@ impl Desktop {
                 Refresh => self.session.refresh(true),
                 Back => self.navigate(true, w, cx),
                 Forward => self.navigate(false, w, cx),
-                SearchFiles | SearchChats => {}
+                SearchFiles | SearchChats | SearchText => {}
             },
             ResultAction::More => {}
         }
@@ -751,12 +817,14 @@ impl Desktop {
             )
         }
         let loading = matches!(self.scope, Scope::All | Scope::Chats) && self.session.searching
-            || matches!(self.scope, Scope::All | Scope::Files) && self.session.matches.loading;
+            || matches!(self.scope, Scope::All | Scope::Files) && self.session.matches.loading
+            || matches!(self.scope, Scope::All | Scope::Text) && self.global_search.busy;
+        let query_empty = self.query.read(cx).value().trim().is_empty();
         let hits = self.palette_hits(cx);
         let mut results = col()
             .id("palette-results")
             .track_scroll(&self.results_scroll)
-            .h(px((height - 202.).clamp(105., 384.)))
+            .h(px((height - 220.).clamp(120., 400.)))
             .overflow_y_scroll()
             .w_full()
             .py(px(6.))
@@ -765,6 +833,8 @@ impl Desktop {
         if hits.is_empty() {
             let msg = if loading {
                 tr("Searching…")
+            } else if self.scope == Scope::Text && query_empty {
+                tr("Введите текст для поиска по всем локальным чатам")
             } else if self.scope == Scope::Files && self.session.matches.error.is_some() {
                 tr("Unable to search files. Try again")
             } else {
@@ -776,9 +846,18 @@ impl Desktop {
                     .items_center()
                     .justify_center()
                     .text_color(rgb(c.muted))
+                    .text_size(px(13.))
                     .child(msg),
             )
         }
+        let light = self.prefs().light;
+        let match_mark = HighlightStyle {
+            background_color: Some(
+                rgba(if light { 0xfde68aaa } else { 0xd9a13b44 }).into(),
+            ),
+            color: Some(rgb(if light { 0x451a03 } else { 0xfde68a }).into()),
+            ..Default::default()
+        };
         for (i, hit) in hits.into_iter().enumerate() {
             let mut item = col().w_full().flex_shrink_0();
             if prev != hit.group {
@@ -795,42 +874,91 @@ impl Desktop {
             }
             let selected = i == self.selected_index;
             let action = hit.action;
-            let row = tile(("palette-hit", i), cx, move |t, w, cx| {
-                t.activate_hit(action.clone(), w, cx)
-            })
-            .h(px(37.))
-            .w_full()
-            .rounded(px(10.))
-            .gap(px(11.))
-            .px(px(11.))
-            .when(selected, |s| s.bg(rgb(c.badge)))
-            .when(!selected, |s| s.hover(move |s| s.bg(rgb(c.raised))))
-            .child(icon(hit.icon, 15., if selected { c.fg } else { c.subtle }))
-            .child(
-                label(hit.label)
-                    .text_size(px(14.))
-                    .max_w(px(if hit.info.is_empty() {
-                        pane - 180.
-                    } else {
-                        pane * 0.56
-                    })),
-            )
-            .child(space())
-            .when(!hit.info.is_empty(), |s| {
-                s.child(
-                    label(hit.info)
-                        .text_size(px(12.))
-                        .text_color(rgb(c.muted))
-                        .max_w(px(pane * 0.33)),
+            let row = if let Some((snippet, hl)) = hit.snippet {
+                let snippet_el =
+                    StyledText::new(snippet).with_highlights([(hl, match_mark)]);
+                tile(("palette-hit", i), cx, move |t, w, cx| {
+                    t.activate_hit(action.clone(), w, cx)
+                })
+                .w_full()
+                .flex_col()
+                .items_start()
+                .gap(px(2.))
+                .rounded(px(10.))
+                .px(px(11.))
+                .py(px(7.))
+                .when(selected, |s| s.bg(rgb(c.badge)))
+                .when(!selected, |s| s.hover(move |s| s.bg(rgb(c.raised))))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(px(8.))
+                        .items_center()
+                        .child(icon(hit.icon, 14., if selected { c.fg } else { c.subtle }))
+                        .child(
+                            label(hit.label)
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .max_w(px(pane * 0.58)),
+                        )
+                        .child(space())
+                        .when(!hit.info.is_empty(), |s| {
+                            s.child(
+                                label(hit.info)
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(c.muted))
+                                    .max_w(px(pane * 0.34)),
+                            )
+                        }),
                 )
-            })
-            .when(!hit.hotkey.is_empty(), |s| {
-                s.child(
-                    label(self.hint(hit.hotkey))
-                        .text_size(px(12.))
-                        .text_color(rgb(c.muted)),
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .pl(px(22.))
+                        .truncate()
+                        .text_size(px(12.2))
+                        .text_color(rgb(c.subtle))
+                        .child(snippet_el),
                 )
-            });
+            } else {
+                tile(("palette-hit", i), cx, move |t, w, cx| {
+                    t.activate_hit(action.clone(), w, cx)
+                })
+                .h(px(37.))
+                .w_full()
+                .rounded(px(10.))
+                .gap(px(11.))
+                .px(px(11.))
+                .when(selected, |s| s.bg(rgb(c.badge)))
+                .when(!selected, |s| s.hover(move |s| s.bg(rgb(c.raised))))
+                .child(icon(hit.icon, 15., if selected { c.fg } else { c.subtle }))
+                .child(
+                    label(hit.label)
+                        .text_size(px(14.))
+                        .max_w(px(if hit.info.is_empty() {
+                            pane - 180.
+                        } else {
+                            pane * 0.56
+                        })),
+                )
+                .child(space())
+                .when(!hit.info.is_empty(), |s| {
+                    s.child(
+                        label(hit.info)
+                            .text_size(px(12.))
+                            .text_color(rgb(c.muted))
+                            .max_w(px(pane * 0.33)),
+                    )
+                })
+                .when(!hit.hotkey.is_empty(), |s| {
+                    s.child(
+                        label(self.hint(hit.hotkey))
+                            .text_size(px(12.))
+                            .text_color(rgb(c.muted)),
+                    )
+                })
+            };
             results = results.child(item.child(row))
         }
         let search = row()
@@ -846,7 +974,7 @@ impl Desktop {
                         .appearance(false)
                         .bordered(false)
                         .aria_label(tr("Search chats, actions, and project files"))
-                        .text_size(px(17.)),
+                        .text_size(px(16.5)),
                 ),
             )
             .when(loading, |s| s.child(self.spinner(82451, c.muted)))
@@ -861,17 +989,22 @@ impl Desktop {
                     .text_size(px(11.))
                     .child("Esc"),
             );
-        let hint = row()
-            .h(px(37.))
+        let footer = row()
             .w_full()
-            .px(px(18.))
-            .gap(px(17.))
-            .text_size(px(12.))
-            .text_color(rgb(c.muted))
-            .child("↑ ↓   Navigate")
-            .child("↵   Select")
-            .child(space())
-            .child(tr("Tab   Switch search"));
+            .h(px(42.))
+            .flex_shrink_0()
+            .px(px(12.))
+            .gap(px(8.))
+            .items_center()
+            .child(tabs.flex_1().w_auto().h_auto().px_0())
+            .when(width > 560., |s| {
+                s.child(
+                    label(tr("Tab · ↵"))
+                        .flex_shrink_0()
+                        .text_size(px(11.5))
+                        .text_color(rgb(c.muted)),
+                )
+            });
         let card = col()
             .id("palette-card")
             .relative()
@@ -886,7 +1019,6 @@ impl Desktop {
             .overflow_hidden()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(search)
-            .child(tabs)
             .child(line(c))
             .child(
                 col()
@@ -899,13 +1031,15 @@ impl Desktop {
                     )),
             )
             .child(line(c))
-            .child(hint);
+            .child(footer);
         row()
             .id("palette-backdrop")
             .absolute()
             .inset_0()
             .size_full()
             .justify_center()
+            .items_start()
+            .pt(px((height * 0.11).clamp(40., 96.)))
             .opacity(opacity)
             .bg(rgba(0x00000065))
             .occlude()

@@ -19,7 +19,7 @@ const TOOLS: &[(&str, &str, &str)] = &[
     ("summary", "list-tree", "Summary"),
     ("files", "folder", "Files"),
     ("terminal", "square-terminal", "Terminal"),
-    ("review", "git-branch", "Review"),
+    ("review", "git-branch", "Изменения"),
     ("chat", "message-square", "Chat"),
     ("search", "search", "Search"),
     ("history", "history", "History"),

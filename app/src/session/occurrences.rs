@@ -9,6 +9,7 @@ const MAX_HITS: usize = 2000;
 pub struct Hit {
     pub id: String,
     pub excerpt: String,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub highlight: Range<usize>,
     pub cursor: Option<String>,
     pub ordinal: usize,
@@ -219,6 +220,15 @@ impl Session {
             (self.found.selected + 1) % n
         };
         self.resolve_hit()
+    }
+    pub fn select_hit_by_message(&mut self, msg_id: &str) -> bool {
+        if let Some(pos) = self.found.hits.iter().position(|h| h.id == msg_id) {
+            self.found.selected = pos;
+            self.resolve_hit();
+            true
+        } else {
+            false
+        }
     }
     fn resolve_hit(&mut self) {
         self.found.version = self.found.version.wrapping_add(1);

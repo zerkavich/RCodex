@@ -174,7 +174,77 @@ impl FilePane {
     }
 }
 
+pub(super) fn resolve_project_file_path(
+    cwd: &str,
+    raw: &str,
+    known_rel_paths: &[String],
+) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((path, _)) = workspace::links::target(Path::new(cwd), trimmed)
+        && path.exists()
+    {
+        return Some(path);
+    }
+    if !cwd.is_empty() {
+        let root = Path::new(cwd);
+        let needle = trimmed.replace('\\', "/");
+        let needle_name = needle.rsplit('/').next().unwrap_or(&needle);
+        for rel in known_rel_paths {
+            let norm = rel.replace('\\', "/");
+            if norm == needle
+                || norm.ends_with(&format!("/{needle}"))
+                || (norm.rsplit('/').next() == Some(needle_name) && !needle.contains('/'))
+            {
+                let candidate = root.join(rel);
+                if candidate.exists() {
+                    return Some(candidate);
+                }
+            }
+        }
+        let direct = root.join(trimmed);
+        if direct.exists() && direct.starts_with(root) {
+            return Some(direct);
+        }
+    }
+    workspace::links::target(Path::new(cwd), trimmed).map(|(p, _)| p)
+}
+
 impl Desktop {
+    pub(super) fn open_file_in_panel(&mut self, raw_path: &str, w: &mut Win, cx: &mut Cx) {
+        let cwd = self.cwd();
+        let known: Vec<String> = self
+            .session
+            .matches
+            .files
+            .iter()
+            .map(|(rel, _)| rel.clone())
+            .chain(self.review.visible_files().into_iter().map(|(p, _, _, _)| p))
+            .collect();
+        if let Some(path) = resolve_project_file_path(&cwd, raw_path, &known) {
+            self.panel = Some(Panel::Files);
+            self.open_files(Some(path), w, cx);
+        } else {
+            self.session.banner = Some("The file is outside the current project.".into());
+            cx.notify();
+        }
+    }
+    pub(super) fn open_file_changes(&mut self, abs_path: &Path, w: &mut Win, cx: &mut Cx) {
+        let root = PathBuf::from(self.cwd());
+        let rel = abs_path
+            .strip_prefix(&root)
+            .ok()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|| abs_path.to_string_lossy().replace('\\', "/"));
+        self.open_panel(Panel::Review, w, cx);
+        if self.review.has_chat_file(&rel) && self.review.snapshot.error.is_some() {
+            self.review.select(workspace::review::Scope::Chat);
+        }
+        self.review.jump(&rel);
+        cx.notify();
+    }
     pub(super) fn show_files(&mut self, w: &mut Win, cx: &mut Cx) {
         let root = PathBuf::from(self.cwd());
         if self.files.root != root || self.files.dir.as_os_str().is_empty() {
@@ -782,6 +852,8 @@ impl Desktop {
             );
         if let Some(tab) = f.current() {
             let p = tab.path.clone();
+            let p_changes = p.clone();
+            let p_open = p.clone();
             bar = bar.when(p.starts_with(&f.root), |bar| {
                 bar.child(button(
                     "file-attach",
@@ -832,6 +904,40 @@ impl Desktop {
                     )
                 }
                 bar = bar
+                    .child(
+                        tile("file-show-changes", cx, {
+                            let target = p_changes.clone();
+                            move |t, w, cx| t.open_file_changes(&target, w, cx)
+                        })
+                        .h(px(27.))
+                        .flex_shrink_0()
+                        .rounded(px(7.))
+                        .px(px(if width > 420. { 8. } else { 5. }))
+                        .gap(px(5.))
+                        .hover(move |s| s.bg(rgb(c.hover)))
+                        .text_size(px(12.2))
+                        .text_color(rgb(c.subtle))
+                        .child(icon("git-branch", 13.5, c.subtle))
+                        .when(width > 420., |s| s.child(label(tr("Показать изменения"))))
+                        .tooltip(|w, cx| Tooltip::new(tr("Показать изменения")).build(w, cx)),
+                    )
+                    .child(
+                        tile("file-open-system", cx, {
+                            let target = p_open.clone();
+                            move |_, _, cx| cx.open_with_system(&target)
+                        })
+                        .h(px(27.))
+                        .flex_shrink_0()
+                        .rounded(px(7.))
+                        .px(px(if width > 470. { 8. } else { 5. }))
+                        .gap(px(5.))
+                        .hover(move |s| s.bg(rgb(c.hover)))
+                        .text_size(px(12.2))
+                        .text_color(rgb(c.subtle))
+                        .child(icon("arrow-up-right", 13.5, c.subtle))
+                        .when(width > 470., |s| s.child(label(tr("Открыть"))))
+                        .tooltip(|w, cx| Tooltip::new(tr("Открыть")).build(w, cx)),
+                    )
                     .child(button(
                         "file-copy",
                         "copy",
@@ -975,5 +1081,35 @@ impl Desktop {
             ));
         pane = pane.child(bar).child(line(c));
         pane.child(self.file_tree(c, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_project_file_path;
+    use std::{fs, path::Path};
+
+    #[test]
+    fn resolves_relative_and_bare_project_file_paths() {
+        let dir = Path::new(r"D:\CodexRust\work")
+            .join(format!("files-resolve-test-{}", uuid::Uuid::new_v4()));
+        let nested = dir.join("app").join("src");
+        fs::create_dir_all(&nested).unwrap();
+        let target = nested.join("i18n.rs");
+        fs::write(&target, "// test").unwrap();
+
+        let cwd = dir.to_string_lossy().to_string();
+        let known = vec!["app/src/i18n.rs".to_owned()];
+
+        let by_rel = resolve_project_file_path(&cwd, "app/src/i18n.rs", &known);
+        assert_eq!(by_rel.as_deref(), Some(target.as_path()));
+
+        let by_bare = resolve_project_file_path(&cwd, "i18n.rs", &known);
+        assert_eq!(by_bare.as_deref(), Some(target.as_path()));
+
+        let outside = resolve_project_file_path(&cwd, r"C:\Windows\System32\cmd.exe", &known);
+        assert!(outside.is_none());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

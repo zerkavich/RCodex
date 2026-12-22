@@ -639,9 +639,6 @@ impl Desktop {
                 });
         }
         pane = pane.child(top);
-        if self.finder.place == Some(find_chat::Where::Chat) {
-            pane = pane.child(self.finder_bar(width, c, cx))
-        }
         if let Some(issue) = self.session.banner.as_deref().or(chat.notice.as_deref()) {
             pane = pane.child(
                 row()
@@ -931,7 +928,16 @@ impl Desktop {
                                 .child(self.spinner(94000, c.muted)),
                         )
                     })
-            }));
+            }))
+            .when(self.finder.place == Some(find_chat::Where::Chat), |s| {
+                s.child(
+                    div()
+                        .absolute()
+                        .top(px(10.))
+                        .right(px(14.))
+                        .child(self.finder_bar(width, c, cx)),
+                )
+            });
         let view = cx.weak_entity();
         let footer_cell = self.composer_footer_height.clone();
         let lift = self.motion.composer_offset * ((self.last_bounds.1 - 81.) * 0.5 - 55.).max(0.);
@@ -2215,8 +2221,6 @@ impl Desktop {
         let scale = self.last_scale;
         let chat = self.chat();
         let anchor = self.composer_bounds.clone();
-        let drop_accent = if light { 0x0285ff } else { 0x7ab8ff };
-        let drop_bg = if light { 0xf4f8ff } else { 0x161b24 };
         let file_drag_active = self
             .file_drag_at
             .is_some_and(|at| at.elapsed() < Duration::from_millis(450));
@@ -2235,18 +2239,13 @@ impl Desktop {
             .pb(px(6.))
             .px(px(8.))
             .occlude()
-            .drag_over::<ExternalPaths>(move |s, _, _, _| {
-                s.bg(rgb(drop_bg))
-                    .border_2()
-                    .border_dashed()
-                    .border_color(rgb(drop_accent))
-            })
             .on_drag_move::<ExternalPaths>(cx.listener(|this, _, _, cx| {
                 this.file_drag_at = Some(std::time::Instant::now());
                 cx.notify();
             }))
             .on_drop(cx.listener(|this, files: &ExternalPaths, w, cx| {
                 cx.stop_propagation();
+                this.file_drag_at = None;
                 this.handle_dropped_paths(files.paths(), w, cx);
             }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -3326,6 +3325,7 @@ impl Desktop {
                             .gap(px(8.))
                             .on_drop(cx.listener(|this, files: &ExternalPaths, w, cx| {
                                 cx.stop_propagation();
+                                this.file_drag_at = None;
                                 this.handle_dropped_paths(files.paths(), w, cx);
                             }))
                             .child(icon("upload", 17., if light { 0x0285ff } else { 0x7ab8ff }))

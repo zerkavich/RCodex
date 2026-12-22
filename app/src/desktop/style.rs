@@ -778,7 +778,7 @@ impl Desktop {
                     self.request_temp_close(&self.chat().draft_id.clone(), w, cx)
                 }
                 ("w", _) => self.new_chat(String::new(), w, cx),
-                ("k", false) => self.show_modal(Modal::Search, w, cx),
+                ("k", false) => self.open_search(palette::Scope::All, w, cx),
                 ("p", true) => self.open_search(palette::Scope::Actions, w, cx),
                 ("p", false) => self.open_search(palette::Scope::Files, w, cx),
                 ("a", true) if self.session.stored() => {
@@ -843,7 +843,7 @@ impl Desktop {
                 {
                     self.full_view(w, cx)
                 }
-                ("f", true) => self.open_global_search(w, cx),
+                ("f", true) => self.open_search(palette::Scope::Text, w, cx),
                 ("f", false) => self.open_finder(self.panel == Some(Panel::Review), w, cx),
                 ("o", false) => self.picker(true, w, cx),
                 ("b", false) | ("s", true) => self.toggle_sidebar(),
@@ -1215,14 +1215,6 @@ impl Render for Desktop {
                     t.resume_annotation(w, cx)
                 }
             }))
-            .drag_over::<ExternalPaths>({
-                let drop_accent = if self.prefs().light { 0x0285ff } else { 0x7ab8ff };
-                move |s, _, _, _| {
-                    s.border_2()
-                        .border_dashed()
-                        .border_color(rgba((drop_accent << 8) | 0x88))
-                }
-            })
             .on_drag_move::<ExternalPaths>(cx.listener(|this, _, _, cx| {
                 this.file_drag_at = Some(std::time::Instant::now());
                 cx.notify();

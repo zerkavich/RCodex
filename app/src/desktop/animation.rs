@@ -374,6 +374,19 @@ impl Motion {
             .map(|item| item.1)
             .unwrap_or(if open { 1. } else { 0. })
     }
+    pub(super) fn force_ui_disclosure_open(&mut self, key: &str) {
+        let entry = self
+            .ui_disclosures
+            .entry(key.to_owned())
+            .or_insert_with(|| {
+                let mut track = Track::default();
+                track.snap(1.);
+                (track, 1., true)
+            });
+        entry.0.snap(1.);
+        entry.1 = 1.;
+        entry.2 = true;
+    }
     pub(super) fn toggle_user_bubble(&mut self, key: &str, was_open: bool) {
         let next_gen = self
             .user_bubbles

@@ -18,6 +18,7 @@ const MAX_ROLLOUT_LINES: usize = 20_000;
 #[derive(Clone, Debug)]
 pub(super) struct SearchHit {
     pub thread_id: String,
+    pub message_id: Option<String>,
     pub title: String,
     pub project: String,
     pub date: String,
@@ -29,13 +30,21 @@ pub(super) struct SearchHit {
 }
 
 #[derive(Clone, Debug)]
+pub(super) struct PendingFind {
+    pub thread_id: String,
+    pub term: String,
+    pub message_id: Option<String>,
+    pub started: std::time::Instant,
+}
+
+#[derive(Clone, Debug)]
 pub(super) struct LoadedThread {
     pub id: String,
     pub title: String,
     pub cwd: String,
     pub updated: i64,
     pub path: String,
-    pub messages: Vec<String>,
+    pub messages: Vec<(Option<String>, String)>,
 }
 
 #[derive(Default)]
@@ -45,7 +54,7 @@ pub(super) struct State {
     pub busy: bool,
     pub truncated: bool,
     pub generation: u64,
-    pub pending_find: Option<(String, String)>,
+    pub pending_find: Option<PendingFind>,
 }
 
 impl State {
@@ -291,6 +300,7 @@ pub(super) fn search_chats_blocking(
             let (snippet, hl) = make_snippet(&title, m.start()..m.end());
             hits.push(SearchHit {
                 thread_id: l.id.clone(),
+                message_id: None,
                 title: title.clone(),
                 project: project_label(&l.cwd),
                 date: format_date(l.updated),
@@ -303,7 +313,7 @@ pub(super) fn search_chats_blocking(
             count += 1;
         }
         let mut seen_snippets = HashSet::new();
-        for msg in &l.messages {
+        for (msg_id, msg) in &l.messages {
             if count >= MAX_HITS_PER_THREAD {
                 break;
             }
@@ -312,6 +322,7 @@ pub(super) fn search_chats_blocking(
                 if seen_snippets.insert(snippet.clone()) {
                     hits.push(SearchHit {
                         thread_id: l.id.clone(),
+                        message_id: msg_id.clone(),
                         title: title.clone(),
                         project: project_label(&l.cwd),
                         date: format_date(l.updated),
@@ -348,6 +359,7 @@ pub(super) fn search_chats_blocking(
                 let (snippet, hl) = make_snippet(&title, m.start()..m.end());
                 hits.push(SearchHit {
                     thread_id: t.id.clone(),
+                    message_id: None,
                     title: title.clone(),
                     project: project_label(&t.cwd),
                     date: format_date(t.updated),
@@ -364,6 +376,7 @@ pub(super) fn search_chats_blocking(
                 for (snippet, hl) in search_rollout_file(path, &re, MAX_HITS_PER_THREAD - count) {
                     hits.push(SearchHit {
                         thread_id: t.id.clone(),
+                        message_id: None,
                         title: title.clone(),
                         project: project_label(&t.cwd),
                         date: format_date(t.updated),
@@ -383,6 +396,7 @@ pub(super) fn search_chats_blocking(
                 let (snippet, hl) = make_snippet(&t.snippet, m.start()..m.end());
                 hits.push(SearchHit {
                     thread_id: t.id.clone(),
+                    message_id: None,
                     title,
                     project: project_label(&t.cwd),
                     date: format_date(t.updated),
@@ -433,6 +447,7 @@ pub(super) fn search_chats_blocking(
             for (snippet, hl) in found {
                 hits.push(SearchHit {
                     thread_id: id.clone(),
+                    message_id: None,
                     title: title.clone(),
                     project: project_label(&real_cwd),
                     date: format_date(updated),
@@ -463,17 +478,15 @@ pub(super) fn search_chats_blocking(
 }
 
 impl Desktop {
-    pub(super) fn open_global_search(&mut self, w: &mut Win, cx: &mut Cx) {
-        self.show_modal(Modal::GlobalSearch, w, cx);
-    }
-
     pub(super) fn schedule_global_search(&mut self, term: String, w: &mut Win, cx: &mut Cx) {
         self.global_search.generation += 1;
         let generation = self.global_search.generation;
         let trimmed = term.trim().to_owned();
         self.global_search.term = trimmed.clone();
-        self.selected_index = 0;
-        self.results_scroll.set_offset(point(px(0.), px(0.)));
+        if self.modal == Some(Modal::GlobalSearch) {
+            self.selected_index = 0;
+            self.results_scroll.set_offset(point(px(0.), px(0.)));
+        }
         if trimmed.is_empty() {
             self.global_search.hits.clear();
             self.global_search.busy = false;
@@ -504,7 +517,7 @@ impl Desktop {
                     .messages
                     .iter()
                     .filter(|m| !is_worker_update(m) && !m.text.trim().is_empty())
-                    .map(|m| m.text.clone())
+                    .map(|m| (Some(m.id.clone()), m.text.clone()))
                     .collect(),
             })
             .collect();
@@ -516,7 +529,9 @@ impl Desktop {
             let still_current = weak
                 .update(ctx, |t, _| {
                     t.global_search.generation == generation
-                        && t.modal == Some(Modal::GlobalSearch)
+                        && (t.modal == Some(Modal::GlobalSearch)
+                            || (t.modal == Some(Modal::Search)
+                                && matches!(t.scope, palette::Scope::All | palette::Scope::Text)))
                 })
                 .unwrap_or(false);
             if !still_current {
@@ -530,12 +545,16 @@ impl Desktop {
                 .await;
             let _ = weak.update(ctx, |t, cx| {
                 if t.global_search.generation == generation
-                    && t.modal == Some(Modal::GlobalSearch)
+                    && (t.modal == Some(Modal::GlobalSearch)
+                        || (t.modal == Some(Modal::Search)
+                            && matches!(t.scope, palette::Scope::All | palette::Scope::Text)))
                 {
                     t.global_search.hits = hits;
                     t.global_search.truncated = truncated;
                     t.global_search.busy = false;
-                    t.selected_index = 0;
+                    if t.modal == Some(Modal::GlobalSearch) || t.scope == palette::Scope::Text {
+                        t.selected_index = 0;
+                    }
                     cx.notify();
                 }
             });
@@ -560,243 +579,37 @@ impl Desktop {
         self.modal = None;
         let term = hit.term;
         let target = hit.thread_id;
+        let message_id = hit.message_id;
         if self.session.active != target {
             self.switch(target.clone(), w, cx);
         }
-        self.global_search.pending_find = Some((target, term.clone()));
+        self.global_search.pending_find = Some(PendingFind {
+            thread_id: target,
+            term,
+            message_id,
+            started: std::time::Instant::now(),
+        });
         self.apply_pending_global_find(w, cx);
         cx.notify();
     }
 
     pub(super) fn apply_pending_global_find(&mut self, w: &mut Win, cx: &mut Cx) {
-        let Some((thread_id, term)) = self.global_search.pending_find.clone() else {
+        let Some(pending) = self.global_search.pending_find.clone() else {
             return;
         };
-        if self.session.active != thread_id {
+        if self.session.active != pending.thread_id {
             return;
         }
-        if !self.chat().loaded && self.chat().loading {
+        let timed_out = pending.started.elapsed() > Duration::from_secs(10);
+        let still_loading = self.chat().loading
+            || (!self.chat().loaded && self.chat().messages.is_empty() && self.session.ready);
+        if still_loading && !timed_out {
             return;
         }
         self.global_search.pending_find = None;
-        self.open_finder_with_term(term, w, cx);
+        self.open_finder_with_target(pending.term, pending.message_id, w, cx);
     }
 
-    pub(super) fn global_search_dialog(&self, width: f32, height: f32, cx: &mut Cx) -> Tile {
-        let c = self.colors();
-        let light = self.prefs().light;
-        let w = (width - 40.).clamp(360., 600.);
-        let max_h = (height - 120.).clamp(240., 520.);
-        let match_mark = |active: bool| -> HighlightStyle {
-            let (bg, fg) = if light {
-                if active {
-                    (0x0285ff2e, c.fg)
-                } else {
-                    (0x0285ff1a, c.fg)
-                }
-            } else if active {
-                (0x99ceff3a, 0xffffff)
-            } else {
-                (0x99ceff22, c.fg)
-            };
-            HighlightStyle {
-                color: Some(rgb(fg).into()),
-                background_color: Some(rgba(bg).into()),
-                ..Default::default()
-            }
-        };
-        let mut card = col()
-            .id("global-search-modal")
-            .w(px(w))
-            .max_h(px(max_h))
-            .rounded(px(14.))
-            .bg(rgb(c.pop))
-            .border_1()
-            .border_color(rgb(c.pop_border))
-            .shadow_lg()
-            .overflow_hidden()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                row()
-                    .w_full()
-                    .flex_shrink_0()
-                    .h(px(48.))
-                    .px(px(14.))
-                    .gap(px(10.))
-                    .items_center()
-                    .child(icon("search", 16., c.muted))
-                    .child(
-                        div().min_w_0().flex_1().child(
-                            Input::new(&self.query)
-                                .appearance(false)
-                                .bordered(false)
-                                .aria_label(tr("Поиск по содержимому всех чатов")),
-                        ),
-                    )
-                    .child(
-                        label("Ctrl+Shift+F")
-                            .flex_shrink_0()
-                            .px(px(6.))
-                            .py(px(2.))
-                            .rounded(px(5.))
-                            .bg(rgb(c.raised))
-                            .border_1()
-                            .border_color(rgb(c.border))
-                            .text_size(px(11.))
-                            .text_color(rgb(c.muted)),
-                    ),
-            )
-            .child(line(c));
-
-        let mut list = col()
-            .id("global-search-results")
-            .w_full()
-            .flex_1()
-            .min_h(px(120.))
-            .max_h(px((max_h - 94.).max(140.)))
-            .overflow_y_scroll()
-            .track_scroll(&self.results_scroll)
-            .px(px(8.))
-            .py(px(6.))
-            .gap(px(2.));
-
-        if self.global_search.busy {
-            list = list.child(
-                row()
-                    .w_full()
-                    .justify_center()
-                    .py(px(32.))
-                    .child(
-                        label(tr("Поиск…"))
-                            .text_size(px(13.))
-                            .text_color(rgb(c.muted)),
-                    ),
-            );
-        } else if self.global_search.term.is_empty() {
-            list = list.child(
-                row()
-                    .w_full()
-                    .justify_center()
-                    .py(px(32.))
-                    .child(
-                        label(tr("Введите текст для поиска по всем локальным чатам"))
-                            .text_size(px(13.))
-                            .text_color(rgb(c.muted)),
-                    ),
-            );
-        } else if self.global_search.hits.is_empty() {
-            list = list.child(
-                row()
-                    .w_full()
-                    .justify_center()
-                    .py(px(32.))
-                    .child(
-                        label(tr("Совпадений не найдено"))
-                            .text_size(px(13.))
-                            .text_color(rgb(c.muted)),
-                    ),
-            );
-        } else {
-            for (i, hit) in self.global_search.hits.iter().enumerate() {
-                let selected = i == self.selected_index;
-                let clicked = hit.clone();
-                let meta = match (hit.date.is_empty(), hit.project.is_empty()) {
-                    (false, false) => format!("{} · {}", hit.date, hit.project),
-                    (false, true) => hit.date.clone(),
-                    (true, false) => hit.project.clone(),
-                    (true, true) => String::new(),
-                };
-                let snippet_el = StyledText::new(hit.snippet.clone())
-                    .with_highlights([(hit.highlight.clone(), match_mark(selected))]);
-                let item = tile(("gsearch-hit", i), cx, move |t, w, cx| {
-                    t.open_global_search_hit(clicked.clone(), w, cx)
-                })
-                .w_full()
-                .flex_col()
-                .items_start()
-                .gap(px(3.))
-                .px(px(10.))
-                .py(px(8.))
-                .rounded(px(9.))
-                .when(selected, |s| s.bg(c.chrome_hover()))
-                .hover(move |s| s.bg(c.chrome_hover()))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(px(8.))
-                        .items_center()
-                        .child(
-                            label(hit.title.clone())
-                                .min_w_0()
-                                .flex_1()
-                                .truncate()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(c.fg)),
-                        )
-                        .when(!meta.is_empty(), |s| {
-                            s.child(
-                                label(meta)
-                                    .flex_shrink_0()
-                                    .text_size(px(11.5))
-                                    .text_color(rgb(c.muted)),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.5))
-                        .text_color(rgb(c.subtle))
-                        .child(snippet_el),
-                );
-                list = list.child(item);
-            }
-        }
-        card = card
-            .child(
-                col()
-                    .w_full()
-                    .relative()
-                    .child(list)
-                    .child(typography::scrollbar(&self.results_scroll, light)),
-            )
-            .child(line(c))
-            .child(
-                row()
-                    .w_full()
-                    .flex_shrink_0()
-                    .h(px(36.))
-                    .px(px(14.))
-                    .items_center()
-                    .gap(px(10.))
-                    .text_size(px(11.5))
-                    .text_color(rgb(c.muted))
-                    .child(label(tr("Поиск по всем чатам")))
-                    .when(self.global_search.truncated, |s| {
-                        s.child(label("·")).child(label(tr("Показаны первые совпадения")))
-                    })
-                    .child(space())
-                    .child(label("Enter — открыть · Esc — закрыть")),
-            );
-        row()
-            .id("modal-backdrop")
-            .absolute()
-            .inset_0()
-            .size_full()
-            .justify_center()
-            .items_center()
-            .opacity(self.motion.dialog_opacity)
-            .bg(rgba(0x00000065))
-            .occlude()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|t, _, w, cx| t.dismiss(w, cx)),
-            )
-            .child(card)
-    }
 }
 
 #[cfg(test)]
@@ -834,7 +647,7 @@ mod tests {
             cwd: r"D:\ProjLive".into(),
             updated: 1_766_400_000,
             path: String::new(),
-            messages: vec!["Discussing NEEDLE-ALPHA behavior right now".into()],
+            messages: vec![(Some("m-1".into()), "Discussing NEEDLE-ALPHA behavior right now".into())],
         }];
 
         let (hits, truncated) = search_chats_blocking(&threads, &loaded, &dir, "needle-alpha", 20);

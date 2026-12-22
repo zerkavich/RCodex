@@ -526,6 +526,8 @@ impl Desktop {
                 edit.action()
             });
             let name = file_name(edit.file());
+            let open_target = edit.file().to_owned();
+            let open_tip = open_target.clone();
             let mut item = col().w_full().flex_shrink_0().child(
                 tile(
                     ("message-edits", id_ix * 512 + file_idx),
@@ -551,7 +553,18 @@ impl Desktop {
                 .text_color(row_fg)
                 .child(icon("pencil", 14., if h > 0.5 { c.subtle } else { c.muted }))
                 .child(label(action).flex_shrink_0())
-                .child(dotted_name(name, c.dim).text_color(row_fg))
+                .child(
+                    tile(
+                        ("compact-edit-open-file", id_ix * 512 + file_idx),
+                        cx,
+                        move |t, w, cx| t.open_file_in_panel(&open_target, w, cx),
+                    )
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .rounded(px(4.))
+                    .hover(move |s| s.text_color(rgb(c.fg)))
+                    .child(dotted_name(name, c.dim).text_color(row_fg))
+                    .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
+                )
                 .child(
                     row()
                         .flex_shrink_0()
@@ -1032,13 +1045,26 @@ impl Desktop {
                     } else {
                         edit.action()
                     });
+                    let open_target = edit.file().to_owned();
+                    let open_tip = open_target.clone();
                     row()
                         .gap(px(7.))
                         .min_w_0()
                         .text_size(px(14. * z))
                         .text_color(row_fg)
                         .child(label(action).flex_shrink_0())
-                        .child(dotted_name(file_name(edit.file()), c.dim).text_color(row_fg))
+                        .child(
+                            tile(
+                                ("single-edit-open-file", id_ix),
+                                cx,
+                                move |t, w, cx| t.open_file_in_panel(&open_target, w, cx),
+                            )
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .rounded(px(4.))
+                            .hover(move |s| s.text_color(rgb(c.fg)))
+                            .child(dotted_name(file_name(edit.file()), c.dim).text_color(row_fg))
+                            .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
+                        )
                         .into_any_element()
                 } else {
                     label(title)
@@ -1174,6 +1200,7 @@ impl Desktop {
                     .unwrap_or_else(|| (String::new(), path.clone()));
                 let source = message.id.clone();
                 let ask_source = message.id.clone();
+                let open_target = edit.file().to_owned();
                 let symbol = match edit.kind {
                     Kind::Add => "file-plus",
                     Kind::Delete => "file-minus",
@@ -1190,7 +1217,7 @@ impl Desktop {
                 }
                 body = body.child(
                     tile(("edit-file", id_ix * 512 + i), cx, move |t, w, cx| {
-                        t.inspect_edit(&source, Some(i), w, cx)
+                        t.open_file_in_panel(&open_target, w, cx)
                     })
                     .px(px(11.))
                     .gap(px(8.))
@@ -1214,9 +1241,23 @@ impl Desktop {
                         s.child(label(tr("Partial")).text_size(px(12.)).text_color(rgb(c.muted)))
                     })
                     .child(
+                        tile(("edit-file-diff", id_ix * 512 + i), cx, move |t, w, cx| {
+                            t.inspect_edit(&source, Some(i), w, cx)
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .size(px(22.))
+                        .flex_shrink_0()
+                        .rounded_md()
+                        .justify_center()
+                        .hover(move |s| s.bg(rgb(c.badge)))
+                        .child(icon("git-branch", 12.5, c.muted))
+                        .tooltip(|w, cx| Tooltip::new(tr("Показать изменения")).build(w, cx)),
+                    )
+                    .child(
                         tile(("edit-file-ask", id_ix * 512 + i), cx, move |t, w, cx| {
                             t.ask_about_edit(&ask_source, Some(i), w, cx)
                         })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .size(px(22.))
                         .flex_shrink_0()
                         .rounded_md()

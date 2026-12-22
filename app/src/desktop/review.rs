@@ -90,6 +90,25 @@ pub(super) struct PendingRevert {
     pub(super) version: [u8; 32],
 }
 
+pub(super) fn group_chat_cards(
+    files: &[File],
+    skip_generated: bool,
+) -> Vec<(usize, String, String)> {
+    files
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !skip_generated || !layout::generated(&f.path))
+        .map(|(i, f)| {
+            let norm = f.path.replace('\\', "/");
+            let (dir, name) = norm
+                .rsplit_once('/')
+                .map(|(d, n)| (d.to_owned(), n.to_owned()))
+                .unwrap_or_else(|| (String::new(), norm));
+            (i, name, dir)
+        })
+        .collect()
+}
+
 pub(super) fn format_ask_diff_context(file: &File, scope_label: &str) -> (String, String) {
     let prompt = format!(
         "Разбери изменения в `{}` ({scope_label}, +{} / −{}). ",
@@ -132,6 +151,7 @@ pub(super) struct ReviewPane {
     message_revision: u64,
     folded: HashSet<String>,
     scroll: UniformListScrollHandle,
+    chat_cards_scroll: ScrollHandle,
 }
 impl ReviewPane {
     pub(super) fn visible_files(&self) -> Vec<(String, usize, usize, bool)> {
@@ -166,12 +186,19 @@ impl ReviewPane {
     pub(super) fn discard_note(&mut self) {
         self.note = None
     }
-    fn select(&mut self, scope: Scope) {
+    pub(super) fn select(&mut self, scope: Scope) {
         self.jump = None;
         self.scope = scope;
         self.folded.clear();
         self.reveal = None;
         self.scroll = UniformListScrollHandle::new()
+    }
+    pub(super) fn has_chat_file(&self, rel: &str) -> bool {
+        let norm = rel.replace('\\', "/");
+        self.chat_patch
+            .files
+            .iter()
+            .any(|f| f.path.replace('\\', "/") == norm)
     }
     fn patch(&self) -> Arc<Patch> {
         match self.scope {
@@ -845,6 +872,229 @@ impl Desktop {
                     .text_color(rgb(c.muted)),
             )
         }
+        if state.scope == Scope::Chat {
+            let cards = group_chat_cards(&patch.files, state.skip_generated);
+            let light = self.prefs().light;
+            let mono = self.prefs().fonts.mono();
+            let font_sz = 12.2 * self.prefs().fonts.scale();
+            let mut list = col()
+                .id("chat-changes-cards")
+                .track_scroll(&state.chat_cards_scroll)
+                .overflow_y_scroll()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .p(px(12.))
+                .gap(px(12.));
+            for (file_idx, name, dir) in cards {
+                let file = &patch.files[file_idx];
+                let path = file.path.clone();
+                let toggle_path = path.clone();
+                let ask_path = path.clone();
+                let open_path = path.clone();
+                let folded = state.folded.contains(&path);
+                let has_lines = !file.lines.is_empty();
+                let (file_icon, file_tint) = match file.flag {
+                    "Added" | "Untracked" => ("file-plus", c.good),
+                    "Deleted" => ("file-minus", c.bad),
+                    _ => ("file-code", c.muted),
+                };
+                let tip_path = path.clone();
+                let header = row()
+                    .w_full()
+                    .h(px(36.))
+                    .flex_shrink_0()
+                    .px(px(10.))
+                    .gap(px(6.))
+                    .items_center()
+                    .bg(rgb(c.raised))
+                    .when(!folded && has_lines, |s| {
+                        s.border_b_1().border_color(rgb(c.border))
+                    })
+                    .child(
+                        tile(("chat-card-toggle", file_idx), cx, move |t, _, _| {
+                            if !t.review.folded.remove(&toggle_path) {
+                                t.review.folded.insert(toggle_path.clone());
+                            }
+                        })
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .gap(px(6.))
+                        .items_center()
+                        .child(icon(
+                            if !has_lines {
+                                "file"
+                            } else if folded {
+                                "chevron-right"
+                            } else {
+                                "chevron-down"
+                            },
+                            13.,
+                            c.muted,
+                        ))
+                        .child(icon(file_icon, 13.5, file_tint))
+                        .child(
+                            label(name)
+                                .flex_shrink_0()
+                                .max_w(px((width * 0.45).max(120.)))
+                                .text_size(px(12.7))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(c.fg)),
+                        )
+                        .when(!dir.is_empty(), |s| {
+                            s.child(
+                                label(dir)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(11.5))
+                                    .text_color(rgb(c.muted)),
+                            )
+                        })
+                        .tooltip(move |w, cx| Tooltip::new(tip_path.clone()).build(w, cx)),
+                    )
+                    .when(file.added > 0, |s| {
+                        s.child(
+                            label(format!("+{}", file.added))
+                                .flex_shrink_0()
+                                .text_size(px(12.))
+                                .text_color(rgb(c.good)),
+                        )
+                    })
+                    .when(file.removed > 0, |s| {
+                        s.child(
+                            label(format!("−{}", file.removed))
+                                .flex_shrink_0()
+                                .text_size(px(12.))
+                                .text_color(rgb(c.bad)),
+                        )
+                    })
+                    .child(
+                        tile(("chat-card-ask", file_idx), cx, move |t, w, cx| {
+                            t.ask_about_diff(&ask_path, w, cx)
+                        })
+                        .size(px(23.))
+                        .flex_shrink_0()
+                        .rounded(px(5.))
+                        .justify_center()
+                        .items_center()
+                        .hover(move |s| s.bg(rgb(c.badge)))
+                        .child(icon("message-square", 13., c.muted))
+                        .tooltip(|w, cx| Tooltip::new(tr("Спросить про diff")).build(w, cx)),
+                    )
+                    .when(file.flag != "Deleted", |s| {
+                        s.child(
+                            tile(("chat-card-open", file_idx), cx, move |t, w, cx| {
+                                t.open_change(&open_path, w, cx)
+                            })
+                            .size(px(23.))
+                            .flex_shrink_0()
+                            .rounded(px(5.))
+                            .justify_center()
+                            .items_center()
+                            .hover(move |s| s.bg(rgb(c.badge)))
+                            .child(icon("arrow-up-right", 13.5, c.muted))
+                            .tooltip(|w, cx| Tooltip::new(tr("Открыть файл")).build(w, cx)),
+                        )
+                    });
+                let mut card = col()
+                    .w_full()
+                    .flex_shrink_0()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(rgb(c.border))
+                    .bg(rgb(c.bg))
+                    .overflow_hidden()
+                    .child(header);
+                if !folded && has_lines {
+                    const MAX_CARD_LINES: usize = 400;
+                    let mut body = col()
+                        .id(("chat-card-body", file_idx))
+                        .w_full()
+                        .overflow_x_scroll()
+                        .font_family(mono.clone())
+                        .text_size(px(font_sz))
+                        .line_height(px(20.));
+                    for dline in file.lines.iter().take(MAX_CARD_LINES) {
+                        let (fg, bg) = match dline.kind {
+                            Kind::Added => (
+                                c.good,
+                                if light { 0xe9faed } else { 0x1c3022 },
+                            ),
+                            Kind::Removed => (
+                                c.bad,
+                                if light { 0xffeded } else { 0x371f21 },
+                            ),
+                            Kind::Hunk => (
+                                c.purple,
+                                if light { 0xf4efff } else { 0x262331 },
+                            ),
+                            Kind::Notice => (c.muted, c.bg),
+                            Kind::Context => (c.subtle, c.bg),
+                        };
+                        let ln = match dline.kind {
+                            Kind::Added => dline.right.map(|v| v.to_string()).unwrap_or_default(),
+                            Kind::Removed => dline.left.map(|v| v.to_string()).unwrap_or_default(),
+                            Kind::Context => dline
+                                .right
+                                .or(dline.left)
+                                .map(|v| v.to_string())
+                                .unwrap_or_default(),
+                            _ => String::new(),
+                        };
+                        body = body.child(
+                            row()
+                                .w_full()
+                                .h(px(21.))
+                                .px(px(8.))
+                                .gap(px(8.))
+                                .bg(rgb(bg))
+                                .text_color(rgb(fg))
+                                .when(!matches!(dline.kind, Kind::Hunk | Kind::Notice), |r| {
+                                    r.child(
+                                        label(ln)
+                                            .w(px(34.))
+                                            .flex_shrink_0()
+                                            .text_right()
+                                            .text_size(px(11.))
+                                            .text_color(rgb(c.muted)),
+                                    )
+                                })
+                                .child(
+                                    label(dline.text.clone())
+                                        .flex_shrink_0()
+                                        .whitespace_nowrap(),
+                                ),
+                        );
+                    }
+                    if file.lines.len() > MAX_CARD_LINES {
+                        let rest = file.lines.len() - MAX_CARD_LINES;
+                        body = body.child(
+                            row()
+                                .w_full()
+                                .px(px(10.))
+                                .py(px(6.))
+                                .bg(rgb(c.raised))
+                                .text_size(px(11.5))
+                                .text_color(rgb(c.muted))
+                                .child(format!("… +{rest}")),
+                        );
+                    }
+                    card = card.child(body);
+                }
+                list = list.child(card);
+            }
+            return view.child(
+                col()
+                    .relative()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list)
+                    .child(typography::scrollbar(&state.chat_cards_scroll, light)),
+            );
+        }
         let viewport = uniform_list(
             ("diff-lines", state.scope as usize),
             plan.rows.len(),
@@ -1326,7 +1576,32 @@ impl ReviewPane {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, Mode, Patch, ReviewPane, format_ask_diff_context, layout};
+    use super::{Arc, Mode, Patch, ReviewPane, format_ask_diff_context, group_chat_cards, layout};
+    #[test]
+    fn chat_cards_group_files_and_split_dir_and_name() {
+        let patch = Patch::parse(
+            concat!(
+                "diff --git a/app/src/i18n.rs b/app/src/i18n.rs\n",
+                "@@ -1,1 +1,2 @@\n",
+                " old\n+new\n",
+                "diff --git a/app/src/avatar.rs b/app/src/avatar.rs\n",
+                "@@ -0,0 +1,1 @@\n",
+                "+fn hi() {}\n",
+                "diff --git a/package-lock.json b/package-lock.json\n",
+                "@@ -1,1 +1,1 @@\n",
+                "-a\n+b\n",
+            )
+            .into(),
+        );
+        let all = group_chat_cards(&patch.files, false);
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0], (0, "i18n.rs".into(), "app/src".into()));
+        assert_eq!(all[1], (1, "avatar.rs".into(), "app/src".into()));
+        assert_eq!(all[2], (2, "package-lock.json".into(), String::new()));
+        let filtered = group_chat_cards(&patch.files, true);
+        assert_eq!(filtered.len(), 2);
+    }
+
     #[test]
     fn ask_diff_context_includes_file_stats_and_hunks() {
         let patch = Patch::parse(

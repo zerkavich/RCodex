@@ -25,11 +25,75 @@ impl Finder {
     }
 }
 pub(super) fn mark(active: bool) -> HighlightStyle {
-    HighlightStyle {
-        color: Some(rgb(0x251700).into()),
-        background_color: Some(rgb(if active { 0xffb647 } else { 0xf5dc80 }).into()),
-        ..Default::default()
+    if active {
+        HighlightStyle {
+            color: Some(rgb(0x251700).into()),
+            background_color: Some(rgba(0xffcb66e6).into()),
+            ..Default::default()
+        }
+    } else {
+        HighlightStyle {
+            background_color: Some(rgba(0xf5dc8060).into()),
+            ..Default::default()
+        }
     }
+}
+
+pub(super) fn result_count_label(selected: usize, total: usize, more: bool) -> String {
+    if total == 0 {
+        return tr("0 результатов").to_owned();
+    }
+    let word = match (total % 10, total % 100) {
+        (1, 11..=14) => "результатов",
+        (1, _) => "результат",
+        (2..=4, 11..=14) => "результатов",
+        (2..=4, _) => "результата",
+        _ => "результатов",
+    };
+    let suffix = if more { "+" } else { "" };
+    if crate::i18n::current() == crate::i18n::UiLanguage::En {
+        let en_word = if total == 1 { "result" } else { "results" };
+        format!("{} / {total}{suffix} {en_word}", selected + 1)
+    } else {
+        format!("{} / {total}{suffix} {word}", selected + 1)
+    }
+}
+
+pub(super) fn message_expand_keys(
+    chat: &Chat,
+    ix: usize,
+    range: &std::ops::Range<usize>,
+    compact_tools: bool,
+) -> (Vec<String>, Vec<String>) {
+    let mut insert = Vec::new();
+    let mut remove = Vec::new();
+    let Some(msg) = chat.messages.get(ix) else {
+        return (insert, remove);
+    };
+    if let Some(turn) = msg.turn_id()
+        && chat.completed_turns.contains_key(turn)
+    {
+        insert.push(format!("turn-work/{turn}"));
+    }
+    if msg.command.is_some() {
+        let group = super::activity::work_groups(&chat.messages, range.clone())
+            .into_iter()
+            .find(|items| items.iter().any(|&(i, _)| i == ix))
+            .map(|items| format!("commands/{}", items[0].1.id));
+        let id = msg.id.clone();
+        if compact_tools {
+            if let Some(g) = group {
+                insert.push(g);
+            }
+            insert.push(id);
+        } else {
+            if let Some(g) = group {
+                remove.push(g);
+            }
+            remove.push(id);
+        }
+    }
+    (insert, remove)
 }
 impl Desktop {
     pub(super) fn clear_finder(&mut self) {
@@ -77,7 +141,13 @@ impl Desktop {
         });
         cx.notify()
     }
-    pub(super) fn open_finder_with_term(&mut self, term: String, w: &mut Win, cx: &mut Cx) {
+    pub(super) fn open_finder_with_target(
+        &mut self,
+        term: String,
+        target_msg_id: Option<String>,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
         self.open_finder(false, w, cx);
         if term.trim().is_empty() {
             return;
@@ -88,6 +158,9 @@ impl Desktop {
             s.select_all(w, c)
         });
         self.session.find_in_chat(term);
+        if let Some(msg_id) = target_msg_id {
+            self.session.select_hit_by_message(&msg_id);
+        }
         self.reveal_result();
         cx.notify()
     }
@@ -184,39 +257,29 @@ impl Desktop {
         self.width_anchor = None;
         self.earlier_anchor = None;
         self.session.chat_mut().auto_scroll = false;
-        if self.finder.place != Some(Where::Chat)
-            && let Some(turn) = self.chat().messages[ix].turn_id()
-            && self.chat().completed_turns.contains_key(turn)
+        if let Some(turn) = self.chat().messages[ix].turn_id().map(str::to_owned)
+            && self.chat().completed_turns.contains_key(&turn)
         {
             let key = format!("turn-work/{turn}");
-            self.session.chat_mut().expanded.insert(key);
+            self.session.chat_mut().expanded.insert(key.clone());
+            self.motion.force_ui_disclosure_open(&key);
         }
         let start = n.saturating_sub(self.visible_messages);
-        let rows = self.chat().timeline(
-            start,
-            self.prefs().show_work,
-            (self.finder.place == Some(Where::Chat)).then_some(ix),
-        );
+        let rows = self.chat().timeline(start, self.prefs().show_work, Some(ix));
         let Some((count, range)) = rows.iter().enumerate().find_map(|(i, row)| match row {
             crate::model::TimelineRow::Message(range, _) if range.contains(&ix) => Some((i, range)),
             _ => None,
         }) else {
             return;
         };
-        if self.chat().messages[ix].command.is_some() {
-            let group = super::activity::work_groups(&self.chat().messages, range.clone())
-                .into_iter()
-                .find(|items| items.iter().any(|&(i, _)| i == ix))
-                .map(|items| format!("commands/{}", items[0].1.id));
-            let id = self.chat().messages[ix].id.clone();
-            if self.prefs().compact_tools {
-                self.session.chat_mut().expanded.extend(group.into_iter().chain([id]))
-            } else {
-                if let Some(group) = group {
-                    self.session.chat_mut().expanded.remove(&group);
-                }
-                self.session.chat_mut().expanded.remove(&id);
-            }
+        let (to_insert, to_remove) =
+            message_expand_keys(self.chat(), ix, range, self.prefs().compact_tools);
+        for key in to_insert {
+            self.session.chat_mut().expanded.insert(key.clone());
+            self.motion.force_ui_disclosure_open(&key);
+        }
+        for key in to_remove {
+            self.session.chat_mut().expanded.remove(&key);
         }
         let head = self.chat().history_error.is_some();
         self.chat_scroll
@@ -225,128 +288,143 @@ impl Desktop {
     pub(super) fn finder_bar(&self, width: f32, c: Colors, cx: &mut Cx) -> Div {
         let diff = self.finder.place == Some(Where::Diff);
         let results = &self.session.found;
-        let progress = if self.finder.input.read(cx).value().trim().is_empty() {
+        let query_empty = self.finder.input.read(cx).value().trim().is_empty();
+        let progress = if query_empty {
             String::new()
         } else if diff {
             self.review.search_progress()
-        } else if results.term.is_empty() || results.pending && results.hits.is_empty() {
+        } else if results.term.is_empty() || (results.pending && results.hits.is_empty()) {
             "…".into()
-        } else if results.hits.is_empty() {
-            "0 results".into()
         } else {
-            format!(
-                "{} / {}{}",
-                results.selected + 1,
+            result_count_label(
+                results.selected,
                 results.hits.len(),
-                if results.more.is_some() || results.capped {
-                    "+"
-                } else {
-                    ""
-                }
+                results.more.is_some() || results.capped,
             )
         };
-        let mut bar = col()
+        let card_w = (width - 28.).clamp(210., 300.);
+        let top_row = row()
             .w_full()
+            .h(px(38.))
             .flex_shrink_0()
+            .px(px(10.))
+            .gap(px(6.))
             .items_center()
-            .py(px(6.))
-            .px(px(8.))
-            .border_b_1()
-            .border_color(rgb(c.border));
-        bar = bar.child(
-            row()
-                .w_full()
-                .max_w(px(770.))
-                .h(px(32.))
-                .gap(px(3.))
-                .child(
-                    row()
-                        .h(px(31.))
-                        .rounded(px(10.))
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(4.))
-                        .bg(rgb(c.raised))
-                        .px(px(9.))
-                        .when(width > 350., |s| s.child(icon("search", 14., c.muted)))
-                        .child(
-                            div().flex_1().min_w_0().child(
-                                Input::new(&self.finder.input)
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .text_size(px(13.))
-                                    .aria_label(if diff { "Find in diff" } else { tr("Find in chat") }),
-                            ),
-                        )
-                        .child(
-                            label(progress)
-                                .text_size(px(12.))
-                                .text_color(rgb(c.muted))
-                                .max_w(px(82.)),
-                        ),
-                )
-                .child(button(
-                    "find-earlier",
-                    "chevron-up",
-                    "Previous result  Shift+Enter",
-                    c,
-                    cx,
-                    |t, _, _| t.change_hit(true),
-                ))
-                .child(button(
-                    "find-later",
-                    "chevron-down",
-                    "Next result  Enter",
-                    c,
-                    cx,
-                    |t, _, _| t.change_hit(false),
-                ))
-                .child(button(
-                    "find-close",
-                    "x",
-                    "Close find  Esc",
-                    c,
-                    cx,
-                    Self::exit_find,
-                )),
-        );
-        if !diff && let Some(hit) = results.active() {
-            let txt = StyledText::new(hit.excerpt.clone())
-                .with_highlights([(hit.highlight.clone(), mark(true))]);
-            let hint = if results.loading_turn {
-                tr("Loading…")
-            } else if results.missing {
-                tr("Preview")
-            } else if results.earlier.is_some() {
-                "Earlier in chat"
-            } else if results.local_only {
-                "Loaded messages"
-            } else {
-                ""
-            };
-            bar = bar.child(
-                row()
-                    .w_full()
-                    .max_w(px(770.))
-                    .gap(px(9.))
-                    .px(px(6.))
-                    .pt(px(4.))
-                    .text_size(px(12.5))
-                    .text_color(rgb(c.subtle))
-                    .when(!hint.is_empty() && width > 400., |s| {
-                        s.child(label(hint).flex_shrink_0().text_color(rgb(c.muted)))
-                    })
-                    .child(div().min_w_0().flex_1().truncate().child(txt)),
+            .child(icon("search", 14., c.muted))
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&self.finder.input)
+                        .appearance(false)
+                        .bordered(false)
+                        .text_size(px(13.))
+                        .aria_label(if diff {
+                            "Find in diff"
+                        } else {
+                            tr("Find in chat")
+                        }),
+                ),
             )
-        } else if !diff && results.local_only && !results.term.is_empty() {
-            bar = bar.child(
-                label("Only loaded messages could be searched.")
-                    .text_size(px(12.))
+            .child(
+                div()
+                    .w(px(1.))
+                    .h(px(16.))
+                    .flex_shrink_0()
+                    .bg(rgb(c.border)),
+            )
+            .child(
+                tile("find-close", cx, Self::exit_find)
+                    .size(px(24.))
+                    .flex_shrink_0()
+                    .rounded_md()
+                    .justify_center()
+                    .items_center()
                     .text_color(rgb(c.muted))
-                    .pt(px(5.)),
+                    .hover(move |s| s.bg(rgb(c.hover)).text_color(rgb(c.fg)))
+                    .child(icon("x", 14., c.muted))
+                    .tooltip(|w, cx| Tooltip::new("Close find  Esc").build(w, cx)),
+            );
+        let bottom_row = row()
+            .w_full()
+            .h(px(32.))
+            .flex_shrink_0()
+            .px(px(8.))
+            .gap(px(2.))
+            .items_center()
+            .child(
+                tile("find-earlier", cx, |t, _, _| t.change_hit(true))
+                    .size(px(24.))
+                    .flex_shrink_0()
+                    .rounded_md()
+                    .justify_center()
+                    .items_center()
+                    .hover(move |s| s.bg(rgb(c.hover)))
+                    .child(icon("chevron-up", 14., c.subtle))
+                    .tooltip(|w, cx| Tooltip::new("Previous result  Shift+Enter").build(w, cx)),
             )
+            .child(
+                tile("find-later", cx, |t, _, _| t.change_hit(false))
+                    .size(px(24.))
+                    .flex_shrink_0()
+                    .rounded_md()
+                    .justify_center()
+                    .items_center()
+                    .hover(move |s| s.bg(rgb(c.hover)))
+                    .child(icon("chevron-down", 14., c.subtle))
+                    .tooltip(|w, cx| Tooltip::new("Next result  Enter").build(w, cx)),
+            )
+            .child(space())
+            .when(!diff && results.loading_turn, |s| {
+                s.child(label(tr("Loading…")).text_size(px(11.5)).text_color(rgb(c.muted)))
+            })
+            .when(!progress.is_empty(), |s| {
+                let active_tip = (!diff).then(|| results.active().map(|h| h.excerpt.clone())).flatten();
+                s.child(
+                    label(progress)
+                        .id("find-count")
+                        .flex_shrink_0()
+                        .pr(px(4.))
+                        .text_size(px(12.))
+                        .text_color(rgb(c.muted))
+                        .when_some(active_tip, |l, tip| {
+                            l.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                        }),
+                )
+            });
+        if diff {
+            return col()
+                .w_full()
+                .flex_shrink_0()
+                .px(px(8.))
+                .py(px(6.))
+                .border_b_1()
+                .border_color(rgb(c.border))
+                .child(
+                    col()
+                        .w_full()
+                        .rounded(px(12.))
+                        .bg(rgb(c.pop))
+                        .border_1()
+                        .border_color(rgb(c.border))
+                        .overflow_hidden()
+                        .child(top_row)
+                        .child(line(c))
+                        .child(bottom_row),
+                );
         }
-        bar
+        col()
+            .w(px(card_w))
+            .flex_shrink_0()
+            .rounded(px(14.))
+            .bg(rgb(c.pop))
+            .border_1()
+            .border_color(rgb(c.border))
+            .shadow_lg()
+            .overflow_hidden()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(top_row)
+            .child(line(c))
+            .child(bottom_row)
     }
     pub(super) fn earlier_results(&self, width: f32, c: Colors) -> Option<Div> {
         if self.finder.place != Some(Where::Chat) {
@@ -416,5 +494,44 @@ impl Desktop {
                     self.prefs().light,
                 )),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{message_expand_keys, result_count_label};
+    use crate::model::{Chat, Message, Role};
+    use std::time::Duration;
+
+    #[test]
+    fn formats_russian_result_count_pluralization() {
+        assert_eq!(result_count_label(0, 0, false), "0 результатов");
+        assert_eq!(result_count_label(0, 1, false), "1 / 1 результат");
+        assert_eq!(result_count_label(1, 3, false), "2 / 3 результата");
+        assert_eq!(result_count_label(2, 5, false), "3 / 5 результатов");
+        assert_eq!(result_count_label(0, 11, false), "1 / 11 результатов");
+        assert_eq!(result_count_label(0, 21, true), "1 / 21+ результат");
+    }
+
+    #[test]
+    fn expands_collapsed_turn_work_and_command_group_for_match() {
+        let mut chat = Chat::default();
+        let mut cmd = Message::new("turn-42/cmd-1", Role::Tool, "cargo check");
+        cmd.command = Some("cargo check".into());
+        let ans = Message::new("turn-42/ans-1", Role::Agent, "Done");
+        chat.messages = vec![cmd, ans];
+        chat.completed_turns
+            .insert("turn-42".into(), Some(Duration::from_secs(5)));
+
+        let (insert, remove) = message_expand_keys(&chat, 0, &(0..1), true);
+        assert!(insert.contains(&"turn-work/turn-42".to_owned()));
+        assert!(insert.contains(&"commands/turn-42/cmd-1".to_owned()));
+        assert!(insert.contains(&"turn-42/cmd-1".to_owned()));
+        assert!(remove.is_empty());
+
+        let (insert2, remove2) = message_expand_keys(&chat, 0, &(0..1), false);
+        assert!(insert2.contains(&"turn-work/turn-42".to_owned()));
+        assert!(remove2.contains(&"commands/turn-42/cmd-1".to_owned()));
+        assert!(remove2.contains(&"turn-42/cmd-1".to_owned()));
     }
 }

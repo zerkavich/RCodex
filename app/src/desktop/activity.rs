@@ -643,28 +643,40 @@ impl Desktop {
                         .flex_shrink_0()
                         .text_color(row_fg),
                 )
-                .child(
-                    label(crate::i18n::activity_title(msg))
+                .child({
+                    let title_text = crate::i18n::activity_title(msg);
+                    if let Some(target_path) = msg.activity.target().map(str::to_owned) {
+                        let tip = target_path.clone();
+                        tile(("activity-file-link", id_ix), cx, move |t, w, cx| {
+                            t.open_file_in_panel(&target_path, w, cx)
+                        })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .flex_1()
+                        .min_w_0()
                         .relative()
                         .top(px(-0.75))
                         .left(px(0.8))
-                        .flex_1(),
-                )
+                        .hover(move |s| s.text_color(rgb(c.fg)))
+                        .child(label(title_text).flex_1())
+                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                        .into_any_element()
+                    } else {
+                        label(title_text)
+                            .relative()
+                            .top(px(-0.75))
+                            .left(px(0.8))
+                            .flex_1()
+                            .into_any_element()
+                    }
+                })
                 .when_some(msg.activity.target(), |v, path| {
                     let target = path.to_owned();
                     let tip = target.clone();
                     v.child(
                         tile(("activity-open", id_ix), cx, move |t, w, cx| {
-                            if let Some((path, _)) =
-                                workspace::links::target(Path::new(&t.cwd()), &target)
-                            {
-                                t.panel = Some(Panel::Files);
-                                t.open_files(Some(path), w, cx)
-                            } else {
-                                t.session.banner =
-                                    Some("The file is outside the current project.".into())
-                            }
+                            t.open_file_in_panel(&target, w, cx)
                         })
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .size(px(21.))
                         .rounded(px(5.))
                         .justify_center()

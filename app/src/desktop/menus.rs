@@ -598,7 +598,7 @@ impl Desktop {
                     .open_panel(Panel::Agents, w, cx));
                 item!(
                     "git-branch",
-                    tr("Просмотреть изменения"),
+                    tr("Изменения"),
                     "Ctrl+Shift+G",
                     |t, w, cx| t.open_panel(Panel::Review, w, cx)
                 );
@@ -1222,7 +1222,7 @@ impl Desktop {
                 let specs: &[(&str, &str, &str, bool)] = &[
                     ("vscode", "vscode", "Открыть в VS Code", has_dir),
                     ("explorer", "folder-open", "Открыть в Проводнике", has_dir),
-                    ("review", "git-branch", "Review / Изменения", true),
+                    ("review", "git-branch", "Изменения", true),
                     ("terminal", "square-terminal", "Терминал", true),
                     ("browser", "globe", "Браузер", true),
                     ("share", "upload", "Поделиться / Копировать", true),

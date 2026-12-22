@@ -1434,7 +1434,7 @@ impl Desktop {
                     "git-review",
                     tr("Review changes"),
                     self.cwd(),
-                    tr("Review"),
+                    tr("Изменения"),
                     |t, w, cx| t.open_panel(Panel::Review, w, cx)
                 );
                 action!(
