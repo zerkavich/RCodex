@@ -528,12 +528,10 @@ impl Desktop {
             let toggle_motion = motion_key.clone();
             let hover_key = SharedString::from(format!("{}-edit-row-{index}-{file_idx}", src.prefix()));
             let hover_cb = hover_key.clone();
-            let h = if open {
-                1.
-            } else {
-                self.motion.hover_progress(&hover_key)
-            };
-            let row_fg = animation::lerp_rgb(tint, hover_fg, self.motion.hover_progress(&hover_key));
+            let file_hover_key = SharedString::from(format!("{hover_key}/file"));
+            let file_hovered = self.motion.is_hovered(&file_hover_key);
+            let h = if file_hovered { 0. } else { self.motion.hover_progress(&hover_key) };
+            let row_fg = animation::lerp_rgb(tint, hover_fg, h);
             let add_fg = animation::lerp_rgb(c.muted, c.good, h);
             let del_fg = animation::lerp_rgb(c.muted, c.bad, h);
             let action = tr(if message.running {
@@ -562,13 +560,13 @@ impl Desktop {
                 .child(svg().path("icons/pencil.svg").size(px(14.)).flex_shrink_0().text_color(row_fg))
                 .child(label(action).flex_shrink_0())
                 .child(
-                    activity::file_link(tile(
+                    activity::edit_file_link(tile(
                         ("compact-edit-open-file", id_ix * 512 + file_idx),
                         cx,
                         move |t, w, cx| t.open_file_in_panel(&open_target, w, cx),
                     )
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .text_color(row_fg), hover_key, c)
+                    , hover_key, file_hover_key, file_hovered, c, cx)
                     .child(label(name))
                     .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
                 )
@@ -1000,12 +998,10 @@ impl Desktop {
         let hover_fg = c.strong();
         let hover_cb = group.clone();
         let list_open = count > 1 && expanded;
-        let h = if single_open || list_open {
-            1.
-        } else {
-            self.motion.hover_progress(&group)
-        };
-        let row_fg = animation::lerp_rgb(tint, hover_fg, self.motion.hover_progress(&group));
+        let file_hover_key = SharedString::from(format!("{group}/file"));
+        let file_hovered = count == 1 && self.motion.is_hovered(&file_hover_key);
+        let h = if file_hovered { 0. } else { self.motion.hover_progress(&group) };
+        let row_fg = animation::lerp_rgb(tint, hover_fg, h);
         let add_fg = animation::lerp_rgb(c.muted, c.good, h);
         let del_fg = animation::lerp_rgb(c.muted, c.bad, h);
         let action = |el: Tile| el.invisible().group_hover(group.clone(), |s| s.visible());
@@ -1060,13 +1056,13 @@ impl Desktop {
                         .text_color(row_fg)
                         .child(label(action).flex_shrink_0())
                         .child(
-                            activity::file_link(tile(
+                            activity::edit_file_link(tile(
                                 ("single-edit-open-file", id_ix),
                                 cx,
                                 move |t, w, cx| t.open_file_in_panel(&open_target, w, cx),
                             )
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .text_color(row_fg), group.clone(), c)
+                            , group.clone(), file_hover_key, file_hovered, c, cx)
                             .child(label(file_name(edit.file())))
                             .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
                         )
@@ -1216,7 +1212,10 @@ impl Desktop {
                 let p = self.motion.ui_disclosure_progress(&motion_key, open);
                 let group = SharedString::from(format!("edit-file-row/{id_ix}/{i}"));
                 let hover_cb = group.clone();
-                let row_fg = animation::lerp_rgb(tint, hover_fg, self.motion.hover_progress(&group));
+                let file_hover_key = SharedString::from(format!("{group}/file"));
+                let file_hovered = self.motion.is_hovered(&file_hover_key);
+                let h = if file_hovered { 0. } else { self.motion.hover_progress(&group) };
+                let row_fg = animation::lerp_rgb(tint, hover_fg, h);
                 let row_key = id_ix * 512 + i;
                 body = body.child(
                     tile(("edit-file-row", row_key), cx, move |t, _, _| {
@@ -1231,17 +1230,16 @@ impl Desktop {
                     .gap(px(8.))
                     .w_full()
                     .h(px(36. * z))
-                    .hover(move |s| s.bg(rgb(c.hover)))
+                    .when(!file_hovered, |s| s.hover(move |s| s.bg(rgb(c.hover))))
                     .child(svg().path(format!("icons/{symbol}.svg")).size(px(14.)).flex_shrink_0().text_color(row_fg))
                     .child(
-                        activity::file_link(tile(("edit-file", id_ix * 512 + i), cx, move |t, w, cx| {
+                        activity::edit_file_link(tile(("edit-file", id_ix * 512 + i), cx, move |t, w, cx| {
                             t.open_file_in_panel(&open_target, w, cx)
                         })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .min_w_0()
                         .max_w(px(width * 0.5))
-                        .text_size(px(13. * z))
-                        .text_color(row_fg), group.clone(), c)
+                        .text_size(px(13. * z)), group.clone(), file_hover_key, file_hovered, c, cx)
                         .child(label(display.1))
                         .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
                     )
@@ -1264,7 +1262,7 @@ impl Desktop {
                         .rounded_md()
                         .justify_center()
                         .invisible()
-                        .group_hover(group.clone(), |s| s.visible())
+                        .when(!file_hovered, |s| s.group_hover(group.clone(), |s| s.visible()))
                         .hover(move |s| s.bg(rgb(c.badge)))
                         .child(icon("git-branch", 12.5, c.muted))
                         .tooltip(|w, cx| Tooltip::new(tr("Показать изменения")).build(w, cx)),
@@ -1279,15 +1277,17 @@ impl Desktop {
                         .rounded_md()
                         .justify_center()
                         .invisible()
-                        .group_hover(group.clone(), |s| s.visible())
+                        .when(!file_hovered, |s| s.group_hover(group.clone(), |s| s.visible()))
                         .hover(move |s| s.bg(rgb(c.badge)))
                         .child(icon("message-square", 12.5, c.muted))
                         .tooltip(|w, cx| Tooltip::new(tr("Спросить про diff")).build(w, cx)),
                     )
-                    .child(stats(edit.added, edit.removed, c))
+                     .child(row().gap(px(4.)).flex_shrink_0().text_size(px(12.8 * z))
+                        .child(label(format!("+{}", edit.added)).text_color(animation::lerp_rgb(c.muted, c.good, h)))
+                        .child(label(format!("−{}", edit.removed)).text_color(animation::lerp_rgb(c.muted, c.bad, h))))
                     .child(
                         div()
-                            .when(!open, |s| s.invisible().group_hover(group, |s| s.visible()))
+                            .opacity(h)
                             .child(icon(if open { "chevron-down" } else { "chevron-right" }, 12., c.subtle)),
                     ),
                 );

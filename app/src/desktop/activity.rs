@@ -17,6 +17,26 @@ pub(super) fn file_link(tile: Tile, group: SharedString, c: Colors) -> Tile {
         .border_color(rgba(0x00000000))
         .group_hover(group, move |s| s.border_color(rgb(c.strong())))
 }
+pub(super) fn edit_file_link(
+    tile: Tile,
+    group: SharedString,
+    hover_key: SharedString,
+    hovered: bool,
+    c: Colors,
+    cx: &mut Cx,
+) -> Tile {
+    tile.min_w_0()
+        .text_color(rgb(if hovered { c.fg } else { c.muted }))
+        .border_b_1()
+        .border_dashed()
+        .border_color(rgba(0))
+        .group_hover(group, move |s| s.border_color(rgb(if hovered { c.fg } else { c.muted })))
+        .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+            t.motion.set_hover(hover_key.clone(), *inside);
+            cx.notify();
+        }))
+}
+
 #[derive(Default)]
 pub(super) struct ShellScroll {
     views: std::cell::RefCell<std::collections::VecDeque<Output>>,
@@ -366,62 +386,14 @@ impl Desktop {
             .filter(|p| !p.trim().is_empty())
             .unwrap_or_else(|| tr("Thinking").to_owned())
             .into();
-        if self.motion.reduced {
-            return words.child(text);
-        }
-        // Keep the entire word in a single shaping run so glyphs remain kerned
-        // while the highlight moves across the label.
-        let size = 14.08 * self.prefs().zoom;
-        let run = TextRun {
-            len: text.len(),
-            font: font(self.prefs().fonts.body()),
-            color: rgb(c.muted).into(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
+        let text = if text.as_ref() == "Размышление" {
+            tr("Thinking").into()
+        } else {
+            SharedString::from(tr(&text).to_owned())
         };
-        let layout = w
-            .text_system()
-            .shape_line(text.clone(), px(size), &[run], None);
-        let width = f32::from(layout.width).max(1.);
-        let samples = text
-            .char_indices()
-            .map(|(start, ch)| {
-                let end = start + ch.len_utf8();
-                let center = (f32::from(layout.x_for_index(start))
-                    + f32::from(layout.x_for_index(end)))
-                    / (width * 2.);
-                (start..end, center)
-            })
-            .collect::<Vec<_>>();
-        words.child(
-            div().relative().top(px(0.8)).with_animation(
-                "thinking-sheen",
-                Animation::new(Duration::from_millis(2000))
-                    .repeat_synced()
-                    .with_max_fps(60.),
-                move |node, t| {
-                    let highlights = samples.iter().map(|(range, center)| {
-                        let strength = crate::motion::shimmer(t, *center);
-                        let channel = |shift: u32| {
-                            let from = ((c.muted >> shift) & 255) as f32;
-                            let to = ((c.fg >> shift) & 255) as f32;
-                            (from + (to - from) * strength).round() as u32
-                        };
-                        let color = channel(16) << 16 | channel(8) << 8 | channel(0);
-                        (
-                            range.clone(),
-                            HighlightStyle {
-                                color: Some(rgb(color).into()),
-                                ..Default::default()
-                            },
-                        )
-                    });
-                    node.child(StyledText::new(text.clone()).with_highlights(highlights))
-                },
-            ),
-        )
+        words.child(self.shimmer_label("thinking-sheen", text, 14. * self.prefs().zoom, w))
     }
+
     pub(super) fn toggle_activity(&mut self, id: &str) {
         self.toggle_activity_in(conversation::ChatSource::Main, id)
     }

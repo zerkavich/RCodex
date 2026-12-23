@@ -1069,7 +1069,7 @@ impl Desktop {
             } else if chat.turn.is_none() {
                 tr("Starting")
             } else {
-                tr("Working")
+                tr("Working on task")
             };
             bottom = bottom.child(
                 tile("working", cx, |t, _, _| t.popup(Menu::Working))
@@ -1087,11 +1087,12 @@ impl Desktop {
                     .border_color(rgb(c.border))
                     .child(self.pulse(c.purple))
                     .child(
-                        label(text)
+                        div()
                             .relative()
                             .top(px(-0.55))
                             .text_size(px(13. * z))
-                            .font_weight(FontWeight(450.)),
+                            .font_weight(FontWeight(450.))
+                            .child(self.shimmer_label("working-sheen", text.to_owned().into(), 13. * z, w)),
                     )
                     .child(
                         label(duration)

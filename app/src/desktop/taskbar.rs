@@ -4,6 +4,7 @@
 //! Direct Win32 / WinRT COM / USER32 / GDI32 / DWMAPI / SHELL32 FFI, zero extra crates.
 
 pub(super) const OVERLAY_SIZE: usize = 32;
+const WORKING_FRAMES: usize = 60;
 
 const OUTLINE_RGB: [u8; 3] = [0x14, 0x14, 0x16];
 const WORKING_RGB: [u8; 3] = [0xD4, 0xD4, 0xD8];
@@ -244,7 +245,7 @@ fn unread_label(count: u8) -> String {
 }
 
 /// Four samples per axis at the target DPI; glyphs use a high-resolution Segoe UI mask.
-pub(super) fn render_overlay_rgba(state: TaskbarState, _frame: usize, size: usize) -> Vec<u8> {
+pub(super) fn render_overlay_rgba(state: TaskbarState, frame: usize, size: usize) -> Vec<u8> {
     let mut out = vec![0u8; size * size * 4];
     if state == TaskbarState::Idle {
         return out;
@@ -252,6 +253,8 @@ pub(super) fn render_overlay_rgba(state: TaskbarState, _frame: usize, size: usiz
     let samples = 4usize;
     let inv = 1.0 / (samples * samples) as f32;
     let half_span = 125.0_f32.to_radians();
+    let angle = -std::f32::consts::FRAC_PI_4
+        + frame as f32 * std::f32::consts::TAU / WORKING_FRAMES as f32;
 
     for y in 0..size {
         for x in 0..size {
@@ -265,7 +268,7 @@ pub(super) fn render_overlay_rgba(state: TaskbarState, _frame: usize, size: usiz
                         TaskbarState::Idle => {}
                         TaskbarState::Working => {
                             let d =
-                                arc_distance(fx, fy, 5.4, -std::f32::consts::FRAC_PI_4, half_span);
+                                arc_distance(fx, fy, 5.4, angle, half_span);
                             if d <= BADGE_OUTER_R - 5.4 {
                                 blend_over(&mut p, OUTLINE_RGB, 0.92);
                             }
@@ -356,7 +359,7 @@ mod platform {
         path::PathBuf,
         ptr::{null, null_mut},
         sync::{
-            Mutex, OnceLock,
+            Arc, Mutex, OnceLock,
             atomic::{AtomicUsize, Ordering},
         },
     };
@@ -812,6 +815,7 @@ mod platform {
     #[link(name = "ole32")]
     unsafe extern "system" {
         fn CoInitializeEx(pv_reserved: *mut c_void, dw_co_init: u32) -> i32;
+        fn CoUninitialize();
         fn CoCreateInstance(
             rclsid: *const Guid,
             p_unk_outer: *mut c_void,
@@ -1009,6 +1013,12 @@ mod platform {
         fn GetDpiForWindow(hwnd: isize) -> u32;
         fn GetSystemMetrics(index: i32) -> i32;
         fn GetSystemMetricsForDpi(index: i32, dpi: u32) -> i32;
+        fn MsgWaitForMultipleObjectsEx(
+            count: u32, handles: *const isize, timeout: u32, wake_mask: u32, flags: u32,
+        ) -> u32;
+        fn PeekMessageW(msg: *mut Msg, hwnd: isize, first: u32, last: u32, remove: u32) -> i32;
+        fn TranslateMessage(msg: *const Msg) -> i32;
+        fn DispatchMessageW(msg: *const Msg) -> isize;
         fn SetTimer(hwnd: isize, id: usize, elapsed: u32, callback: *const c_void) -> usize;
         fn KillTimer(hwnd: isize, id: usize) -> i32;
         fn LoadCursorW(h_instance: isize, lp_cursor_name: *const u16) -> isize;
@@ -1053,6 +1063,9 @@ mod platform {
 
     #[link(name = "kernel32")]
     unsafe extern "system" {
+        fn CreateEventW(attrs: *const c_void, manual: i32, initial: i32, name: *const u16) -> isize;
+        fn SetEvent(event: isize) -> i32;
+        fn CloseHandle(handle: isize) -> i32;
         fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
         fn GetModuleFileNameW(h_module: isize, lp_filename: *mut u16, n_size: u32) -> u32;
         fn LoadLibraryW(lp_lib_file_name: *const u16) -> isize;
@@ -2728,16 +2741,196 @@ mod platform {
         unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
     }
 
+    #[repr(C)]
+    struct Msg {
+        hwnd: isize,
+        message: u32,
+        wparam: usize,
+        lparam: isize,
+        time: u32,
+        point: Point,
+        private: u32,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct OverlayState {
+        hwnd: isize,
+        state: TaskbarState,
+        size: usize,
+    }
+
+    struct OverlaySignal {
+        event: isize,
+        state: Mutex<Option<OverlayState>>,
+    }
+
+    impl OverlaySignal {
+        fn publish(&self, state: Option<OverlayState>) {
+            *self.state.lock().unwrap() = state;
+            unsafe { SetEvent(self.event); }
+        }
+    }
+
+    impl Drop for OverlaySignal {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.event); }
+        }
+    }
+
+    const BADGE_STATES: [TaskbarState; 14] = [
+        TaskbarState::Idle, TaskbarState::NeedsAttention, TaskbarState::Failed,
+        TaskbarState::Completed, TaskbarState::Unread(1), TaskbarState::Unread(2),
+        TaskbarState::Unread(3), TaskbarState::Unread(4), TaskbarState::Unread(5),
+        TaskbarState::Unread(6), TaskbarState::Unread(7), TaskbarState::Unread(8),
+        TaskbarState::Unread(9), TaskbarState::Unread(10),
+    ];
+
+    struct OverlayIcons {
+        working: [isize; WORKING_FRAMES],
+        badges: [isize; BADGE_STATES.len()],
+    }
+
+    impl OverlayIcons {
+        fn new(size: usize) -> Self {
+            let create = |state, frame| {
+                let rgba = render_overlay_rgba(state, frame, size);
+                create_hicon_from_rgba(&rgba, size).unwrap_or(0)
+            };
+            Self {
+                working: std::array::from_fn(|i| create(TaskbarState::Working, i)),
+                badges: BADGE_STATES.map(|state| {
+                    if state == TaskbarState::Idle { 0 } else { create(state, 0) }
+                }),
+            }
+        }
+    }
+
+    impl Drop for OverlayIcons {
+        fn drop(&mut self) {
+            for icon in self.working.into_iter().chain(self.badges) {
+                if icon != 0 {
+                    unsafe { DestroyIcon(icon); }
+                }
+            }
+        }
+    }
+
+    fn overlay_worker(signal: Arc<OverlaySignal>) {
+        unsafe {
+            if CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED) < 0 {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                return;
+            }
+            // Release the shell object and its icons before leaving the apartment.
+            (|| {
+                let mut ptr: *mut c_void = null_mut();
+                let hr = CoCreateInstance(
+                    &CLSID_TASKBAR_LIST,
+                    null_mut(),
+                    CLSCTX_INPROC_SERVER,
+                    &IID_ITASKBAR_LIST3,
+                    &mut ptr,
+                );
+                if hr < 0 || ptr.is_null() {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    return;
+                }
+                let obj = ptr.cast::<ComObject>();
+                // ITaskbarList::HrInit is vtable slot 3.
+                let hr_init: HrInitFn = std::mem::transmute(*(*obj).vtbl.add(3));
+                if hr_init(ptr) < 0 {
+                    let release: ReleaseFn = std::mem::transmute(*(*obj).vtbl.add(2));
+                    let _ = release(ptr);
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    return;
+                }
+                run_overlay(ptr, &signal);
+                let release: ReleaseFn = std::mem::transmute(*(*obj).vtbl.add(2));
+                let _ = release(ptr);
+            })();
+            CoUninitialize();
+        }
+    }
+
+    fn run_overlay(taskbar: *mut c_void, signal: &OverlaySignal) {
+        use std::time::{Duration, Instant};
+
+        const FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
+        let set_overlay: SetOverlayIconFn =
+            unsafe { std::mem::transmute(*(*taskbar.cast::<ComObject>()).vtbl.add(18)) };
+        let descriptions = BADGE_STATES.map(|state| wide_z(state.description()));
+        let working_description = wide_z(TaskbarState::Working.description());
+        let mut icons = None;
+        let mut cached_size = 0;
+        let mut current: Option<OverlayState> = None;
+        let mut next_frame = Instant::now();
+        let mut started = next_frame;
+        let mut retry = false;
+        loop {
+            let Some(state) = *signal.state.lock().unwrap() else { break };
+            if cached_size != state.size {
+                icons = Some(OverlayIcons::new(state.size));
+                cached_size = state.size;
+                // A state change may have arrived during start-up or a DPI change.
+                if *signal.state.lock().unwrap() != Some(state) {
+                    continue;
+                }
+            }
+            let cache = icons.as_ref().unwrap();
+            let changed = current != Some(state);
+            let working = state.state == TaskbarState::Working;
+            if changed {
+                started = Instant::now();
+                next_frame = started;
+                if let Some(old) = current.filter(|old| old.hwnd != state.hwnd) {
+                    unsafe { set_overlay(taskbar, old.hwnd, 0, null()); }
+                }
+            }
+            let now = Instant::now();
+            if changed || ((working || retry) && now >= next_frame) {
+                let (icon, description) = if working {
+                    let frame = (now.duration_since(started).as_nanos() / FRAME_INTERVAL.as_nanos())
+                        as usize % WORKING_FRAMES;
+                    (cache.working[frame], working_description.as_ptr())
+                } else {
+                    let badge = match state.state {
+                        TaskbarState::Unread(n) => TaskbarState::Unread(n.clamp(1, 10)),
+                        other => other,
+                    };
+                    let i = BADGE_STATES.iter().position(|&item| item == badge).unwrap();
+                    (cache.badges[i], if i == 0 { null() } else { descriptions[i].as_ptr() })
+                };
+                let result = unsafe { set_overlay(taskbar, state.hwnd, icon, description) };
+                // Drop missed frames when Explorer is slow instead of sending a burst.
+                retry = result < 0;
+                next_frame = now + if retry { Duration::from_millis(500) } else { FRAME_INTERVAL };
+                current = Some(state);
+            }
+            let timeout = if working || retry {
+                next_frame.saturating_duration_since(Instant::now()).as_micros().div_ceil(1_000) as u32
+            } else {
+                u32::MAX
+            };
+            match unsafe { MsgWaitForMultipleObjectsEx(1, &signal.event, timeout, 0x04ff, 4) } {
+                1 => unsafe {
+                    let mut msg: Msg = zeroed();
+                    while PeekMessageW(&mut msg, 0, 0, 0, 1) != 0 {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                },
+                u32::MAX => break,
+                _ => {}
+            }
+        }
+        if let Some(state) = current {
+            unsafe { set_overlay(taskbar, state.hwnd, 0, null()); }
+        }
+    }
+
     pub(super) struct WinTaskbar {
-        taskbar: *mut c_void,
-        init_failed: bool,
-        icon_working: isize,
-        icon_attention: isize,
-        icon_failed: isize,
-        icon_completed: isize,
-        icon_unread: [isize; 10],
-        applied: Option<(isize, TaskbarState)>,
-        icon_size: usize,
+        overlay: Option<(Arc<OverlaySignal>, std::thread::JoinHandle<()>)>,
+        applied: Option<OverlayState>,
         tray_hwnd: isize,
         tray_icon: isize,
         tray_added: bool,
@@ -2748,15 +2941,8 @@ mod platform {
     impl Default for WinTaskbar {
         fn default() -> Self {
             Self {
-                taskbar: null_mut(),
-                init_failed: false,
-                icon_working: 0,
-                icon_attention: 0,
-                icon_failed: 0,
-                icon_completed: 0,
-                icon_unread: [0; 10],
+                overlay: None,
                 applied: None,
-                icon_size: 0,
                 tray_hwnd: 0,
                 tray_icon: 0,
                 tray_added: false,
@@ -2767,142 +2953,39 @@ mod platform {
     }
 
     impl WinTaskbar {
-        fn ensure_taskbar(&mut self) -> bool {
-            if !self.taskbar.is_null() {
-                return true;
-            }
-            if self.init_failed {
-                return false;
-            }
-            unsafe {
-                let _ = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED);
-                let mut ptr: *mut c_void = null_mut();
-                let hr = CoCreateInstance(
-                    &CLSID_TASKBAR_LIST,
-                    null_mut(),
-                    CLSCTX_INPROC_SERVER,
-                    &IID_ITASKBAR_LIST3,
-                    &mut ptr,
-                );
-                if hr < 0 || ptr.is_null() {
-                    self.init_failed = true;
-                    return false;
-                }
-                let obj = ptr.cast::<ComObject>();
-                // ITaskbarList::HrInit is vtable slot 3.
-                let hr_init: HrInitFn = std::mem::transmute(*(*obj).vtbl.add(3));
-                if hr_init(ptr) < 0 {
-                    let release: ReleaseFn = std::mem::transmute(*(*obj).vtbl.add(2));
-                    let _ = release(ptr);
-                    self.init_failed = true;
-                    return false;
-                }
-                self.taskbar = ptr;
-                true
-            }
-        }
-
-        fn icon_for(&mut self, state: TaskbarState) -> isize {
-            match state {
-                TaskbarState::Idle => 0,
-                TaskbarState::Working => {
-                    if self.icon_working == 0 {
-                        let rgba = render_overlay_rgba(state, 0, self.icon_size);
-                        self.icon_working =
-                            create_hicon_from_rgba(&rgba, self.icon_size).unwrap_or(0);
-                    }
-                    self.icon_working
-                }
-                TaskbarState::NeedsAttention => {
-                    if self.icon_attention == 0 {
-                        let rgba = render_overlay_rgba(state, 0, self.icon_size);
-                        self.icon_attention =
-                            create_hicon_from_rgba(&rgba, self.icon_size).unwrap_or(0);
-                    }
-                    self.icon_attention
-                }
-                TaskbarState::Failed => {
-                    if self.icon_failed == 0 {
-                        let rgba = render_overlay_rgba(state, 0, self.icon_size);
-                        self.icon_failed =
-                            create_hicon_from_rgba(&rgba, self.icon_size).unwrap_or(0);
-                    }
-                    self.icon_failed
-                }
-                TaskbarState::Completed => {
-                    if self.icon_completed == 0 {
-                        let rgba = render_overlay_rgba(state, 0, self.icon_size);
-                        self.icon_completed =
-                            create_hicon_from_rgba(&rgba, self.icon_size).unwrap_or(0);
-                    }
-                    self.icon_completed
-                }
-                TaskbarState::Unread(n) => {
-                    let idx = n.clamp(1, 10) as usize - 1;
-                    if self.icon_unread[idx] == 0 {
-                        let rgba = render_overlay_rgba(
-                            TaskbarState::Unread(idx as u8 + 1),
-                            0,
-                            self.icon_size,
-                        );
-                        self.icon_unread[idx] =
-                            create_hicon_from_rgba(&rgba, self.icon_size).unwrap_or(0);
-                    }
-                    self.icon_unread[idx]
-                }
-            }
-        }
-
         pub(super) fn set_overlay(&mut self, hwnd: isize, state: TaskbarState) {
-            ensure_toast_registration();
             let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
             let size = unsafe { GetSystemMetricsForDpi(49, dpi).max(GetSystemMetrics(49)) }
                 .max(OVERLAY_SIZE as i32) as usize;
-            if self.icon_size != size {
-                for icon in [
-                    self.icon_working,
-                    self.icon_attention,
-                    self.icon_failed,
-                    self.icon_completed,
-                ]
-                .into_iter()
-                .chain(self.icon_unread)
-                {
-                    if icon != 0 {
-                        unsafe {
-                            DestroyIcon(icon);
-                        }
-                    }
+            let state = OverlayState { hwnd, state, size };
+            if self.overlay.as_ref().is_some_and(|(_, worker)| worker.is_finished()) {
+                if let Some((_, worker)) = self.overlay.take() {
+                    let _ = worker.join();
                 }
-                self.icon_working = 0;
-                self.icon_attention = 0;
-                self.icon_failed = 0;
-                self.icon_completed = 0;
-                self.icon_unread = [0; 10];
-                self.icon_size = size;
                 self.applied = None;
             }
-            let key = (hwnd, state);
-            if self.applied == Some(key) {
+            if self.applied == Some(state) {
                 return;
             }
-            if !self.ensure_taskbar() {
-                return;
-            }
-            let hicon = self.icon_for(state);
-            let desc = wide_z(state.description());
-            let desc_ptr = if state == TaskbarState::Idle {
-                null()
+            if let Some((overlay, _)) = &self.overlay {
+                overlay.publish(Some(state));
             } else {
-                desc.as_ptr()
-            };
-            unsafe {
-                let obj = self.taskbar.cast::<ComObject>();
-                // ITaskbarList3::SetOverlayIcon is vtable slot 18.
-                let set_overlay: SetOverlayIconFn = std::mem::transmute(*(*obj).vtbl.add(18));
-                let _ = set_overlay(self.taskbar, hwnd, hicon, desc_ptr);
+                ensure_toast_registration();
+                let event = unsafe { CreateEventW(null(), 0, 0, null()) };
+                if event == 0 {
+                    return;
+                }
+                let signal = Arc::new(OverlaySignal { event, state: Mutex::new(Some(state)) });
+                let worker = signal.clone();
+                let Ok(worker) = std::thread::Builder::new()
+                    .name("taskbar-overlay".into())
+                    .spawn(move || overlay_worker(worker))
+                else {
+                    return;
+                };
+                self.overlay = Some((signal, worker));
             }
-            self.applied = Some(key);
+            self.applied = Some(state);
         }
 
         fn ensure_tray_window(&mut self) -> bool {
@@ -3108,6 +3191,11 @@ mod platform {
 
     impl Drop for WinTaskbar {
         fn drop(&mut self) {
+            if let Some((overlay, worker)) = self.overlay.take() {
+                overlay.publish(None);
+                // The worker releases the cached HICONs before exiting.
+                let _ = worker.join();
+            }
             self.remove_tray();
             unsafe {
                 if self.tray_hwnd != 0 {
@@ -3117,26 +3205,6 @@ mod platform {
                 if self.tray_icon != 0 {
                     let _ = DestroyIcon(self.tray_icon);
                     self.tray_icon = 0;
-                }
-                for icon in [
-                    &mut self.icon_working,
-                    &mut self.icon_attention,
-                    &mut self.icon_failed,
-                    &mut self.icon_completed,
-                ]
-                .into_iter()
-                .chain(self.icon_unread.iter_mut())
-                {
-                    if *icon != 0 {
-                        let _ = DestroyIcon(*icon);
-                        *icon = 0;
-                    }
-                }
-                if !self.taskbar.is_null() {
-                    let obj = self.taskbar.cast::<ComObject>();
-                    let release: ReleaseFn = std::mem::transmute(*(*obj).vtbl.add(2));
-                    let _ = release(self.taskbar);
-                    self.taskbar = null_mut();
                 }
             }
         }
@@ -3308,7 +3376,7 @@ mod tests {
         let working_0 = render_overlay_rgba(TaskbarState::Working, 0, OVERLAY_SIZE);
         let working_2 = render_overlay_rgba(TaskbarState::Working, 2, OVERLAY_SIZE);
         assert!(count_opaque(&working_0) > 20);
-        assert_eq!(working_0, working_2, "working badge must be static");
+        assert_ne!(working_0, working_2, "working badge must advance");
         assert!(has_color_near(&working_0, WORKING_RGB, 24));
         assert!(has_color_near(&working_0, OUTLINE_RGB, 24));
 

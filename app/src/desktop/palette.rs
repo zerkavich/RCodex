@@ -765,18 +765,11 @@ impl Desktop {
                 CopyChat => self.copy_link(cx),
                 CopyCode => self.copy_block(cx),
                 Pin => self.pin_active(),
-                Rename | Archive => {
+                Rename => {
                     self.target = self.session.active.clone();
-                    self.show_modal(
-                        if command == Rename {
-                            Modal::Rename
-                        } else {
-                            Modal::ConfirmArchive
-                        },
-                        w,
-                        cx,
-                    )
+                    self.show_modal(Modal::Rename, w, cx)
                 }
+                Archive => self.archive_thread(self.session.active.clone(), true, cx),
                 Refresh => self.session.refresh(true),
                 Back => self.navigate(true, w, cx),
                 Forward => self.navigate(false, w, cx),

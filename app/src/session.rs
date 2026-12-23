@@ -65,18 +65,19 @@ enum Request {
     },
     Occurrences(SearchRequest),
     Transcript,
-    History(String, bool),
+    History(String, bool, bool),
     Start(String),
     Resume(String),
+    ResumeCompact(String),
     Send(String),
     Steer(String),
     Interrupt(String),
     Rename(String, String),
-    Archive(String, bool),
+    Archive(String, bool, Option<Box<Thread>>),
     Fork(branches::Branch),
     EditedHistory(String, Box<branches::Edit>),
     PreparePlan(String),
-    Compact,
+    Compact(String),
 }
 #[derive(Debug, Clone, Default)]
 pub struct Skill {
@@ -85,7 +86,14 @@ pub struct Skill {
     pub path: String,
 }
 
+pub(crate) enum ArchiveOutcome {
+    Archived(String),
+    Restored,
+    Failed(bool),
+}
+
 pub struct Session {
+    pub(crate) archive_outcomes: std::collections::VecDeque<ArchiveOutcome>,
     pub config_speed: String,
     settings_version: u64,
     last_settings: Value,
@@ -171,6 +179,7 @@ impl Session {
     }
     pub fn with_client(client: Client, prefs: Settings) -> Self {
         let mut session = Self {
+            archive_outcomes: Default::default(),
             config_speed: String::new(),
             settings_version: client.settings_revision(false),
             last_settings: json!(prefs),
@@ -259,6 +268,7 @@ impl Session {
         self.refresh_active_after_reconnect = true;
         self.banner = None;
         self.calls = HashMap::from([(1, Request::Init)]);
+        self.archive_outcomes.clear();
         self.selection.cancel();
         self.alerts = Default::default();
         self.workers.reset();
@@ -486,7 +496,7 @@ impl Session {
         let chat = self.chat_mut();
         chat.history_generation = chat.history_generation.wrapping_add(1);
         chat.loading = true;
-        self.ask(Request::History(self.active.clone(), older),"thread/turns/list",json!({"threadId":self.active,"itemsView":"full","limit":8,"sortDirection":"desc","cursor":cursor}))
+        self.ask(Request::History(self.active.clone(), older, false),"thread/turns/list",json!({"threadId":self.active,"itemsView":"full","limit":8,"sortDirection":"desc","cursor":cursor}))
     }
     pub fn index(&mut self, archived: bool, next: bool) {
         if !self.ready {
@@ -550,15 +560,21 @@ impl Session {
         )
     }
     pub fn archive(&mut self, key: String, archive: bool) {
-        if self.chats.get(&key).is_some_and(|v| v.temporary.is_some()) {
-            return;
-        }
-        if key.starts_with('@') || self.chats.get(&key).is_some_and(Chat::busy) {
-            self.banner = Some("Finish the active turn first.".into());
+        if !self.ready
+            || key.starts_with('@')
+            || self.chats.get(&key).is_some_and(|chat| chat.busy() || chat.temporary.is_some())
+        {
+            self.archive_outcomes.push_back(ArchiveOutcome::Failed(archive));
             return;
         }
         self.ask(
-            Request::Archive(key.clone(), archive),
+            Request::Archive(
+                key.clone(),
+                archive,
+                self.chats.get(&key).map(|chat| &chat.info)
+                    .or_else(|| self.threads.iter().chain(&self.archived).chain(&self.search)
+                        .find(|thread| thread.id == key)).cloned().map(Box::new),
+            ),
             if archive {
                 "thread/archive"
             } else {
@@ -568,20 +584,63 @@ impl Session {
         )
     }
     pub fn compact(&mut self) {
-        if !self.client.writable(&self.active) {
-            self.banner = Some("Wait for the turn in the other window to finish.".into());
+        self.compact_thread(self.active.clone());
+    }
+
+    fn compact_thread(&mut self, key: String) {
+        use crate::i18n::tr;
+
+        let Some(chat) = self.chats.get(&key) else { return };
+        if key.starts_with('@') || chat.temporary.is_some() {
+            self.banner = Some(tr("Send a message before compacting context.").into());
+        } else if !self.client.writable(&key) {
+            self.banner = Some(tr("Wait for the turn in the other window to finish.").into());
+        } else if chat.busy() {
+            self.banner = Some(tr("Finish the active turn first.").into());
+        } else if self.calls.values().any(|request| {
+            matches!(request, Request::ResumeCompact(id) | Request::Compact(id) if id == &key)
+        }) {
             return;
-        }
-        if self.chat().resumed && !self.chat().busy() {
-            self.ask(
-                Request::Compact,
-                "thread/compact/start",
-                json!({"threadId":self.active}),
-            )
+        } else if !chat.loaded && !chat.resumed {
+            if !chat.loading && self.active == key {
+                self.history(false);
+            }
+            if let Some(Request::History(_, _, compact)) = self.calls.values_mut().find(|request| {
+                matches!(request, Request::History(id, false, _) if id == &key)
+            }) {
+                *compact = true;
+            } else {
+                self.banner = Some(tr("Wait for the conversation to load.").into());
+            }
+        } else if chat.messages.is_empty() && chat.completed_turns.is_empty() && chat.older.is_none() {
+            self.banner = Some(tr("Send a message before compacting context.").into());
+        } else if chat.resumed {
+            self.start_compact(key);
         } else {
-            self.banner = Some("Compact is available after a turn in this window.".into())
+            let args = json!({
+                "threadId": key,
+                "excludeTurns": true,
+                "cwd": chat.info.cwd,
+                "approvalPolicy": chat.access.policy(),
+                "sandbox": chat.access.mode(),
+            });
+            self.ask(Request::ResumeCompact(key), "thread/resume", args);
         }
     }
+
+    fn start_compact(&mut self, key: String) {
+        use crate::i18n::tr;
+        if !self.client.writable(&key) || self.chats.get(&key).is_none_or(Chat::busy) {
+            self.banner = Some(tr("Finish the active turn first.").into());
+            return;
+        }
+        self.ask(
+            Request::Compact(key.clone()),
+            "thread/compact/start",
+            json!({"threadId": key}),
+        );
+    }
+
     pub fn model(&self) -> Option<&Model> {
         self.models
             .iter()
@@ -1086,11 +1145,12 @@ impl Session {
                     self.stop_transcript();
                     self.banner = Some(format!("Cannot export this conversation. {err}"))
                 }
-                Request::History(k, older) => {
+                Request::History(k, older, compact) => {
                     if let Some(chat) = self.chats.get_mut(&k) {
                         chat.loading = false;
                         chat.history_error = Some(older);
                     }
+                    if compact { self.banner = Some(err); }
                 }
                 Request::EditedHistory(k, _) => {
                     if let Some(chat) = self.chats.get_mut(&k) {
@@ -1112,6 +1172,9 @@ impl Session {
                     if let Some(chat) = self.chats.get_mut(&k) {
                         chat.fail(err)
                     }
+                }
+                Request::Archive(_, archive, _) => {
+                    self.archive_outcomes.push_back(ArchiveOutcome::Failed(archive));
                 }
                 Request::Config => self.ensure_model(),
                 Request::Usage(read) => self.usage.response(read, None),
@@ -1291,7 +1354,7 @@ impl Session {
             }
             Request::Occurrences(req) => self.occurrence_reply(req, Some(&r)),
             Request::Transcript => self.transcript_page(&r),
-            Request::History(key, _) => {
+            Request::History(key, _, compact) => {
                 if let Some(c) = self.chats.get_mut(&key) {
                     if !c.loaded
                         && c.turn.is_none()
@@ -1303,6 +1366,7 @@ impl Session {
                     }
                     c.merge_older(&r)
                 }
+                if compact { self.compact_thread(key); }
             }
             Request::Start(old) => {
                 let mut meta = Thread::parse(&r["thread"]);
@@ -1374,6 +1438,13 @@ impl Session {
                 }
                 self.start_turn(key)
             }
+            Request::ResumeCompact(key) => {
+                if let Some(chat) = self.chats.get_mut(&key) {
+                    chat.resumed = true;
+                    chat.speed.observe(&r);
+                }
+                self.start_compact(key);
+            }
             Request::Send(key) => {
                 let mut cancel = false;
                 if let Some(c) = self.chats.get_mut(&key) {
@@ -1412,28 +1483,43 @@ impl Session {
             }
             Request::Interrupt(_) => {}
             Request::Rename(k, title) => self.title(&k, &title),
-            Request::Archive(k, archive) => {
+            Request::Archive(k, archive, snapshot) => {
+                let mut thread = snapshot.map(|thread| *thread);
                 if self.active == k && archive {
                     self.new_chat(String::new())
                 }
-                if let Some(c) = self.chats.get_mut(&k) {
-                    c.info.archived = archive;
-                    c.resumed = false
+                if let Some(chat) = self.chats.get_mut(&k) {
+                    chat.info.archived = archive;
+                    chat.resumed = false;
+                    thread = Some(chat.info.clone());
                 }
                 self.threads.retain(|t| t.id != k);
                 self.archived.retain(|t| t.id != k);
+                self.search.retain(|t| t.id != k);
+                if let Some(mut thread) = thread {
+                    thread.archived = archive;
+                    let dest = if archive { &mut self.archived } else { &mut self.threads };
+                    let pos = dest.partition_point(|t| t.updated >= thread.updated);
+                    dest.insert(pos, thread);
+                }
                 self.index(false, false);
-                self.index(true, false)
+                self.index(true, false);
+                self.archive_outcomes.push_back(if archive {
+                    ArchiveOutcome::Archived(k)
+                } else {
+                    ArchiveOutcome::Restored
+                });
             }
             Request::Fork(branch) => self.forked(branch, &r),
             Request::EditedHistory(id, edit) => self.finish_edit(&id, *edit, &r),
             Request::PreparePlan(key) => self.prepared(key, &r),
-            Request::Compact => self.banner = Some("Compacting context…".into()),
+            Request::Compact(_) => self.banner = Some(crate::i18n::tr("Compacting context…").into()),
         }
     }
     fn reset_identity(&mut self) {
         self.stop_transcript();
         self.account_epoch += 1;
+        self.archive_outcomes.clear();
         self.chats.clear();
         self.active.clear();
         self.back.clear();
@@ -1942,5 +2028,77 @@ impl Session {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod polish_tests {
+    use super::*;
+
+    #[test]
+    fn compact_resumes_historical_chat_without_starting_a_turn() {
+        let (client, rx) = Client::test_channel();
+        let mut session = Session::with_client(client, Settings::default());
+        session.ready = true;
+        session.compact();
+        assert!(session.banner.is_some());
+        assert!(rx.try_recv().is_err());
+
+        let mut chat = Chat::new(Thread { id: "history".into(), ..Default::default() });
+        chat.loaded = true;
+        chat.messages.push(Message::new("first", Role::User, "Hello"));
+        session.chats.insert("history".into(), chat);
+        session.active = "history".into();
+        session.compact();
+        let resume = rx.try_recv().unwrap();
+        assert_eq!(resume["method"], "thread/resume");
+        assert_eq!(resume["params"]["threadId"], "history");
+        session.compact();
+        assert!(rx.try_recv().is_err());
+        session.event(json!({"id": resume["id"], "result": {}}));
+        let compact = rx.try_recv().unwrap();
+        assert_eq!(compact["method"], "thread/compact/start");
+        assert_eq!(compact["params"]["threadId"], "history");
+        assert!(session.chat().resumed);
+    }
+
+    #[test]
+    fn compact_queued_until_history_arrives() {
+        let (client, rx) = Client::test_channel();
+        let mut session = Session::with_client(client, Settings::default());
+        session.ready = true;
+        session.threads.push(Thread { id: "history".into(), ..Default::default() });
+        session.switch("history".into(), true);
+        let history = rx.try_recv().unwrap();
+        assert_eq!(history["method"], "thread/turns/list");
+        session.compact();
+        assert!(rx.try_recv().is_err());
+        session.chat_mut().messages.push(Message::new("first", Role::User, "Hello"));
+        session.event(json!({"id": history["id"], "result": {"data": [], "nextCursor": "older"}}));
+        assert_eq!(rx.try_recv().unwrap()["method"], "thread/resume");
+    }
+
+    #[test]
+    fn archive_outcome_supports_undo_after_server_notification() {
+        let (client, rx) = Client::test_channel();
+        let mut session = Session::with_client(client, Settings::default());
+        session.ready = true;
+        let thread = Thread { id: "history".into(), title: "Test".into(), ..Default::default() };
+        session.threads.push(thread);
+        session.archive("history".into(), true);
+        let archive = rx.try_recv().unwrap();
+        assert_eq!(archive["method"], "thread/archive");
+        session.event(json!({"method": "thread/archived", "params": {"threadId": "history"}}));
+        session.event(json!({"id": archive["id"], "result": {}}));
+        assert!(matches!(session.archive_outcomes.pop_front(), Some(ArchiveOutcome::Archived(key)) if key == "history"));
+        assert!(session.threads.is_empty());
+        assert_eq!(session.archived[0].id, "history");
+        while rx.try_recv().is_ok() {}
+        session.archive("history".into(), false);
+        let restore = rx.try_recv().unwrap();
+        assert_eq!(restore["method"], "thread/unarchive");
+        session.event(json!({"id": restore["id"], "result": {}}));
+        assert!(matches!(session.archive_outcomes.pop_front(), Some(ArchiveOutcome::Restored)));
+        assert_eq!(session.threads[0].id, "history");
     }
 }

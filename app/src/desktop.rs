@@ -186,7 +186,6 @@ enum Modal {
     Project,
     Close,
     CloseTemporary,
-    ConfirmArchive,
     Image,
     SectionNew,
     SectionRename,
@@ -619,7 +618,7 @@ pub struct Desktop {
     session: Session,
     start: startup::Start,
     alerts: notifications::Inbox,
-    toast: Option<String>,
+    toast: Option<export::Toast>,
     toast_shown_since: Option<std::time::Instant>,
     meter: usage::Meter,
     hud: megabuild::Hud,
@@ -1009,6 +1008,8 @@ impl Desktop {
                             this.menu = None;
                             this.start.cancel();
                             this.alerts = Default::default();
+                            this.toast = None;
+                            this.toast_shown_since = None;
                             this.changes = Default::default();
                             this.inspector.clear();
                             for input in &this.inspector.inputs {
@@ -1049,6 +1050,7 @@ impl Desktop {
                             this.query.update(cx, |s, c| s.set_value("", window, c));
                             this.answer.update(cx, |s, c| s.set_value("", window, c));
                         }
+                        this.collect_archive_toast(cx);
                         // Native delivery follows transport events even when the window cannot draw.
                         this.collect_notifications(window);
                         if !this.shelf.connected()

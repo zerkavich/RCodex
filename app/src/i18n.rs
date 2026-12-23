@@ -565,7 +565,18 @@ const TEXT: &[(&str, &str)] = &[
     ("Копировать код", "Copy code"),
     ("План", "Plan"),
     ("Реализовать план", "Implement plan"),
-    ("Размышление", "Thinking"),
+    ("Думаю", "Thinking"),
+    ("Выполняю задачу", "Working on task"),
+    ("Дождитесь загрузки чата.", "Wait for the conversation to load."),
+    ("Отправьте сообщение, прежде чем сжимать контекст.", "Send a message before compacting context."),
+    ("Сжимаю контекст…", "Compacting context…"),
+    ("Дождитесь завершения хода в другом окне.", "Wait for the turn in the other window to finish."),
+    ("Сначала завершите текущий ход.", "Finish the active turn first."),
+    ("Загрузка чата…", "Loading conversation…"),
+    ("Чат архивирован", "Chat archived"),
+    ("Чат восстановлен", "Chat restored"),
+    ("Не удалось архивировать чат", "Could not archive chat"),
+    ("Не удалось восстановить чат", "Could not restore chat"),
     ("Изменено", "Edited"),
     ("Изменение", "Editing"),
     ("Поиск", "Search"),
@@ -1690,6 +1701,9 @@ mod tests {
 
     #[test]
     fn labels_and_sidebar_time_follow_language() {
+        assert_eq!(UiLanguage::Ru.text("Thinking"), "Думаю");
+        assert_eq!(UiLanguage::Ru.text("Chat archived"), "Чат архивирован");
+        assert_eq!(UiLanguage::Ru.text("Could not archive chat"), "Не удалось архивировать чат");
         assert_eq!(UiLanguage::Ru.text("Pinned"), "Закреплённые");
         assert_eq!(UiLanguage::En.text("Закреплённые"), "Pinned");
         assert_eq!(UiLanguage::Ru.text("Daily"), "Daily");

@@ -414,6 +414,10 @@ impl Motion {
     pub(super) fn hover_progress(&self, key: &str) -> f32 {
         self.hovers.get(key).map_or(0., |item| item.1)
     }
+    pub(super) fn is_hovered(&self, key: &str) -> bool {
+        self.hovers.get(key).is_some_and(|item| item.2)
+    }
+
     pub(super) fn absorb_nested_wheel(
         &mut self,
         key: SharedString,
@@ -747,6 +751,57 @@ impl Desktop {
             divider: ((side * (1. - zoom) - 0.05) / 0.15).clamp(0., 1.),
         }
     }
+    pub(super) fn shimmer_label(
+        &self, id: &'static str, text: SharedString, size: f32, w: &Win,
+    ) -> AnyElement {
+        let c = self.colors();
+        if self.motion.reduced {
+            return div().text_color(rgb(c.muted)).child(text).into_any_element();
+        }
+        // Keep the entire word in a single shaping run so glyphs remain kerned
+        // while the highlight moves across the label.
+        let run = TextRun {
+            len: text.len(),
+            font: w.text_style().font(),
+            color: rgb(c.muted).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let layout = w
+            .text_system()
+            .shape_line(text.clone(), px(size), &[run], None);
+        let width = f32::from(layout.width).max(1.);
+        let samples = text
+            .char_indices()
+            .map(|(start, ch)| {
+                let end = start + ch.len_utf8();
+                let center = (f32::from(layout.x_for_index(start))
+                    + f32::from(layout.x_for_index(end)))
+                    / (width * 2.);
+                (start..end, center)
+            })
+            .collect::<Vec<_>>();
+        div().with_animation(
+            id,
+            Animation::new(Duration::from_secs(2)).repeat_synced().with_max_fps(60.),
+            move |node, t| {
+                let highlights = samples.iter().map(|(range, center)| {
+                    let strength = motion::shimmer(t, *center);
+                    (
+                        range.clone(),
+                        HighlightStyle {
+                            color: Some(lerp_rgb(c.muted, c.fg, strength).into()),
+                            ..Default::default()
+                        },
+                    )
+                });
+                node.child(StyledText::new(text.clone()).with_highlights(highlights))
+            },
+        )
+        .into_any_element()
+    }
+
     pub(super) fn spinner(&self, _id: usize, color: u32) -> AnyElement {
         let glyph = icon("loader-circle", 13., color);
         if self.motion.reduced {

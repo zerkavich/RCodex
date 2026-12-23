@@ -6,8 +6,7 @@ use std::time::Instant;
 /// The gradient is half as wide as the text, so its -100% to 250% travel
 /// spans -0.5 .. 1.25 in label coordinates. The 40%..60% region is solid.
 pub fn shimmer(progress: f32, relative_x: f32) -> f32 {
-    let stepped = (progress.clamp(0., 1.) * 48.).floor() / 48.;
-    let local = relative_x * 2. + 1. - stepped * 3.5;
+    let local = relative_x * 2. + 1. - progress.clamp(0., 1.) * 3.5;
     (local.min(1. - local) / 0.4).clamp(0., 1.)
 }
 
@@ -173,16 +172,13 @@ mod tests {
     use super::*;
     use std::time::Duration;
     #[test]
-    fn shimmer_starts_offscreen_and_advances_in_48_steps() {
+    fn shimmer_starts_offscreen_and_moves_continuously() {
         for x in [0., 0.25, 0.5, 0.75, 1.] {
             assert_eq!(shimmer(0., x), 0.);
             assert_eq!(shimmer(1., x), 0.);
-            for step in 0..48 {
-                let t = step as f32;
-                assert_eq!(shimmer((t + 0.1) / 48., x), shimmer((t + 0.9) / 48., x));
-            }
         }
         assert_eq!(shimmer(0.5, 0.625), 1.);
+        assert!(shimmer(0.51, 0.475) < shimmer(0.5, 0.475));
         assert!((shimmer(0.5, 0.475) - 0.5).abs() < 1e-5);
         assert_eq!(shimmer(0.5, 0.12), 0.)
     }

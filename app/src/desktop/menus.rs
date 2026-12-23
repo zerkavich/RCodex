@@ -1194,8 +1194,8 @@ impl Desktop {
                         t.target.clone(),
                         cx
                     ));
-                    item!("archive", tr("Архивировать"), "", |t, w, cx| t
-                        .show_modal(Modal::ConfirmArchive, w, cx));
+                    item!("archive", tr("Архивировать"), "", |t, _, cx| t
+                        .archive_thread(t.target.clone(), true, cx));
                     bar!();
                 }
                 if menu == Menu::Title {

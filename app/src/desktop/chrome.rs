@@ -316,6 +316,20 @@ impl Desktop {
         let pin_el_id = SharedString::from(format!("thread-pin/{row_key}"));
         let archive_el_id = SharedString::from(format!("thread-archive/{row_key}"));
 
+        let row_surface = |alpha| {
+            animation::lerp_rgb(
+                c.top,
+                if self.prefs().light { 0x0d0d0d } else { 0xffffff },
+                alpha,
+            )
+        };
+        let normal_bg = row_surface(if selected { c.chrome_selected().a } else { 0. });
+        let hover_bg = row_surface(if selected { c.chrome_selected().a } else { c.chrome_hover().a });
+        let edge_fade = |background: Rgba| linear_gradient(
+            90.,
+            linear_color_stop(Rgba { a: 0., ..background }, 0.),
+            linear_color_stop(background, 1.),
+        );
         let displayed = t.clone();
         let mut entry = tile(row_id, cx, move |t, w, cx| {
             t.switch_displayed(displayed.clone(), w, cx)
@@ -350,7 +364,26 @@ impl Desktop {
         .when(wt_branch.is_some(), |s| {
             s.child(icon("git-fork", 12., self.prefs().accent).flex_shrink_0())
         })
-        .child(label(title).flex_1().min_w_0().overflow_hidden())
+        .child(
+            div()
+                .id("thread-title")
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(title)
+                .child(
+                    div()
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .bottom_0()
+                        .w(px(14. * z))
+                        .bg(edge_fade(normal_bg))
+                        .group_hover(grp.clone(), move |s| s.bg(edge_fade(hover_bg))),
+                ),
+        )
         .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx));
         entry = self.ordered_row(entry, self.thread_group(t, indent), &t.id, &t.title, cx);
         if selected {
@@ -361,7 +394,7 @@ impl Desktop {
         } else if busy {
             entry = entry.child(self.spinner(index, c.subtle))
         } else if self.session.unread(&t.id) {
-            entry = entry.child(div().size(px(7.)).rounded_full().bg(rgb(self.prefs().accent)))
+            entry = entry.child(div().size(px(6.)).flex_shrink_0().rounded_full().bg(rgb(0x55a7ff)))
         } else if self.prefs().show_times || similar {
             entry = entry.child(
                 label(short_time(t.updated))
@@ -376,11 +409,6 @@ impl Desktop {
             } else {
                 tr("Pin chat")
             };
-            let overlay = animation::lerp_rgb(
-                c.top,
-                if self.prefs().light { 0x0d0d0d } else { 0xffffff },
-                if selected { c.chrome_selected().a } else { c.chrome_hover().a },
-            );
             let actions = row()
                 .id("thread-actions")
                 .absolute()
@@ -390,12 +418,12 @@ impl Desktop {
                 .invisible()
                 .group_hover(grp, |s| s.visible())
                 .gap(px(2.))
-                .pl(px(12.))
+                .pl(px(15. * z))
                 .pr(px(5.))
                 .bg(linear_gradient(
                     90.,
-                    linear_color_stop(Rgba { a: 0., ..overlay }, 0.),
-                    linear_color_stop(overlay, 0.2),
+                    linear_color_stop(Rgba { a: 0., ..hover_bg }, 0.),
+                    linear_color_stop(hover_bg, 0.24),
                 ))
                 .child(
                     tile(pin_el_id, cx, move |t, _, _| {
@@ -407,23 +435,22 @@ impl Desktop {
                         t.session.save();
                     })
                     .size(px(22.))
-                    .rounded_md()
+                    .rounded_full()
                     .justify_center()
                     .hover(move |s| s.bg(rgb(c.badge)))
                     .child(icon(
-                        if pinned { "pin-off" } else { "pin" },
+                        "thread-pin",
                         13.5,
                         if pinned { c.fg } else { c.subtle },
                     ))
                     .tooltip(move |w, cx| Tooltip::new(pin_tip).build(w, cx)),
                 )
                 .child(
-                    tile(archive_el_id, cx, move |t, w, cx| {
-                        t.target = archive_id.clone();
-                        t.show_modal(Modal::ConfirmArchive, w, cx);
+                    tile(archive_el_id, cx, move |t, _, cx| {
+                        t.archive_thread(archive_id.clone(), true, cx);
                     })
                     .size(px(22.))
-                    .rounded_md()
+                    .rounded_full()
                     .justify_center()
                     .hover(move |s| s.bg(rgb(c.badge)))
                     .child(icon("archive", 13.5, c.subtle))

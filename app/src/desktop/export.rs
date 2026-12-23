@@ -23,50 +23,115 @@ fn save_markdown(mut path: PathBuf, text: &str) -> io::Result<PathBuf> {
     tmp.persist_noclobber(&path).map_err(|e| e.error)?;
     Ok(path)
 }
+pub(super) enum Toast {
+    Success(String),
+    Archived(String),
+    Restored,
+    ArchiveFailed(bool),
+}
+
 impl Desktop {
+    pub(super) fn archive_thread(&mut self, thread: String, archive: bool, cx: &mut Cx) {
+        self.session.archive(thread, archive);
+        self.collect_archive_toast(cx);
+    }
+
+    pub(super) fn collect_archive_toast(&mut self, cx: &mut Cx) {
+        use crate::session::ArchiveOutcome;
+        if self.toast.is_none() && let Some(outcome) = self.session.archive_outcomes.pop_front() {
+            self.toast = Some(match outcome {
+                ArchiveOutcome::Archived(thread) => Toast::Archived(thread),
+                ArchiveOutcome::Restored => Toast::Restored,
+                ArchiveOutcome::Failed(archive) => Toast::ArchiveFailed(archive),
+            });
+            self.toast_shown_since = None;
+            cx.notify();
+        }
+    }
+
+    fn dismiss_desktop_toast(&mut self) {
+        self.toast = None;
+        self.toast_shown_since = None;
+    }
+
     pub(super) fn notify_success(&mut self, text: impl Into<String>, cx: &mut Cx) {
-        self.toast = Some(text.into());
+        self.toast = Some(Toast::Success(text.into()));
         self.toast_shown_since = None;
         cx.notify();
     }
 
     pub(super) fn update_success_toast(&mut self, visible: bool, cx: &mut Cx) {
-        if !visible || self.toast.is_none() {
+        self.collect_archive_toast(cx);
+        let Some(toast) = &self.toast else { return };
+        let duration = if matches!(toast, Toast::Archived(_)) { 8. } else { 3. };
+        if !visible {
             self.toast_shown_since = None;
         } else if self.toast_shown_since.get_or_insert_with(std::time::Instant::now).elapsed()
-            >= Duration::from_millis(2600)
+            >= Duration::from_secs_f32(duration)
         {
-            self.toast = None;
-            self.toast_shown_since = None;
+            self.dismiss_desktop_toast();
             cx.notify();
         }
     }
+
     pub(super) fn toast_view(&self, width: f32, cx: &mut Cx) -> Option<Div> {
         let c = self.colors();
         let busy = self.session.reading_transcript();
-        let text = if busy {
-            "Loading conversation…".into()
+        let (text, symbol, bg, border, fg, undo) = if busy {
+            (tr("Loading conversation…"), "check", c.pop, c.border, c.fg, None)
         } else {
-            self.toast.as_ref()?.clone()
+            match self.toast.as_ref()? {
+                Toast::Success(text) => (tr(text), "check", c.pop, c.border, c.fg, None),
+                Toast::Archived(thread) => (
+                    tr("Chat archived"), "archive", c.pop, c.border, c.fg, Some(thread.clone()),
+                ),
+                Toast::Restored => (tr("Chat restored"), "circle-check", 0x14271c, 0x376548, 0xb9edc9, None),
+                Toast::ArchiveFailed(archive) => (tr(if *archive { "Could not archive chat" } else { "Could not restore chat" }), "circle-alert", 0x311a1d, 0x7d363c, 0xffc7c7, None),
+            }
         };
         let message = row()
             .id("toast-content")
-            .bg(rgb(c.pop))
+            .bg(rgb(bg))
             .border_1()
-            .border_color(rgb(c.border))
+            .border_color(rgb(border))
+            .text_color(rgb(fg))
             .shadow_md()
             .max_w(px(width - 18.))
             .h(px(38.))
-            .rounded(px(14.))
+            .rounded(px(if undo.is_some() { 12. } else { 19. }))
             .px(px(13.))
             .gap(px(8.))
             .text_size(px(13.))
             .child(if busy {
                 self.spinner(808, c.muted)
             } else {
-                icon("check", 15., c.fg).into_any_element()
+                icon(symbol, 15., fg).into_any_element()
             })
             .child(label(text))
+            .when_some(undo, |s, thread| {
+                s.child(
+                    tile("undo-archive-toast", cx, move |t, _, cx| {
+                        t.dismiss_desktop_toast();
+                        t.archive_thread(thread.clone(), false, cx);
+                    })
+                    .rounded_full()
+                    .bg(rgb(0xf0f0ef))
+                    .text_color(rgb(0x171717))
+                    .px(px(10.))
+                    .h(px(23.))
+                    .child(tr("Undo")),
+                )
+            })
+            .when(!busy, |s| {
+                s.child(
+                    tile("dismiss-desktop-toast", cx, |t, _, _| t.dismiss_desktop_toast())
+                        .size(px(20.))
+                        .justify_center()
+                        .rounded_full()
+                        .hover(move |s| s.bg(rgba(0xffffff16)))
+                        .child(icon("x", 13., fg)),
+                )
+            })
             .when(busy, |s| {
                 s.child(
                     button("stop-export", "x", "Cancel export", c, cx, |t, _, _| {

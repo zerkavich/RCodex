@@ -1650,8 +1650,8 @@ impl Desktop {
                     let key = chat.id.clone();
                     content = content.child(
                         record(chat.title.clone(), short_time(chat.updated), c).child(
-                            tile(("restore", i), cx, move |t, _, _| {
-                                t.session.archive(key.clone(), false)
+                            tile(("restore", i), cx, move |t, _, cx| {
+                                t.archive_thread(key.clone(), false, cx)
                             })
                             .rounded_full()
                             .py(px(5.))

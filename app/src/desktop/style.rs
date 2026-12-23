@@ -751,8 +751,7 @@ impl Desktop {
                 ("p", true) => self.open_search(palette::Scope::Actions, w, cx),
                 ("p", false) => self.open_search(palette::Scope::Files, w, cx),
                 ("a", true) if self.session.stored() => {
-                    self.target = self.session.active.clone();
-                    self.show_modal(Modal::ConfirmArchive, w, cx)
+                    self.archive_thread(self.session.active.clone(), true, cx)
                 }
                 ("m", true) => self.model_menu(),
                 ("u", false) => self.picker(false, w, cx),

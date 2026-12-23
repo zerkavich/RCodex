@@ -258,7 +258,7 @@ impl Desktop {
         let matches = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
         if trigger.channel == '/' {
             for &(command, detail, icon) in COMMANDS {
-                if self.session.is_new() && matches!(command, "/fork" | "/compact" | "/goal") {
+                if self.session.is_new() && matches!(command, "/fork" | "/goal") {
                     continue;
                 }
                 if matches(command) || matches(detail) {

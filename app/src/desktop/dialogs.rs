@@ -417,7 +417,7 @@ impl Desktop {
             Modal::History => self.open_url(&opt.value, w, cx),
             Modal::Bookmarks => self.open_bookmark(&opt.value, w, cx),
             Modal::Drafts => self.restore_draft(&opt.value, w, cx),
-            Modal::Archived => self.session.archive(opt.value, false),
+            Modal::Archived => self.archive_thread(opt.value, false, cx),
             Modal::Skills | Modal::Plugins => self.mention(&opt.title, &opt.value, "", w, cx),
 
             Modal::Project => match opt.value.as_str() {
@@ -539,7 +539,6 @@ impl Desktop {
                 self.session.prefs.account_name = truncate(&text, 48);
                 self.session.save()
             }
-            Modal::ConfirmArchive => self.session.archive(self.target.clone(), true),
             Modal::SectionNew | Modal::SectionRename => {
                 if text.is_empty() {
                     return;
@@ -687,7 +686,6 @@ impl Desktop {
                 }
             }
             Modal::Close => tr("Close Codex Rust?"),
-            Modal::ConfirmArchive => tr("Archive chat?"),
             Modal::MessageDetails => tr("Request details"),
             Modal::Sketch => tr("Рисовать"),
         };
@@ -1161,9 +1159,6 @@ impl Desktop {
                     if m == Modal::SectionDelete {
                         card=card.child(div().child(tr("This removes the section from Codex. Chats in it move out of the section.")))
                     }
-                    if m == Modal::ConfirmArchive {
-                        card=card.child(div().child(tr("This chat will move to Archived chats in Codex. You can restore it later.")))
-                    }
                     let wt_blocked = match m {
                         Modal::WorktreeRemove => self
                             .worktree
@@ -1204,7 +1199,6 @@ impl Desktop {
                                             tr("Start goal")
                                         }
                                         Modal::Close | Modal::CloseTemporary => tr("Close"),
-                                        Modal::ConfirmArchive => tr("Archive"),
                                         Modal::SectionDelete => tr("Remove section"),
                                         Modal::NewFile | Modal::NewFolder | Modal::SectionNew => {
                                             tr("Create")
