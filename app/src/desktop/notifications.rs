@@ -9,6 +9,7 @@ use std::{collections::VecDeque, io::Read, time::Instant};
 #[derive(Default)]
 pub(super) struct Inbox {
     notices: VecDeque<Alert>,
+    pending_replies: VecDeque<(String, String)>,
     unread: Vec<Alert>,
     timer: u64,
     armed: bool,
@@ -468,6 +469,16 @@ impl Desktop {
                 }
                 cx.notify();
             }
+            TrayCommand::Reply(key, text) => {
+                self.handle_tray_command(TrayCommand::OpenChat(key.clone()), w, cx);
+                if self.session.active == key {
+                    self.alerts.pending_replies.push_back((key, text));
+                    self.dispatch_toast_reply(w, cx);
+                } else {
+                    self.session.banner = Some("Не удалось открыть чат для ответа на уведомление.".into());
+                }
+                cx.notify();
+            }
             TrayCommand::NewChat => {
                 self.alerts.taskbar.restore_window(hwnd);
                 self.new_chat(String::new(), w, cx);
@@ -491,6 +502,33 @@ impl Desktop {
                 }
             }
         }
+    }
+
+    pub(super) fn dispatch_toast_reply(&mut self, w: &mut Win, cx: &mut Cx) {
+        let Some((key, _)) = self.alerts.pending_replies.front() else {
+            return;
+        };
+        if !self.session.ready || self.dictation.active() {
+            return;
+        }
+        let Some(chat) = self.session.chats.get(key) else {
+            self.alerts.pending_replies.pop_front();
+            self.session.banner = Some("Не удалось открыть чат для ответа на уведомление.".into());
+            cx.notify();
+            return;
+        };
+        if chat.loading || chat.sending.is_some() || chat.queue.pending || chat.queue.dispatching {
+            return;
+        }
+        let key = key.clone();
+        if self.session.active != key {
+            self.switch(key.clone(), w, cx);
+        }
+        if self.session.active != key || self.chat().loading {
+            return;
+        }
+        let (_, text) = self.alerts.pending_replies.pop_front().unwrap();
+        self.send_toast_reply(text, w, cx);
     }
     pub(super) fn sync_taskbar_and_tray(&mut self, w: &mut Win, cx: &mut Cx) {
         if alerts_suppressed() {

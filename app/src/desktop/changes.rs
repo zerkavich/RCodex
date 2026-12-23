@@ -497,17 +497,23 @@ impl Desktop {
         let z = self.prefs().zoom;
         let id = message.id.clone();
         let id_ix = index + src.id_offset();
+        let tint = activity::activity_tint(message, c);
         if edits.files.is_empty() {
+            let group = SharedString::from(format!("{}-edit-row-{index}", src.prefix()));
+            let row_fg = animation::lerp_rgb(tint, c.strong(), self.motion.hover_progress(&group));
             return row().w_full().child(
                 tile(("message-edits", id_ix), cx, move |t, w, cx| {
                     t.inspect_edit(&id, None, w, cx)
                 })
+                .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                    t.motion.set_hover(group.clone(), *inside);
+                    cx.notify();
+                }))
                 .w_full()
                 .h(px(24. * z))
                 .gap(px(8.))
-                .text_color(rgb(c.muted))
-                .hover(move |s| s.text_color(rgb(c.strong())))
-                .child(icon("pencil", 14., c.muted))
+                .text_color(row_fg)
+                .child(svg().path("icons/pencil.svg").size(px(14.)).flex_shrink_0().text_color(row_fg))
                 .child(label(crate::i18n::activity_title(message))),
             );
         }
@@ -527,7 +533,7 @@ impl Desktop {
             } else {
                 self.motion.hover_progress(&hover_key)
             };
-            let row_fg = animation::lerp_rgb(c.muted, hover_fg, h);
+            let row_fg = animation::lerp_rgb(tint, hover_fg, self.motion.hover_progress(&hover_key));
             let add_fg = animation::lerp_rgb(c.muted, c.good, h);
             let del_fg = animation::lerp_rgb(c.muted, c.bad, h);
             let action = tr(if message.running {
@@ -548,22 +554,21 @@ impl Desktop {
                     t.motion.set_hover(hover_cb.clone(), *inside);
                     cx.notify();
                 }))
+                .group(hover_key.clone())
                 .w_full()
                 .h(px(24. * z))
                 .gap(px(7.))
                 .text_color(row_fg)
-                .child(icon("pencil", 14., if h > 0.5 { c.subtle } else { c.muted }))
+                .child(svg().path("icons/pencil.svg").size(px(14.)).flex_shrink_0().text_color(row_fg))
                 .child(label(action).flex_shrink_0())
                 .child(
-                    tile(
+                    activity::file_link(tile(
                         ("compact-edit-open-file", id_ix * 512 + file_idx),
                         cx,
                         move |t, w, cx| t.open_file_in_panel(&open_target, w, cx),
                     )
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .rounded(px(4.))
-                    .text_color(rgb(c.muted))
-                    .hover(move |s| s.text_color(rgb(c.fg)).underline())
+                    .text_color(row_fg), hover_key, c)
                     .child(label(name))
                     .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
                 )
@@ -980,13 +985,7 @@ impl Desktop {
         let id = message.id.clone();
         let focus = id.clone();
         let title = crate::i18n::activity_title(message);
-        let tint = if message.failed {
-            c.bad
-        } else if message.running {
-            c.subtle
-        } else {
-            c.muted
-        };
+        let tint = activity::activity_tint(message, c);
         let count = edits.files.len();
         let single_inline_key = (count == 1).then(|| format!("inline-edit/{}/0", message.id));
         let single_motion_key = single_inline_key.as_ref().map(|k| src.disclosure_key(k));
@@ -1006,7 +1005,7 @@ impl Desktop {
         } else {
             self.motion.hover_progress(&group)
         };
-        let row_fg = animation::lerp_rgb(tint, hover_fg, h);
+        let row_fg = animation::lerp_rgb(tint, hover_fg, self.motion.hover_progress(&group));
         let add_fg = animation::lerp_rgb(c.muted, c.good, h);
         let del_fg = animation::lerp_rgb(c.muted, c.bad, h);
         let action = |el: Tile| el.invisible().group_hover(group.clone(), |s| s.visible());
@@ -1044,7 +1043,7 @@ impl Desktop {
                 .gap(px(7.))
                 .px(px(2.))
                 .text_color(row_fg)
-                .child(icon("pencil", 14., if h > 0.5 { c.subtle } else { tint }))
+                .child(svg().path("icons/pencil.svg").size(px(14.)).flex_shrink_0().text_color(row_fg))
                 .child(if count == 1 {
                     let edit = &edits.files[0];
                     let action = tr(if message.running {
@@ -1061,15 +1060,13 @@ impl Desktop {
                         .text_color(row_fg)
                         .child(label(action).flex_shrink_0())
                         .child(
-                            tile(
+                            activity::file_link(tile(
                                 ("single-edit-open-file", id_ix),
                                 cx,
                                 move |t, w, cx| t.open_file_in_panel(&open_target, w, cx),
                             )
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .rounded(px(4.))
-                            .text_color(rgb(tint))
-                            .hover(move |s| s.text_color(rgb(c.fg)).underline())
+                            .text_color(row_fg), group.clone(), c)
                             .child(label(file_name(edit.file())))
                             .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
                         )
@@ -1210,11 +1207,6 @@ impl Desktop {
                     Kind::Move => "file-symlink",
                     _ => "file-code",
                 };
-                let color = match edit.kind {
-                    Kind::Add => c.good,
-                    Kind::Delete => c.bad,
-                    _ => c.muted,
-                };
                 if i > 0 {
                     body = body.child(line(c))
                 }
@@ -1223,28 +1215,33 @@ impl Desktop {
                 let open = chat.expanded.contains(&inline_key);
                 let p = self.motion.ui_disclosure_progress(&motion_key, open);
                 let group = SharedString::from(format!("edit-file-row/{id_ix}/{i}"));
+                let hover_cb = group.clone();
+                let row_fg = animation::lerp_rgb(tint, hover_fg, self.motion.hover_progress(&group));
                 let row_key = id_ix * 512 + i;
                 body = body.child(
                     tile(("edit-file-row", row_key), cx, move |t, _, _| {
                         t.toggle_inline_edit(src, &inline_key, &motion_key);
                     })
                     .group(group.clone())
+                    .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                        t.motion.set_hover(hover_cb.clone(), *inside);
+                        cx.notify();
+                    }))
                     .px(px(11.))
                     .gap(px(8.))
                     .w_full()
                     .h(px(36. * z))
                     .hover(move |s| s.bg(rgb(c.hover)))
-                    .child(icon(symbol, 14., color))
+                    .child(svg().path(format!("icons/{symbol}.svg")).size(px(14.)).flex_shrink_0().text_color(row_fg))
                     .child(
-                        tile(("edit-file", id_ix * 512 + i), cx, move |t, w, cx| {
+                        activity::file_link(tile(("edit-file", id_ix * 512 + i), cx, move |t, w, cx| {
                             t.open_file_in_panel(&open_target, w, cx)
                         })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .min_w_0()
                         .max_w(px(width * 0.5))
                         .text_size(px(13. * z))
-                        .text_color(rgb(c.subtle))
-                        .hover(move |s| s.text_color(rgb(c.fg)).underline())
+                        .text_color(row_fg), group.clone(), c)
                         .child(label(display.1))
                         .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
                     )

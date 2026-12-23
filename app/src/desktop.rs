@@ -1529,6 +1529,7 @@ impl Desktop {
                 if weak
                     .update_in(cx, |this, w, cx| {
                         this.peer_preferences(w, cx);
+                        this.dispatch_toast_reply(w, cx);
                         this.arm_notifications(w, cx);
                         this.timestamp += 1;
                         if this.checkpoint()
@@ -2002,6 +2003,30 @@ impl Desktop {
     }
     fn send(&mut self, w: &mut Win, cx: &mut Cx) {
         self.send_action(self.prefs().queue_default, w, cx)
+    }
+    fn send_toast_reply(&mut self, text: String, w: &mut Win, cx: &mut Cx) {
+        self.flush_current_draft(cx);
+        let saved = std::mem::replace(
+            &mut self.session.chat_mut().draft,
+            Draft { text, ..Default::default() },
+        );
+        self.complete.close();
+        if self.prefs().queue_default && self.chat().turn.is_some() && self.session.stored() {
+            self.session.enqueue();
+        } else {
+            self.session.submit();
+        }
+        // A notification reply is independent of the draft already in the composer.
+        if !saved.empty() {
+            self.session.chat_mut().restore_draft(saved);
+        } else {
+            self.session.chat_mut().draft_version += 1;
+        }
+        self.checkpoint();
+        self.sync_editor(w, cx);
+        self.chat_scroll.scroll_to_bottom();
+        self.focus_editor(w, cx);
+        cx.notify();
     }
     fn send_action(&mut self, queue: bool, w: &mut Win, cx: &mut Cx) {
         if self.dictation.active() {

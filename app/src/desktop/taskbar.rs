@@ -68,6 +68,7 @@ pub(super) fn should_hide_to_tray_on_minimize(_minimize_to_tray: bool) -> bool {
 pub(super) enum TrayCommand {
     Open,
     OpenChat(String),
+    Reply(String, String),
     NewChat,
     Exit,
 }
@@ -115,17 +116,40 @@ fn xml_escape(text: &str) -> String {
     out
 }
 
-fn toast_xml(title: &str, body: &str, thread: Option<&str>, logo: Option<&str>) -> String {
-    let image = logo
-        .map(|uri| {
+fn reply_arguments(thread: &str) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("action", "reply")
+        .append_pair("thread", thread)
+        .finish()
+}
+
+fn toast_command(thread: Option<&str>, arguments: &str, reply: &str) -> TrayCommand {
+    let Some(thread) = thread else {
+        return TrayCommand::Open;
+    };
+    let pairs: Vec<_> = url::form_urlencoded::parse(arguments.as_bytes()).collect();
+    if pairs.len() == 2
+        && pairs.iter().any(|(key, value)| key == "action" && value == "reply")
+        && pairs.iter().any(|(key, value)| key == "thread" && value == thread)
+        && !reply.trim().is_empty()
+    {
+        TrayCommand::Reply(thread.to_owned(), reply.trim().to_owned())
+    } else {
+        TrayCommand::OpenChat(thread.to_owned())
+    }
+}
+
+fn toast_xml(title: &str, body: &str, thread: Option<&str>) -> String {
+    let actions = thread
+        .map(|thread| {
             format!(
-                "<image placement=\"appLogoOverride\" src=\"{}\"/>",
-                xml_escape(uri)
+                "<actions><input id=\"reply\" type=\"text\" placeHolderContent=\"Ответить...\"/><action content=\"Ответить\" arguments=\"{}\" activationType=\"foreground\" hint-inputId=\"reply\"/></actions>",
+                xml_escape(&reply_arguments(thread))
             )
         })
         .unwrap_or_default();
     format!(
-        "<toast activationType=\"foreground\" duration=\"short\" launch=\"{}\"><visual><binding template=\"ToastGeneric\">{image}<text>{}</text><text>{}</text></binding></visual><audio silent=\"true\"/></toast>",
+        "<toast activationType=\"foreground\" duration=\"short\" launch=\"{}\"><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text></binding></visual>{actions}<audio silent=\"true\"/></toast>",
         xml_escape(thread.unwrap_or("")),
         xml_escape(title),
         xml_escape(body)
@@ -517,6 +541,26 @@ mod platform {
         data3: 0x4e60,
         data4: [0x8b, 0x06, 0x17, 0x60, 0x91, 0x7c, 0x8b, 0x80],
     };
+    // windows-0.62.2 Windows.UI.Notifications and Windows.Foundation bindings.
+    const IID_ITOAST_ACTIVATED_EVENT_ARGS: Guid = Guid {
+        data1: 0xe3bf_92f3, data2: 0xc197, data3: 0x436f,
+        data4: [0x82, 0x65, 0x06, 0x25, 0x82, 0x4f, 0x8d, 0xac],
+    };
+    const IID_ITOAST_ACTIVATED_EVENT_ARGS2: Guid = Guid {
+        data1: 0xab7d_a512, data2: 0xcc61, data3: 0x568e,
+        data4: [0x81, 0xbe, 0x30, 0x4a, 0xc3, 0x10, 0x38, 0xfa],
+    };
+    const IID_IPROPERTY_VALUE: Guid = Guid {
+        data1: 0x4bd6_82dd, data2: 0x7554, data3: 0x40e9,
+        data4: [0x9a, 0x9b, 0x82, 0x65, 0x4e, 0xde, 0x7e, 0x62],
+    };
+    const IID_INPUT_MAP: Guid = {
+        // windows-collections IMap<HSTRING, IInspectable> RuntimeType signature.
+        let iid = windows::core::GUID::from_signature(windows::core::imp::ConstBuffer::from_slice(
+            b"pinterface({3c2925fe-8519-45c1-aa79-197b6718c1c1};string;cinterface(IInspectable))",
+        ));
+        Guid { data1: iid.data1, data2: iid.data2, data3: iid.data3, data4: iid.data4 }
+    };
     const IID_ITOAST_NOTIFICATION2: Guid = Guid {
         data1: 0x9dfb_9fd1,
         data2: 0x143a,
@@ -645,14 +689,11 @@ mod platform {
     unsafe extern "system" fn handler_invoke(
         this: *mut ToastActivatedHandler,
         _sender: *mut c_void,
-        _args: *mut c_void,
+        args: *mut c_void,
     ) -> i32 {
         let key = unsafe { (*this).thread_key.clone() };
-        if let Some(k) = key {
-            push_tray_cmd(TrayCommand::OpenChat(k));
-        } else {
-            push_tray_cmd(TrayCommand::Open);
-        }
+        let (arguments, reply) = unsafe { activated_reply(args) }.unwrap_or_default();
+        push_tray_cmd(toast_command(key.as_deref(), &arguments, &reply));
         S_OK
     }
 
@@ -793,6 +834,7 @@ mod platform {
         ro_uninit: unsafe extern "system" fn(),
         create_str: WindowsCreateStringFn,
         delete_str: WindowsDeleteStringFn,
+        raw_str: unsafe extern "system" fn(*mut c_void, *mut u32) -> *const u16,
         activate: RoActivateInstanceFn,
         get_factory: RoGetActivationFactoryFn,
     }
@@ -809,12 +851,14 @@ mod platform {
             let p_uninit = GetProcAddress(hmod, c"RoUninitialize".as_ptr().cast());
             let p_create = GetProcAddress(hmod, c"WindowsCreateString".as_ptr().cast());
             let p_delete = GetProcAddress(hmod, c"WindowsDeleteString".as_ptr().cast());
+            let p_raw = GetProcAddress(hmod, c"WindowsGetStringRawBuffer".as_ptr().cast());
             let p_act = GetProcAddress(hmod, c"RoActivateInstance".as_ptr().cast());
             let p_fac = GetProcAddress(hmod, c"RoGetActivationFactory".as_ptr().cast());
             if p_init.is_null()
                 || p_uninit.is_null()
                 || p_create.is_null()
                 || p_delete.is_null()
+                || p_raw.is_null()
                 || p_act.is_null()
                 || p_fac.is_null()
             {
@@ -827,6 +871,7 @@ mod platform {
                 ),
                 create_str: std::mem::transmute::<*const c_void, WindowsCreateStringFn>(p_create),
                 delete_str: std::mem::transmute::<*const c_void, WindowsDeleteStringFn>(p_delete),
+                raw_str: std::mem::transmute::<*const c_void, unsafe extern "system" fn(*mut c_void, *mut u32) -> *const u16>(p_raw),
                 activate: std::mem::transmute::<*const c_void, RoActivateInstanceFn>(p_act),
                 get_factory: std::mem::transmute::<*const c_void, RoGetActivationFactoryFn>(p_fac),
             })
@@ -1070,6 +1115,66 @@ mod platform {
         if hr == S_OK { out } else { null_mut() }
     }
 
+    unsafe fn take_hstring(api: &CombaseApi, string: *mut c_void) -> String {
+        if string.is_null() {
+            return String::new();
+        }
+        let mut len = 0;
+        let raw = unsafe { (api.raw_str)(string, &mut len) };
+        let text = if raw.is_null() || len == 0 {
+            String::new()
+        } else {
+            String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(raw, len as usize) })
+        };
+        unsafe { (api.delete_str)(string) };
+        text
+    }
+
+    unsafe fn activated_reply(args: *mut c_void) -> Option<(String, String)> {
+        type GetValueFn = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32;
+        type LookupFn = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut *mut c_void) -> i32;
+        let api = combase_api()?;
+        unsafe {
+            let arguments = com_qi(args, &IID_ITOAST_ACTIVATED_EVENT_ARGS);
+            if arguments.is_null() { return None; }
+            // IInspectable has six slots; Arguments and UserInput are at slot 6.
+            let get: GetValueFn = std::mem::transmute(*(*arguments.cast::<ComObject>()).vtbl.add(6));
+            let mut raw = null_mut();
+            let hr = get(arguments, &mut raw);
+            com_release(arguments);
+            if hr < 0 { return None; }
+            let arguments = take_hstring(api, raw);
+            let args2 = com_qi(args, &IID_ITOAST_ACTIVATED_EVENT_ARGS2);
+            if args2.is_null() { return None; }
+            let get: GetValueFn = std::mem::transmute(*(*args2.cast::<ComObject>()).vtbl.add(6));
+            let mut input = null_mut();
+            let hr = get(args2, &mut input);
+            com_release(args2);
+            if hr < 0 { return None; }
+            // UserInput returns IPropertySet; query its IMap<HSTRING, IInspectable>.
+            let map = com_qi(input, &IID_INPUT_MAP);
+            com_release(input);
+            if map.is_null() { return None; }
+            let key = make_hstring(api, "reply");
+            let lookup: LookupFn = std::mem::transmute(*(*map.cast::<ComObject>()).vtbl.add(6));
+            let mut value = null_mut();
+            let hr = lookup(map, key, &mut value);
+            (api.delete_str)(key);
+            com_release(map);
+            if hr < 0 { return None; }
+            let property = com_qi(value, &IID_IPROPERTY_VALUE);
+            com_release(value);
+            if property.is_null() { return None; }
+            // IPropertyValue::GetString is slot 19 in the generated vtable.
+            let get: GetValueFn = std::mem::transmute(*(*property.cast::<ComObject>()).vtbl.add(19));
+            let mut raw = null_mut();
+            let hr = get(property, &mut raw);
+            com_release(property);
+            if hr < 0 { return None; }
+            Some((arguments, take_hstring(api, raw)))
+        }
+    }
+
     fn ensure_toast_registration() {
         static DONE: OnceLock<()> = OnceLock::new();
         DONE.get_or_init(|| {
@@ -1078,6 +1183,8 @@ mod platform {
                 let _ = SetCurrentProcessExplicitAppUserModelID(aumid_w.as_ptr());
             }
             let exe = current_exe_path();
+            let logo = cache_toast_logo("logo.png", include_bytes!(concat!(env!("OUT_DIR"), "/logo.png")));
+            let shortcut_icon = cache_toast_logo("logo.ico", include_bytes!(concat!(env!("OUT_DIR"), "/desktop.ico")));
             // 1. Register HKCU\Software\Classes\AppUserModelId\CodexRust.Desktop
             unsafe {
                 let sub = wide_z(&format!(
@@ -1107,9 +1214,9 @@ mod platform {
                         name_v.as_ptr().cast(),
                         (name_v.len() * 2) as u32,
                     );
-                    if let Some(ref exe_path) = exe {
+                    if let Some(ref logo_path) = logo {
                         let icon_k = wide_z("IconUri");
-                        let icon_v = wide_z(&exe_path.to_string_lossy());
+                        let icon_v = wide_z(&logo_path.to_string_lossy());
                         let _ = RegSetValueExW(
                             hkey,
                             icon_k.as_ptr(),
@@ -1168,7 +1275,8 @@ mod platform {
                         let set_path: SetWideStrFn = std::mem::transmute(*(*obj).vtbl.add(20));
                         let _ = set_path(sl, exe_w.as_ptr());
                         let _ = set_wd(sl, dir_w.as_ptr());
-                        let _ = set_icon(sl, exe_w.as_ptr(), 0);
+                        let icon_w = wide_z(&shortcut_icon.as_deref().unwrap_or(&exe_path).to_string_lossy());
+                        let _ = set_icon(sl, icon_w.as_ptr(), 0);
                         let _ = set_desc(sl, desc_w.as_ptr());
 
                         let ps = com_qi(sl, &IID_IPROPERTY_STORE);
@@ -1205,16 +1313,15 @@ mod platform {
         });
     }
 
-    fn toast_logo_uri() -> Option<String> {
+    fn cache_toast_logo(name: &str, bytes: &[u8]) -> Option<PathBuf> {
         let path = PathBuf::from(crate::transport::DATA)
             .join("notifications")
-            .join("logo.png");
-        const PNG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/logo.png"));
+            .join(name);
         std::fs::create_dir_all(path.parent()?).ok()?;
-        if std::fs::read(&path).ok().as_deref() != Some(PNG) {
-            std::fs::write(&path, PNG).ok()?;
+        if std::fs::read(&path).ok().as_deref() != Some(bytes) {
+            std::fs::write(&path, bytes).ok()?;
         }
-        url::Url::from_file_path(path).ok().map(|u| u.into())
+        Some(path)
     }
 
     fn tag_completion_toast(api: &CombaseApi, toast: *mut c_void, key: &str) -> bool {
@@ -1293,8 +1400,7 @@ mod platform {
                 return false;
             }
             let ok = (|| {
-                let logo = toast_logo_uri();
-                let xml_str = toast_xml(title, body, thread_key.as_deref(), logo.as_deref());
+                let xml_str = toast_xml(title, body, thread_key.as_deref());
                 let h_xml_class = make_hstring(api, "Windows.Data.Xml.Dom.XmlDocument");
                 let h_mgr_class =
                     make_hstring(api, "Windows.UI.Notifications.ToastNotificationManager");
@@ -2748,6 +2854,7 @@ mod platform {
         }
 
         pub(super) fn set_overlay(&mut self, hwnd: isize, state: TaskbarState) {
+            ensure_toast_registration();
             let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
             let size = unsafe { GetSystemMetricsForDpi(49, dpi).max(GetSystemMetrics(49)) }
                 .max(OVERLAY_SIZE as i32) as usize;
@@ -3263,7 +3370,7 @@ mod tests {
 
     #[test]
     fn completion_toasts_use_short_duration_and_distinct_history_keys() {
-        let xml = toast_xml("Chat", "Done", Some("chat-a"), None);
+        let xml = toast_xml("Chat", "Done", Some("chat-a"));
         assert!(xml.contains("duration=\"short\""));
         assert!(!xml.contains("scenario="));
         assert_ne!(completion_toast_tag("chat-a"), completion_toast_tag("chat-b"));
@@ -3271,19 +3378,29 @@ mod tests {
     }
 
     #[test]
-    fn taskbar_toast_has_escaped_logo_and_uses_only_app_sound() {
-        let xml = toast_xml(
-            "A&B",
-            "<done>",
-            Some("thread\""),
-            Some("file:///D:/Codex%20Rust/logo.png"),
-        );
-        assert!(xml.contains("placement=\"appLogoOverride\""));
-        assert!(xml.contains("file:///D:/Codex%20Rust/logo.png"));
+    fn taskbar_toast_has_reply_and_uses_only_app_sound() {
+        let xml = toast_xml("A&B", "<done>", Some("thread\"&"));
+        assert!(!xml.contains("appLogoOverride"));
+        assert!(xml.contains("<input id=\"reply\" type=\"text\""));
+        assert!(xml.contains("arguments=\"action=reply&amp;thread=thread%22%26\""));
+        assert!(xml.contains("hint-inputId=\"reply\""));
         assert!(
             xml.contains("A&amp;B") && xml.contains("&lt;done&gt;") && xml.contains("thread&quot;")
         );
         assert!(xml.contains("<audio silent=\"true\"/>"));
+        assert!(!toast_xml("Title", "Body", None).contains("<actions>"));
+    }
+
+    #[test]
+    fn taskbar_toast_reply_arguments_route_only_to_the_originating_thread() {
+        let thread = "thread& /ё";
+        let args = reply_arguments(thread);
+        assert_eq!(toast_command(Some(thread), &args, " Привет "),
+            TrayCommand::Reply(thread.into(), "Привет".into()));
+        for (args, text) in [(&args[..], " \n"), ("action=reply&thread=wrong", "Hi"), (thread, "Hi")] {
+            assert_eq!(toast_command(Some(thread), args, text), TrayCommand::OpenChat(thread.into()));
+        }
+        assert_eq!(toast_command(None, &args, "Hi"), TrayCommand::Open);
     }
 
     #[test]

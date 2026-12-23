@@ -2,6 +2,21 @@
 use super::*;
 use crate::model::Role;
 use std::ops::Range;
+
+pub(super) fn activity_tint(message: &Message, c: Colors) -> u32 {
+    if message.running && !message.failed {
+        c.subtle
+    } else {
+        c.muted
+    }
+}
+
+pub(super) fn file_link(tile: Tile, group: SharedString, c: Colors) -> Tile {
+    tile.border_b_1()
+        .border_dashed()
+        .border_color(rgba(0x00000000))
+        .group_hover(group, move |s| s.border_color(rgb(c.strong())))
+}
 #[derive(Default)]
 pub(super) struct ShellScroll {
     views: std::cell::RefCell<std::collections::VecDeque<Output>>,
@@ -614,11 +629,7 @@ impl Desktop {
             let shell_p = self
                 .motion
                 .ui_disclosure_progress(&src.disclosure_key(&key), open);
-            let tint = if msg.running && !msg.failed {
-                c.subtle
-            } else {
-                c.muted
-            };
+            let tint = activity_tint(msg, c);
             let name = SharedString::from(format!("{}-command-{i}", src.prefix()));
             let hover_group = name.clone();
             let hover_cb = name.clone();
@@ -663,13 +674,16 @@ impl Desktop {
                             .left(px(0.8))
                             .child(label(before))
                             .child(
-                                tile(("activity-file-link", id_ix), cx, move |t, w, cx| {
-                                    t.open_file_in_panel(&target_path, w, cx)
-                                })
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .min_w_0()
-                                .text_color(rgb(tint))
-                                .hover(move |s| s.text_color(rgb(c.fg)).underline())
+                                file_link(
+                                    tile(("activity-file-link", id_ix), cx, move |t, w, cx| {
+                                        t.open_file_in_panel(&target_path, w, cx)
+                                    })
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .min_w_0()
+                                    .text_color(row_fg),
+                                    hover_group.clone(),
+                                    c,
+                                )
                                 .child(label(name))
                                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
                             )
