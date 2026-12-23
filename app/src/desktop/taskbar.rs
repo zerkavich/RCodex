@@ -4,7 +4,7 @@
 //! Direct Win32 / WinRT COM / USER32 / GDI32 / DWMAPI / SHELL32 FFI, zero extra crates.
 
 pub(super) const OVERLAY_SIZE: usize = 32;
-const WORKING_FRAMES: usize = 60;
+const WORKING_FRAMES: usize = 108;
 
 const OUTLINE_RGB: [u8; 3] = [0x14, 0x14, 0x16];
 const WORKING_RGB: [u8; 3] = [0xD4, 0xD4, 0xD8];

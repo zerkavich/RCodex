@@ -619,7 +619,7 @@ pub struct Desktop {
     start: startup::Start,
     alerts: notifications::Inbox,
     toast: Option<export::Toast>,
-    toast_shown_since: Option<std::time::Instant>,
+    toast_motion: animation::ToastMotion,
     meter: usage::Meter,
     hud: megabuild::Hud,
     profile_picker: profile_picker::Picker,
@@ -793,7 +793,7 @@ impl Desktop {
             session,
             alerts: Default::default(),
             toast: None,
-            toast_shown_since: None,
+            toast_motion: Default::default(),
             meter: Default::default(),
             hud: megabuild::Hud::new(
                 window,
@@ -1009,7 +1009,7 @@ impl Desktop {
                             this.start.cancel();
                             this.alerts = Default::default();
                             this.toast = None;
-                            this.toast_shown_since = None;
+                            this.toast_motion = Default::default();
                             this.changes = Default::default();
                             this.inspector.clear();
                             for input in &this.inspector.inputs {

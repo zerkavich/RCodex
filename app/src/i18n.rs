@@ -573,6 +573,7 @@ const TEXT: &[(&str, &str)] = &[
     ("Дождитесь завершения хода в другом окне.", "Wait for the turn in the other window to finish."),
     ("Сначала завершите текущий ход.", "Finish the active turn first."),
     ("Загрузка чата…", "Loading conversation…"),
+    ("Ход завершён", "Turn completed"),
     ("Чат архивирован", "Chat archived"),
     ("Чат восстановлен", "Chat restored"),
     ("Не удалось архивировать чат", "Could not archive chat"),
@@ -1702,6 +1703,7 @@ mod tests {
     #[test]
     fn labels_and_sidebar_time_follow_language() {
         assert_eq!(UiLanguage::Ru.text("Thinking"), "Думаю");
+        assert_eq!(UiLanguage::Ru.text("Turn completed"), "Ход завершён");
         assert_eq!(UiLanguage::Ru.text("Chat archived"), "Чат архивирован");
         assert_eq!(UiLanguage::Ru.text("Could not archive chat"), "Не удалось архивировать чат");
         assert_eq!(UiLanguage::Ru.text("Pinned"), "Закреплённые");

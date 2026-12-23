@@ -44,19 +44,30 @@ impl Desktop {
                 ArchiveOutcome::Restored => Toast::Restored,
                 ArchiveOutcome::Failed(archive) => Toast::ArchiveFailed(archive),
             });
-            self.toast_shown_since = None;
+            self.toast_motion = Default::default();
+            self.toast_motion.shown = Some(std::time::Instant::now());
             cx.notify();
         }
     }
 
     fn dismiss_desktop_toast(&mut self) {
-        self.toast = None;
-        self.toast_shown_since = None;
+        self.toast_motion.close(std::time::Instant::now(), self.prefs().reduce_motion);
+    }
+
+    pub(super) fn finish_desktop_toast(&mut self, now: std::time::Instant, cx: &mut Cx) {
+        if self.toast_motion.closing()
+            && self.toast_motion.progress(now, self.prefs().reduce_motion) <= 0.
+        {
+            self.toast = None;
+            self.toast_motion = Default::default();
+            self.collect_archive_toast(cx);
+        }
     }
 
     pub(super) fn notify_success(&mut self, text: impl Into<String>, cx: &mut Cx) {
         self.toast = Some(Toast::Success(text.into()));
-        self.toast_shown_since = None;
+        self.toast_motion = Default::default();
+        self.toast_motion.shown = Some(std::time::Instant::now());
         cx.notify();
     }
 
@@ -64,12 +75,19 @@ impl Desktop {
         self.collect_archive_toast(cx);
         let Some(toast) = &self.toast else { return };
         let duration = if matches!(toast, Toast::Archived(_)) { 8. } else { 3. };
+        if self.toast_motion.closing() {
+            return;
+        }
+        let now = std::time::Instant::now();
         if !visible {
-            self.toast_shown_since = None;
-        } else if self.toast_shown_since.get_or_insert_with(std::time::Instant::now).elapsed()
-            >= Duration::from_secs_f32(duration)
-        {
-            self.dismiss_desktop_toast();
+            self.toast_motion.shown = None;
+        } else if let Some(shown) = self.toast_motion.shown {
+            if now.duration_since(shown) >= Duration::from_secs_f32(duration) {
+                self.dismiss_desktop_toast();
+                cx.notify();
+            }
+        } else {
+            self.toast_motion.shown = Some(now);
             cx.notify();
         }
     }
@@ -89,36 +107,44 @@ impl Desktop {
                 Toast::ArchiveFailed(archive) => (tr(if *archive { "Could not archive chat" } else { "Could not restore chat" }), "circle-alert", 0x311a1d, 0x7d363c, 0xffc7c7, None),
             }
         };
+        let p = if busy { 1. } else {
+            self.toast_motion.progress(std::time::Instant::now(), self.motion.reduced)
+        };
         let message = row()
             .id("toast-content")
+            .occlude()
             .bg(rgb(bg))
             .border_1()
             .border_color(rgb(border))
             .text_color(rgb(fg))
             .shadow_md()
             .max_w(px(width - 18.))
-            .h(px(38.))
-            .rounded(px(if undo.is_some() { 12. } else { 19. }))
-            .px(px(13.))
+            .h(px(if undo.is_some() { 42. } else { 36. }))
+            .rounded_full()
+            .pl(px(13.))
+            .pr(px(7.))
             .gap(px(8.))
             .text_size(px(13.))
             .child(if busy {
                 self.spinner(808, c.muted)
             } else {
-                icon(symbol, 15., fg).into_any_element()
+                icon(symbol, 16., fg).into_any_element()
             })
             .child(label(text))
             .when_some(undo, |s, thread| {
                 s.child(
                     tile("undo-archive-toast", cx, move |t, _, cx| {
-                        t.dismiss_desktop_toast();
-                        t.archive_thread(thread.clone(), false, cx);
+                        if !t.toast_motion.closing() {
+                            t.dismiss_desktop_toast();
+                            t.archive_thread(thread.clone(), false, cx);
+                        }
                     })
                     .rounded_full()
                     .bg(rgb(0xf0f0ef))
                     .text_color(rgb(0x171717))
-                    .px(px(10.))
-                    .h(px(23.))
+                    .px(px(11.))
+                    .h(px(25.))
+                    .hover(|s| s.bg(rgb(0xffffff)))
                     .child(tr("Undo")),
                 )
             })
@@ -143,7 +169,8 @@ impl Desktop {
         Some(
             row()
                 .absolute()
-                .top(px(61.))
+                .top(px(61. - 9. * (1. - p)))
+                .opacity(p)
                 .w(px(width))
                 .justify_center()
                 .child(message),

@@ -19,18 +19,26 @@ pub(super) fn file_link(tile: Tile, group: SharedString, c: Colors) -> Tile {
 }
 pub(super) fn edit_file_link(
     tile: Tile,
-    group: SharedString,
     hover_key: SharedString,
-    hovered: bool,
+    file_hover: f32,
+    row_hover: f32,
     c: Colors,
     cx: &mut Cx,
 ) -> Tile {
+    let ink = animation::lerp_rgb(c.muted, c.fg, file_hover);
     tile.min_w_0()
-        .text_color(rgb(if hovered { c.fg } else { c.muted }))
-        .border_b_1()
-        .border_dashed()
-        .border_color(rgba(0))
-        .group_hover(group, move |s| s.border_color(rgb(if hovered { c.fg } else { c.muted })))
+        .relative()
+        .text_color(ink)
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(2.))
+                .border_b_1()
+                .border_dashed()
+                .border_color(animation::fade_rgba(ink, file_hover + 0.45 * row_hover)),
+        )
         .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
             t.motion.set_hover(hover_key.clone(), *inside);
             cx.notify();

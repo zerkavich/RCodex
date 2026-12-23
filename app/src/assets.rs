@@ -315,7 +315,10 @@ fn drawing(name: &str) -> Option<&'static str> {
         "chevron-left" => r#"<path d="m14.5 6-6 6 6 6" stroke-width="1.65"/>"#,
         "chevron-right" => r#"<path d="m9.5 6 6 6-6 6" stroke-width="1.65"/>"#,
         "thread-pin" => {
-            r#"<path transform="rotate(42 12 12)" d="M12 16.5v5M9 5h6m-5.5 0v5.5l-3 3v3h11v-3l-3-3V5" stroke-width="1.65"/>"#
+            r#"<path d="m5.1 19 4.7-4.7m3.2 3.2-6.5-6.5 2-2 3 .2 4.4-4.4 3.3 3.3-4.4 4.4.2 3z" stroke-width="1.65"/>"#
+        }
+        "thread-pin-filled" => {
+            r#"<path d="m5.1 19 4.7-4.7" stroke-width="1.65"/><path d="m13 17.5-6.5-6.5 2-2 3 .2 4.4-4.4 3.3 3.3-4.4 4.4.2 3z" fill="currentColor" stroke-width="1.65"/>"#
         }
         "pin-off" => {
             r#"<path d="M12 17v5M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89M2 2l20 20M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11" stroke-width="1.65"/>"#

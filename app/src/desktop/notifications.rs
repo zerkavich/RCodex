@@ -13,6 +13,7 @@ pub(super) struct Inbox {
     unread: Vec<Alert>,
     timer: u64,
     armed: bool,
+    motion: animation::ToastMotion,
     foreground_chat: Option<String>,
     flashing: bool,
     failed_badge: bool,
@@ -47,7 +48,8 @@ impl Inbox {
     }
     fn pause(&mut self) {
         self.timer = self.timer.wrapping_add(1);
-        self.armed = false
+        self.armed = false;
+        self.motion = Default::default();
     }
     fn push(&mut self, event: Alert) {
         self.pause();
@@ -297,7 +299,7 @@ impl Desktop {
                                 clean.chars().take(160).collect::<String>()
                             })
                             .filter(|s| !s.is_empty())
-                            .unwrap_or_else(|| "Ход завершён.".to_owned());
+                            .unwrap_or_else(|| tr(event.kind.label()).to_owned());
                         (summary, TaskbarState::Completed)
                     }
                     Kind::Failed => {
@@ -386,7 +388,7 @@ impl Desktop {
             self.alerts.taskbar.hide_to_tray(hwnd);
             self.alerts.foreground_chat = None;
             self.alerts.pause();
-            self.toast_shown_since = None;
+            self.toast_motion.shown = None;
         }
     }
     fn unread_items(&self) -> Vec<taskbar::TrayChatItem> {
@@ -587,6 +589,7 @@ impl Desktop {
             return;
         }
         self.alerts.armed = true;
+        self.alerts.motion.shown = Some(Instant::now());
         let stamp = self.alerts.timer;
         let generation = self.session_generation;
         let account = self.session.account_epoch;
@@ -599,16 +602,46 @@ impl Desktop {
                     && generation == t.session_generation
                     && account == t.session.account_epoch
                 {
-                    let can_dismiss = notification_foreground(w) && t.notification_surface_open();
-                    t.alerts.finish_timer(stamp, can_dismiss);
-                    t.arm_notifications(w, cx);
-                    cx.notify()
+                    if notification_foreground(w) && t.notification_surface_open() {
+                        t.close_notice(stamp, false, w, cx);
+                    } else {
+                        t.alerts.finish_timer(stamp, false);
+                        t.arm_notifications(w, cx);
+                    }
                 }
             });
         })
         .detach();
         cx.notify()
     }
+    pub(super) fn notice_moving(&self, now: Instant) -> bool {
+        self.alerts.motion.moving(now)
+    }
+
+    fn close_notice(&mut self, stamp: u64, open: bool, w: &mut Win, cx: &mut Cx) {
+        if stamp != self.alerts.timer || self.alerts.motion.closing() {
+            return;
+        }
+        if self.prefs().reduce_motion {
+            self.open_notice(stamp, open, w, cx);
+            return;
+        }
+        self.alerts.motion.close(Instant::now(), false);
+        let scope = (self.session_generation, self.session.account_epoch);
+        cx.notify();
+        cx.spawn_in(w, async move |weak, ctx| {
+            ctx.background_executor()
+                .timer(animation::ToastMotion::DURATION)
+                .await;
+            let _ = weak.update_in(ctx, |t, w, cx| {
+                if scope == (t.session_generation, t.session.account_epoch) {
+                    t.open_notice(stamp, open, w, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn open_notice(&mut self, stamp: u64, open: bool, w: &mut Win, cx: &mut Cx) {
         if stamp != self.alerts.timer {
             return;
@@ -637,6 +670,7 @@ impl Desktop {
         let chat = self.session.chats.values().find(|c| event.belongs_to(c))?;
         let c = self.colors();
         let stamp = self.alerts.timer;
+        let p = self.alerts.motion.progress(Instant::now(), self.motion.reduced);
         let (glyph, accent) = match event.kind {
             Kind::Complete => ("circle-check", c.good),
             Kind::Failed => ("circle-alert", c.bad),
@@ -652,7 +686,7 @@ impl Desktop {
         };
         let count = self.alerts.notices.len().saturating_sub(1);
         let open = tile("open-alert", cx, move |t, w, cx| {
-            t.open_notice(stamp, true, w, cx)
+            t.close_notice(stamp, true, w, cx)
         })
         .flex_1()
         .min_w_0()
@@ -667,7 +701,7 @@ impl Desktop {
                 .flex_1()
                 .gap(px(1.))
                 .child(
-                    label(event.kind.label())
+                    label(tr(event.kind.label()))
                         .line_height(px(18.))
                         .text_size(px(13.))
                         .font_weight(FontWeight::MEDIUM),
@@ -702,14 +736,15 @@ impl Desktop {
             .child(open)
             .child(
                 button("dismiss-alert", "x", "Dismiss", c, cx, move |t, w, cx| {
-                    t.open_notice(stamp, false, w, cx)
+                    t.close_notice(stamp, false, w, cx)
                 })
                 .size(px(22.)),
             );
         Some(
             row()
                 .absolute()
-                .top(px(92.))
+                .top(px(92. - 10. * (1. - p)))
+                .opacity(p)
                 .w(px(width))
                 .justify_center()
                 .child(note),

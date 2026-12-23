@@ -316,25 +316,27 @@ impl Desktop {
         let pin_el_id = SharedString::from(format!("thread-pin/{row_key}"));
         let archive_el_id = SharedString::from(format!("thread-archive/{row_key}"));
 
-        let row_surface = |alpha| {
-            animation::lerp_rgb(
-                c.top,
-                if self.prefs().light { 0x0d0d0d } else { 0xffffff },
-                alpha,
-            )
-        };
-        let normal_bg = row_surface(if selected { c.chrome_selected().a } else { 0. });
-        let hover_bg = row_surface(if selected { c.chrome_selected().a } else { c.chrome_hover().a });
-        let edge_fade = |background: Rgba| linear_gradient(
-            90.,
-            linear_color_stop(Rgba { a: 0., ..background }, 0.),
-            linear_color_stop(background, 1.),
+        let h = self.motion.hover_progress(&grp);
+        let row_alpha = if selected { c.chrome_selected().a } else { c.chrome_hover().a * h };
+        let surface = animation::lerp_rgb(
+            c.top,
+            if self.prefs().light { 0x0d0d0d } else { 0xffffff },
+            row_alpha,
         );
+        let edge_fade = |end| linear_gradient(
+            90.,
+            linear_color_stop(Rgba { a: 0., ..surface }, 0.),
+            linear_color_stop(surface, end),
+        );
+        let hover_key = grp.clone();
         let displayed = t.clone();
         let mut entry = tile(row_id, cx, move |t, w, cx| {
             t.switch_displayed(displayed.clone(), w, cx)
         })
-        .group(grp.clone())
+        .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+            t.motion.set_hover(hover_key.clone(), *inside);
+            cx.notify();
+        }))
         .w_full()
         .relative()
         .overflow_hidden()
@@ -345,12 +347,8 @@ impl Desktop {
         .pl(px(if indent { 32. } else { 8. }))
         .pr(px(11.))
         .gap(px(5.))
-        .when(selected, |s| {
-            s.bg(c.chrome_selected()).text_color(rgb(c.fg))
-        })
-        .when(!selected, |s| {
-            s.hover(move |s| s.bg(c.chrome_hover()).text_color(rgb(c.fg)))
-        })
+        .bg(if selected { c.chrome_selected() } else { animation::fade_rgba(c.chrome_hover(), h) })
+        .text_color(animation::lerp_rgb(c.muted, c.fg, if selected { 1. } else { h }))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |t, e: &MouseDownEvent, _, cx| {
@@ -380,8 +378,7 @@ impl Desktop {
                         .top_0()
                         .bottom_0()
                         .w(px(14. * z))
-                        .bg(edge_fade(normal_bg))
-                        .group_hover(grp.clone(), move |s| s.bg(edge_fade(hover_bg))),
+                        .bg(edge_fade(1.)),
                 ),
         )
         .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx));
@@ -415,16 +412,12 @@ impl Desktop {
                 .right_0()
                 .top_0()
                 .bottom_0()
-                .invisible()
-                .group_hover(grp, |s| s.visible())
+                .opacity(h)
+                .when(h <= 0., |s| s.invisible())
                 .gap(px(2.))
                 .pl(px(15. * z))
                 .pr(px(5.))
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(Rgba { a: 0., ..hover_bg }, 0.),
-                    linear_color_stop(hover_bg, 0.24),
-                ))
+                .bg(edge_fade((15. * z) / (51. + 15. * z)))
                 .child(
                     tile(pin_el_id, cx, move |t, _, _| {
                         if t.session.prefs.pinned.contains(&pin_id) {
@@ -439,9 +432,9 @@ impl Desktop {
                     .justify_center()
                     .hover(move |s| s.bg(rgb(c.badge)))
                     .child(icon(
-                        "thread-pin",
-                        13.5,
-                        if pinned { c.fg } else { c.subtle },
+                        if pinned { "thread-pin-filled" } else { "thread-pin" },
+                        16.,
+                        if pinned { c.fg } else { c.muted },
                     ))
                     .tooltip(move |w, cx| Tooltip::new(pin_tip).build(w, cx)),
                 )

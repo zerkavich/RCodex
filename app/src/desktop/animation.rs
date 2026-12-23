@@ -212,6 +212,43 @@ impl SmoothScroll {
     }
 }
 
+#[derive(Default)]
+pub(super) struct ToastMotion {
+    pub(super) shown: Option<Instant>,
+    closing: Option<(Instant, f32)>,
+}
+
+impl ToastMotion {
+    pub(super) const DURATION: Duration = Duration::from_millis(200);
+    const CURVE: motion::Curve = motion::Curve::EaseOut(200);
+
+    pub(super) fn close(&mut self, now: Instant, reduced: bool) {
+        if self.closing.is_none() {
+            self.closing = Some((now, self.progress(now, reduced)));
+        }
+    }
+
+    pub(super) fn closing(&self) -> bool {
+        self.closing.is_some()
+    }
+
+    pub(super) fn progress(&self, now: Instant, reduced: bool) -> f32 {
+        let sample = |start| Self::CURVE.sample(now.saturating_duration_since(start).as_secs_f32() * 1000.);
+        if let Some((start, from)) = self.closing {
+            if reduced { 0. } else { from * (1. - sample(start)) }
+        } else if reduced {
+            1.
+        } else {
+            self.shown.map_or(1., sample)
+        }
+    }
+
+    pub(super) fn moving(&self, now: Instant) -> bool {
+        self.closing.map(|(start, _)| start).or(self.shown)
+            .is_some_and(|start| now.saturating_duration_since(start) < Self::DURATION)
+    }
+}
+
 pub(super) fn lerp_rgb(a: u32, b: u32, t: f32) -> Rgba {
     let t = t.clamp(0., 1.);
     let ch = |shift: u32| {
@@ -414,9 +451,6 @@ impl Motion {
     pub(super) fn hover_progress(&self, key: &str) -> f32 {
         self.hovers.get(key).map_or(0., |item| item.1)
     }
-    pub(super) fn is_hovered(&self, key: &str) -> bool {
-        self.hovers.get(key).is_some_and(|item| item.2)
-    }
 
     pub(super) fn absorb_nested_wheel(
         &mut self,
@@ -475,6 +509,8 @@ impl Desktop {
             && self.modal.is_none()
             && !self.profile_picker.editing()
             && !self.hud.modal_open();
+        self.finish_desktop_toast(now, cx);
+        let toast_moving = self.toast_motion.moving(now) || self.notice_moving(now);
         let fx = &mut self.motion;
         let prefs = &self.session.prefs;
         let is_panel = self.panel.is_some();
@@ -664,7 +700,7 @@ impl Desktop {
         fx.user_bubbles
             .retain(|_, (_, started, _)| !reduced && now.saturating_duration_since(*started) < Duration::from_millis(280));
         fx.hovers.retain(|_, (track, value, active)| {
-            *value = track.set(now, *active as u8 as f32, motion::Curve::EaseOut(75), reduced);
+            *value = track.set(now, *active as u8 as f32, motion::Curve::EaseOut(140), reduced);
             track.moving() || *active
         });
         let nested_moving = if let Some((_, handle, scroll)) = &mut fx.nested_wheel {
@@ -715,6 +751,7 @@ impl Desktop {
             || !fx.ui_disclosures.is_empty()
             || !fx.user_bubbles.is_empty()
             || hovers_moving
+            || toast_moving
             || wheel_moving
             || self.meter.moving()
             || (middle > 0. && self.session.chat().messages.is_empty() && self.home.moving(now));
@@ -903,6 +940,24 @@ mod tests {
         assert_eq!(s.target_y(), Some(0.));
         s.shift(-900., 300.);
         assert_eq!(s.target_y(), Some(-300.));
+    }
+
+    #[test]
+    fn toast_transition_reverses_without_jumping_and_finishes() {
+        use super::ToastMotion;
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let mut toast = ToastMotion { shown: Some(now), ..Default::default() };
+        assert_eq!(toast.progress(now, false), 0.);
+        let mid = now + Duration::from_millis(100);
+        let before = toast.progress(mid, false);
+        assert!(before > 0. && before < 1.);
+        toast.close(mid, false);
+        assert_eq!(toast.progress(mid, false), before);
+        assert!(toast.moving(mid));
+        assert_eq!(toast.progress(mid + ToastMotion::DURATION, false), 0.);
+        assert!(!toast.moving(mid + ToastMotion::DURATION));
+        assert_eq!(toast.progress(mid, true), 0.);
     }
 
     #[test]
