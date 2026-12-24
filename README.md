@@ -24,7 +24,7 @@
 > *English TL;DR:* Native Rust/GPUI Windows desktop for local Codex CLI with live context/cost HUD, Win32 single-instance forwarding, global hotkey (`Alt+Shift+C`), `--minimized` tray autostart, Explorer context menu (`HKCU`), native WinRT toasts, ConPTY terminal, WebView2 tabs, and smart transient proxy retry.
 
 <p align="center">
-  <img src="docs/images/hud-pinned.png" alt="Актуальный интерфейс RCodex: русский UI, HUD контекста и стоимости, композер с кольцом и профилем" width="100%">
+  <img src="docs/images/rcodex-home.png" alt="Актуальный интерфейс RCodex: новый чат, композер с профилем Daily, Плагины, Скиллы, Черновики" width="100%">
 </p>
 
 ---
