@@ -283,6 +283,18 @@ pub(super) struct Motion {
     ultra_tint: Track,
     effort_label_track: Track,
     reasoning_list: Track,
+    working_pill_track: Track,
+    working_pill_label_track: Track,
+    banner_track: Track,
+    pub(super) working_pill_alpha: f32,
+    working_pill_was_visible: bool,
+    pub(super) working_pill_label_t: f32,
+    pub(super) working_pill_text: String,
+    pub(super) working_pill_prev_text: Option<String>,
+    pub(super) working_pill_duration: String,
+    pub(super) banner_alpha: f32,
+    pub(super) banner_retained: Option<String>,
+    pub(super) banner_retained_offline: bool,
     pub(super) context_percent: f32,
     pub(super) effort_ratio: f32,
     pub(super) effort_thumb_scale: f32,
@@ -500,6 +512,38 @@ impl Desktop {
         let (effort_target, effort_dragging) = self.current_effort_ratio();
         let (live_effort_key, live_effort_ultra) = self.live_reasoning_effort();
         let live_effort_text = crate::model::effort_label(&live_effort_key);
+        let (working_now, working_text, working_duration) = {
+            let chat = self.session.chat();
+            let active =
+                chat.requests.is_empty() && self.reply_key().is_none() && chat.busy();
+            if active {
+                let seconds = chat.started.map(|x| x.elapsed().as_secs()).unwrap_or(0);
+                let dur = if seconds >= 60 {
+                    format!("{}{} {}{}", seconds / 60, tr("m"), seconds % 60, tr("с"))
+                } else {
+                    format!("{seconds}{}", tr("с"))
+                };
+                let label_text = if !self.session.client.writable(&self.session.active) {
+                    tr("Working in another window")
+                } else if chat.cancel_requested {
+                    tr("Stopping")
+                } else if chat.turn.is_none() {
+                    tr("Starting")
+                } else {
+                    tr("Working on task")
+                };
+                (true, label_text.to_owned(), dur)
+            } else {
+                (false, String::new(), String::new())
+            }
+        };
+        let live_banner = self
+            .session
+            .banner
+            .as_deref()
+            .or(self.session.chat().notice.as_deref())
+            .map(str::to_owned);
+        let live_offline = self.session.offline;
         let thumb_target = if self.reasoning_picker.thumb_expanded() {
             32. / 28.
         } else {
@@ -663,6 +707,64 @@ impl Desktop {
         if fx.effort_label_t >= 0.999 {
             fx.effort_label_prev = None;
         }
+        if working_now {
+            if !fx.working_pill_was_visible {
+                fx.working_pill_track.snap(0.);
+                fx.working_pill_text = working_text;
+                fx.working_pill_prev_text = None;
+                fx.working_pill_label_track.snap(1.);
+                fx.working_pill_label_t = 1.;
+            } else if fx.working_pill_text != working_text {
+                fx.working_pill_prev_text = Some(std::mem::replace(
+                    &mut fx.working_pill_text,
+                    working_text,
+                ));
+                fx.working_pill_label_track.snap(0.);
+                fx.working_pill_label_t = 0.;
+            }
+            fx.working_pill_duration = working_duration;
+        }
+        fx.working_pill_was_visible = working_now;
+        fx.working_pill_alpha = fx.working_pill_track.set(
+            now,
+            working_now as u8 as f32,
+            if working_now {
+                motion::Curve::EaseOut(170)
+            } else {
+                motion::Curve::EaseOut(150)
+            },
+            reduced,
+        );
+        fx.working_pill_label_t = fx.working_pill_label_track.set(
+            now,
+            1.,
+            motion::Curve::EaseOut(160),
+            reduced,
+        );
+        if fx.working_pill_label_t >= 0.999 {
+            fx.working_pill_prev_text = None;
+        }
+        let banner_visible = live_banner.is_some();
+        if let Some(issue) = live_banner {
+            if fx.banner_retained.is_none() {
+                fx.banner_track.snap(0.);
+            }
+            fx.banner_retained = Some(issue);
+            fx.banner_retained_offline = live_offline;
+        }
+        fx.banner_alpha = fx.banner_track.set(
+            now,
+            banner_visible as u8 as f32,
+            if banner_visible {
+                motion::Curve::EaseOut(170)
+            } else {
+                motion::Curve::EaseOut(140)
+            },
+            reduced,
+        );
+        if !banner_visible && fx.banner_alpha <= 0.005 {
+            fx.banner_retained = None;
+        }
         let file_drag_active = if let Some(at) = self.file_drag_at {
             if at.elapsed() >= Duration::from_millis(450) {
                 self.file_drag_at = None;
@@ -700,7 +802,7 @@ impl Desktop {
         fx.user_bubbles
             .retain(|_, (_, started, _)| !reduced && now.saturating_duration_since(*started) < Duration::from_millis(280));
         fx.hovers.retain(|_, (track, value, active)| {
-            *value = track.set(now, *active as u8 as f32, motion::Curve::EaseOut(140), reduced);
+            *value = track.set(now, *active as u8 as f32, motion::Curve::EaseOut(90), reduced);
             track.moving() || *active
         });
         let nested_moving = if let Some((_, handle, scroll)) = &mut fx.nested_wheel {
@@ -741,6 +843,9 @@ impl Desktop {
             &fx.ultra_tint,
             &fx.effort_label_track,
             &fx.reasoning_list,
+            &fx.working_pill_track,
+            &fx.working_pill_label_track,
+            &fx.banner_track,
         ]
         .into_iter()
         .any(Track::moving)

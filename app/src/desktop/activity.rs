@@ -523,11 +523,7 @@ impl Desktop {
             let hcb = hkey.clone();
             let h = self.motion.hover_progress(&hkey);
             let row_fg = animation::lerp_rgb(c.muted, hover_text, h);
-            let icon_color = if symbol == "mcp-badge" {
-                animation::lerp_rgb(MCP_ACCENT, hover_text, h * 0.25)
-            } else {
-                row_fg
-            };
+            let icon_color = row_fg;
             parent = parent.child(
                 tile(("commands", start_ix), cx, move |t, _, _| {
                     t.toggle_activity_in(src, &key)

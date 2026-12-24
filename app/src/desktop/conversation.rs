@@ -645,42 +645,47 @@ impl Desktop {
                 });
         }
         pane = pane.child(top);
-        if let Some(issue) = self.session.banner.as_deref().or(chat.notice.as_deref()) {
-            pane = pane.child(
-                row()
-                    .w_full()
-                    .py(px(9.))
-                    .px(px(14.))
-                    .bg(rgb(c.raised))
-                    .gap(px(8.))
-                    .flex_shrink_0()
-                    .child(icon("circle-alert", 16., c.bad))
-                    .child(
-                        div()
-                            .id("notice")
-                            .max_h(px(108.))
-                            .overflow_y_scroll()
-                            .flex_1()
-                            .text_size(px(13. * z))
-                            .child(tr(issue).to_owned()),
-                    )
-                    .when(self.session.offline, |s| {
-                        s.child(pill("reconnect", tr("Retry"), true, c, cx, |t, w, cx| {
-                            t.reconnect(w, cx)
-                        }))
-                    })
-                    .child(button(
-                        "dismiss-error",
-                        "x",
-                        tr("Dismiss"),
-                        c,
-                        cx,
-                        |t, _, _| {
-                            t.session.banner = None;
-                            t.session.chat_mut().notice = None
-                        },
-                    )),
-            )
+        let banner_alpha = self.motion.banner_alpha.clamp(0., 1.);
+        if banner_alpha > 0.005
+            && let Some(issue) = self.motion.banner_retained.as_deref()
+        {
+            let banner_row = row()
+                .w_full()
+                .py(px(9.))
+                .px(px(14.))
+                .bg(rgb(c.raised))
+                .gap(px(8.))
+                .flex_shrink_0()
+                .opacity(banner_alpha)
+                .relative()
+                .top(px((banner_alpha - 1.) * 8.))
+                .child(icon("circle-alert", 16., c.bad))
+                .child(
+                    div()
+                        .id("notice")
+                        .max_h(px(108.))
+                        .overflow_y_scroll()
+                        .flex_1()
+                        .text_size(px(13. * z))
+                        .child(tr(issue).to_owned()),
+                )
+                .when(self.motion.banner_retained_offline, |s| {
+                    s.child(pill("reconnect", tr("Retry"), true, c, cx, |t, w, cx| {
+                        t.reconnect(w, cx)
+                    }))
+                })
+                .child(button(
+                    "dismiss-error",
+                    "x",
+                    tr("Dismiss"),
+                    c,
+                    cx,
+                    |t, _, _| {
+                        t.session.banner = None;
+                        t.session.chat_mut().notice = None
+                    },
+                ));
+            pane = pane.child(div().w_full().overflow_hidden().flex_shrink_0().child(banner_row));
         }
         if chat.temporary.is_some() {
             pane = pane.child(
@@ -1055,21 +1060,51 @@ impl Desktop {
             bottom = bottom.child(self.approval(q, body_w, cx))
         } else if let Some(card) = self.reply_view(body_w, c, cx) {
             bottom = bottom.child(card)
-        } else if chat.busy() {
-            let seconds = chat.started.map(|x| x.elapsed().as_secs()).unwrap_or(0);
-            let duration = if seconds >= 60 {
-                format!("{}{} {}{}", seconds / 60, tr("m"), seconds % 60, tr("с"))
+        } else if self.motion.working_pill_alpha > 0.005 {
+            let p = self.motion.working_pill_alpha.clamp(0., 1.);
+            let lt = self.motion.working_pill_label_t.clamp(0., 1.);
+            let curr_text = self.motion.working_pill_text.clone();
+            let prev_text = self.motion.working_pill_prev_text.clone();
+            let duration = self.motion.working_pill_duration.clone();
+            let label_slot = if let Some(prev) = prev_text {
+                div()
+                    .relative()
+                    .top(px(-0.55))
+                    .text_size(px(13. * z))
+                    .font_weight(FontWeight(450.))
+                    .child(
+                        div()
+                            .opacity(1. - lt)
+                            .relative()
+                            .top(px(-lt * 3.))
+                            .text_color(rgb(c.muted))
+                            .child(prev),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px((1. - lt) * 3.))
+                            .left_0()
+                            .opacity(lt)
+                            .child(self.shimmer_label(
+                                "working-sheen",
+                                curr_text.into(),
+                                13. * z,
+                                w,
+                            )),
+                    )
             } else {
-                format!("{seconds}{}", tr("с"))
-            };
-            let text = if !self.session.client.writable(&self.session.active) {
-                tr("Working in another window")
-            } else if chat.cancel_requested {
-                tr("Stopping")
-            } else if chat.turn.is_none() {
-                tr("Starting")
-            } else {
-                tr("Working on task")
+                div()
+                    .relative()
+                    .top(px(-0.55))
+                    .text_size(px(13. * z))
+                    .font_weight(FontWeight(450.))
+                    .child(self.shimmer_label(
+                        "working-sheen",
+                        curr_text.into(),
+                        13. * z,
+                        w,
+                    ))
             };
             bottom = bottom.child(
                 tile("working", cx, |t, _, _| t.popup(Menu::Working))
@@ -1078,6 +1113,9 @@ impl Desktop {
                     .h(px(33.5))
                     .rounded_full()
                     .mb(px(8.))
+                    .opacity(p)
+                    .relative()
+                    .top(px((1. - p) * 6.))
                     .bg(rgb(if self.prefs().light {
                         c.badge
                     } else {
@@ -1086,14 +1124,7 @@ impl Desktop {
                     .border_1()
                     .border_color(rgb(c.border))
                     .child(self.pulse(c.purple))
-                    .child(
-                        div()
-                            .relative()
-                            .top(px(-0.55))
-                            .text_size(px(13. * z))
-                            .font_weight(FontWeight(450.))
-                            .child(self.shimmer_label("working-sheen", text.to_owned().into(), 13. * z, w)),
-                    )
+                    .child(label_slot)
                     .child(
                         label(duration)
                             .text_size(px(12.5 * z))
@@ -1796,11 +1827,12 @@ impl Desktop {
                 } else {
                     c.muted
                 };
-                let icon_tint = if is_mcp && !m.failed {
-                    MCP_ACCENT
-                } else {
-                    tint
-                };
+                let icon_tint = tint;
+                let hkey = SharedString::from(format!("{}-tool-row-{i}", src.prefix()));
+                let hcb = hkey.clone();
+                let h = self.motion.hover_progress(&hkey);
+                let row_fg = animation::lerp_rgb(icon_tint, c.strong(), h);
+                let chev_opacity = if open { 1. } else { h };
                 let mut wrap = inner.px(px(1.)).mb(px(14. * z)).child(
                     tile(("tool", id_ix), cx, move |t, _, _| {
                         let set = &mut t.source_chat_mut(src).expanded;
@@ -1808,12 +1840,21 @@ impl Desktop {
                             set.insert(id.clone());
                         }
                     })
+                    .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                        t.motion.set_hover(hcb.clone(), *inside);
+                        cx.notify();
+                    }))
                     .w_full()
                     .h(px(24. * z))
-                    .gap(px(9.))
-                    .text_color(rgb(tint))
-                    .hover(move |s| s.text_color(rgb(c.fg)))
-                    .child(icon(name, 14., icon_tint))
+                    .gap(px(8.))
+                    .text_color(row_fg)
+                    .child(
+                        svg()
+                            .path(format!("icons/{name}.svg"))
+                            .size(px(14.))
+                            .flex_shrink_0()
+                            .text_color(row_fg),
+                    )
                     .child(
                         label(crate::i18n::activity_title(m))
                             .flex_1()
@@ -1821,13 +1862,17 @@ impl Desktop {
                     )
                     .child(
                         div()
-                            .opacity(if open { 1. } else { 0. })
-                            .group_hover(group, |s| s.opacity(1.))
-                            .child(icon(
-                                if open { "chevron-up" } else { "chevron-down" },
-                                13.,
-                                c.muted,
-                            )),
+                            .opacity(chev_opacity)
+                            .child(
+                                svg()
+                                    .path(format!(
+                                        "icons/{}.svg",
+                                        if open { "chevron-down" } else { "chevron-right" }
+                                    ))
+                                    .size(px(12.))
+                                    .flex_shrink_0()
+                                    .text_color(row_fg),
+                            ),
                     ),
                 );
                 if (open == compact) && !detail.is_empty() {

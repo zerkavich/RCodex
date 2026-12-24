@@ -854,13 +854,21 @@ impl Desktop {
                 .rounded(px(9.))
                 .px(px(8.))
                 .gap(px(9.))
-                .bg(animation::fade_rgba(c.chrome_hover(), folder_h))
                 .text_color(animation::lerp_rgb(c.muted, c.fg, folder_h))
-                .child(icon(
-                    if is_section { "layers" } else { "folder" },
-                    15.,
-                    if items.is_empty() { c.dim } else { c.subtle },
-                ))
+                .child(
+                    svg()
+                        .path(format!(
+                            "icons/{}.svg",
+                            if is_section { "layers" } else { "folder" }
+                        ))
+                        .size(px(15.))
+                        .flex_shrink_0()
+                        .text_color(animation::lerp_rgb(
+                            if items.is_empty() { c.dim } else { c.subtle },
+                            c.fg,
+                            folder_h,
+                        )),
+                )
                 .child(label(name.clone()).flex_1())
                 .on_mouse_down(
                     MouseButton::Right,
