@@ -317,7 +317,7 @@ impl Desktop {
         let archive_el_id = SharedString::from(format!("thread-archive/{row_key}"));
 
         let h = self.motion.hover_progress(&grp);
-        let row_alpha = if selected { c.chrome_selected().a } else { c.chrome_hover().a * h };
+        let row_alpha = if selected { c.chrome_selected().a } else { 0. };
         let surface = animation::lerp_rgb(
             c.top,
             if self.prefs().light { 0x0d0d0d } else { 0xffffff },
@@ -347,7 +347,7 @@ impl Desktop {
         .pl(px(if indent { 32. } else { 8. }))
         .pr(px(11.))
         .gap(px(5.))
-        .bg(if selected { c.chrome_selected() } else { animation::fade_rgba(c.chrome_hover(), h) })
+        .when(selected, |s| s.bg(c.chrome_selected()))
         .text_color(animation::lerp_rgb(c.muted, c.fg, if selected { 1. } else { h }))
         .on_mouse_down(
             MouseButton::Right,
@@ -828,6 +828,8 @@ impl Desktop {
                 let group_key = dir.clone();
                 let collapsed = self.prefs().collapsed.contains(&dir);
                 let group = SharedString::from(format!("folder-{i}"));
+                let folder_h = self.motion.hover_progress(&group);
+                let folder_hover_cb = group.clone();
                 let progress = self.motion.progress(&dir, !collapsed);
                 let k = dir.clone();
                 let path = dir.clone();
@@ -840,6 +842,10 @@ impl Desktop {
                     }
                     t.session.save()
                 })
+                .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
+                    t.motion.set_hover(folder_hover_cb.clone(), *inside);
+                    cx.notify();
+                }))
                 .group(group.clone())
                 .mt(px(if i == 0 { 0. } else { 6. }))
                 .h(px(31. * z))
@@ -848,7 +854,8 @@ impl Desktop {
                 .rounded(px(9.))
                 .px(px(8.))
                 .gap(px(9.))
-                .hover(move |s| s.bg(c.chrome_hover()))
+                .bg(animation::fade_rgba(c.chrome_hover(), folder_h))
+                .text_color(animation::lerp_rgb(c.muted, c.fg, folder_h))
                 .child(icon(
                     if is_section { "layers" } else { "folder" },
                     15.,
@@ -874,8 +881,8 @@ impl Desktop {
                         .size(px(22.))
                         .justify_center()
                         .rounded_md()
-                        .opacity(0.)
-                        .group_hover(group.clone(), |s| s.opacity(1.))
+                        .opacity(folder_h)
+                        .when(folder_h <= 0., |s| s.invisible())
                         .hover(move |s| s.bg(rgb(c.selected)))
                         .child(icon("ellipsis", 15., c.subtle)),
                     );
@@ -890,8 +897,8 @@ impl Desktop {
                             .size(px(22.))
                             .justify_center()
                             .rounded_md()
-                            .opacity(0.)
-                            .group_hover(group.clone(), |s| s.opacity(1.))
+                            .opacity(folder_h)
+                            .when(folder_h <= 0., |s| s.invisible())
                             .hover(move |s| s.bg(rgb(c.selected)))
                             .child(icon("ellipsis", 15., c.subtle)),
                         )
@@ -902,8 +909,8 @@ impl Desktop {
                             .size(px(22.))
                             .justify_center()
                             .rounded_md()
-                            .opacity(0.)
-                            .group_hover(group, |s| s.opacity(1.))
+                            .opacity(folder_h)
+                            .when(folder_h <= 0., |s| s.invisible())
                             .hover(move |s| s.bg(rgb(c.selected)))
                             .child(icon("square-pen", 14., c.subtle)),
                         )

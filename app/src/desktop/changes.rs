@@ -1085,17 +1085,22 @@ impl Desktop {
                     )
                     .child(
                         div()
-                            .opacity(h)
+                            .opacity(if single_open || list_open { 1. } else { h })
                             .flex_shrink_0()
-                            .child(icon(
-                                if single_open || list_open {
-                                    "chevron-down"
-                                } else {
-                                    "chevron-right"
-                                },
-                                12.,
-                                if single_open || list_open { c.subtle } else { hover_fg },
-                            )),
+                            .child(
+                                svg()
+                                    .path(format!(
+                                        "icons/{}.svg",
+                                        if single_open || list_open {
+                                            "chevron-down"
+                                        } else {
+                                            "chevron-right"
+                                        }
+                                    ))
+                                    .size(px(12.))
+                                    .flex_shrink_0()
+                                    .text_color(row_fg),
+                            ),
                     )
                 }),
             )

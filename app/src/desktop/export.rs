@@ -94,43 +94,82 @@ impl Desktop {
 
     pub(super) fn toast_view(&self, width: f32, cx: &mut Cx) -> Option<Div> {
         let c = self.colors();
+        let light = self.prefs().light;
+        let notice_bg = if light { c.pop } else { 0x252525 };
+        let notice_border = if light { rgba(0x0000001a) } else { rgba(0xffffff1a) };
         let busy = self.session.reading_transcript();
-        let (text, symbol, bg, border, fg, undo) = if busy {
-            (tr("Loading conversation…"), "check", c.pop, c.border, c.fg, None)
+        let (text, symbol, icon_fg, bg, border, fg, undo) = if busy {
+            (tr("Loading conversation…"), "check", c.muted, notice_bg, notice_border, c.fg, None)
         } else {
             match self.toast.as_ref()? {
-                Toast::Success(text) => (tr(text), "check", c.pop, c.border, c.fg, None),
+                Toast::Success(text) => (tr(text), "check", c.good, notice_bg, notice_border, c.fg, None),
                 Toast::Archived(thread) => (
-                    tr("Chat archived"), "archive", c.pop, c.border, c.fg, Some(thread.clone()),
+                    tr("Chat archived"),
+                    "archive",
+                    c.muted,
+                    notice_bg,
+                    notice_border,
+                    c.fg,
+                    Some(thread.clone()),
                 ),
-                Toast::Restored => (tr("Chat restored"), "circle-check", 0x14271c, 0x376548, 0xb9edc9, None),
-                Toast::ArchiveFailed(archive) => (tr(if *archive { "Could not archive chat" } else { "Could not restore chat" }), "circle-alert", 0x311a1d, 0x7d363c, 0xffc7c7, None),
+                Toast::Restored => (
+                    tr("Chat restored"),
+                    "circle-check",
+                    if light { 0x16a34a } else { 0x4ade80 },
+                    notice_bg,
+                    notice_border,
+                    c.fg,
+                    None,
+                ),
+                Toast::ArchiveFailed(archive) => (
+                    tr(if *archive {
+                        "Could not archive chat"
+                    } else {
+                        "Could not restore chat"
+                    }),
+                    "circle-alert",
+                    if light { 0xdc2626 } else { 0xf87171 },
+                    notice_bg,
+                    if light { rgba(0xdc262640) } else { rgba(0xf8717144) },
+                    c.fg,
+                    None,
+                ),
             }
         };
         let p = if busy { 1. } else {
             self.toast_motion.progress(std::time::Instant::now(), self.motion.reduced)
         };
+        let notice_shadow = vec![gpui::BoxShadow {
+            offset: gpui::point(px(0.), px(4.)),
+            blur_radius: px(8.),
+            spread_radius: px(-2.),
+            color: rgba(0x0000001a).into(),
+            inset: false,
+        }];
         let message = row()
             .id("toast-content")
             .occlude()
             .bg(rgb(bg))
             .border_1()
-            .border_color(rgb(border))
+            .border_color(border)
             .text_color(rgb(fg))
-            .shadow_md()
-            .max_w(px(width - 18.))
-            .h(px(if undo.is_some() { 42. } else { 36. }))
-            .rounded_full()
-            .pl(px(13.))
-            .pr(px(7.))
+            .shadow(notice_shadow)
+            .max_w(px((width - 40.).max(0.)))
+            .min_h(px(if undo.is_some() { 44. } else { 40. }))
+            .rounded(px(12.))
+            .pl(px(12.))
+            .pr(px(8.))
+            .pt(px(11.))
+            .pb(px(12.))
             .gap(px(8.))
             .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
             .child(if busy {
                 self.spinner(808, c.muted)
             } else {
-                icon(symbol, 16., fg).into_any_element()
+                icon(symbol, 16., icon_fg).flex_shrink_0().into_any_element()
             })
-            .child(label(text))
+            .child(label(text).flex_initial())
             .when_some(undo, |s, thread| {
                 s.child(
                     tile("undo-archive-toast", cx, move |t, _, cx| {
@@ -139,12 +178,15 @@ impl Desktop {
                             t.archive_thread(thread.clone(), false, cx);
                         }
                     })
-                    .rounded_full()
-                    .bg(rgb(0xf0f0ef))
-                    .text_color(rgb(0x171717))
-                    .px(px(11.))
-                    .h(px(25.))
-                    .hover(|s| s.bg(rgb(0xffffff)))
+                    .ml(px(4.))
+                    .rounded(px(8.))
+                    .bg(rgb(if light { 0x171717 } else { 0xf0f0ef }))
+                    .text_color(rgb(if light { 0xffffff } else { 0x171717 }))
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .px(px(10.))
+                    .h(px(24.))
+                    .hover(move |s| s.bg(rgb(if light { 0x2a2a2a } else { 0xffffff })))
                     .child(tr("Undo")),
                 )
             })
@@ -152,10 +194,17 @@ impl Desktop {
                 s.child(
                     tile("dismiss-desktop-toast", cx, |t, _, _| t.dismiss_desktop_toast())
                         .size(px(20.))
+                        .flex_shrink_0()
                         .justify_center()
-                        .rounded_full()
-                        .hover(move |s| s.bg(rgba(0xffffff16)))
-                        .child(icon("x", 13., fg)),
+                        .rounded(px(6.))
+                        .hover(move |s| {
+                            s.bg(if light {
+                                rgba(0x00000010)
+                            } else {
+                                rgba(0xffffff16)
+                            })
+                        })
+                        .child(icon("x", 13., c.muted)),
                 )
             })
             .when(busy, |s| {
@@ -169,7 +218,7 @@ impl Desktop {
         Some(
             row()
                 .absolute()
-                .top(px(61. - 9. * (1. - p)))
+                .top(px(58. - 9. * (1. - p)))
                 .opacity(p)
                 .w(px(width))
                 .justify_center()

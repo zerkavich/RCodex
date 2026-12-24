@@ -5,6 +5,162 @@
 
 pub(super) const OVERLAY_SIZE: usize = 32;
 const WORKING_FRAMES: usize = 108;
+const OVERLAY_FADE_STEPS: usize = 9;
+const OVERLAY_FADE_DURATION: std::time::Duration = std::time::Duration::from_millis(160);
+
+fn normalize_overlay_state(state: TaskbarState) -> TaskbarState {
+    match state {
+        TaskbarState::Unread(n) => TaskbarState::Unread(n.clamp(1, 10)),
+        other => other,
+    }
+}
+
+fn overlay_fade_alpha(step: usize) -> f32 {
+    if OVERLAY_FADE_STEPS <= 1 {
+        return 1.0;
+    }
+    (step as f32 + 1.0) / OVERLAY_FADE_STEPS as f32
+}
+
+fn alpha_to_fade_step(alpha: f32) -> Option<usize> {
+    let a = clamp01(alpha);
+    if a <= 0.02 {
+        None
+    } else {
+        let idx = ((a * OVERLAY_FADE_STEPS as f32).ceil() as usize)
+            .saturating_sub(1)
+            .min(OVERLAY_FADE_STEPS - 1);
+        Some(idx)
+    }
+}
+
+pub(super) fn scale_overlay_alpha(rgba: &[u8], alpha: f32) -> Vec<u8> {
+    let a = clamp01(alpha);
+    let mut out = rgba.to_vec();
+    for px in out.as_chunks_mut::<4>().0 {
+        px[3] = (px[3] as f32 * a).round() as u8;
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FadePhase {
+    Steady,
+    FadingIn,
+    FadingOut,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct OverlayTransition {
+    shown: TaskbarState,
+    target: TaskbarState,
+    phase: FadePhase,
+    started: std::time::Instant,
+    from_alpha: f32,
+}
+
+impl OverlayTransition {
+    fn new(now: std::time::Instant) -> Self {
+        Self {
+            shown: TaskbarState::Idle,
+            target: TaskbarState::Idle,
+            phase: FadePhase::Steady,
+            started: now,
+            from_alpha: 0.0,
+        }
+    }
+
+    fn current_alpha(&self, now: std::time::Instant) -> f32 {
+        let t = clamp01(
+            now.saturating_duration_since(self.started).as_secs_f32()
+                / OVERLAY_FADE_DURATION.as_secs_f32(),
+        );
+        match self.phase {
+            FadePhase::Steady => {
+                if self.shown == TaskbarState::Idle {
+                    0.0
+                } else {
+                    1.0
+                }
+            }
+            FadePhase::FadingIn => {
+                let eased = 1.0 - (1.0 - t).powi(3);
+                self.from_alpha + (1.0 - self.from_alpha) * eased
+            }
+            FadePhase::FadingOut => {
+                let eased = t * t;
+                self.from_alpha * (1.0 - eased)
+            }
+        }
+    }
+
+    fn set_target(&mut self, state: TaskbarState, now: std::time::Instant) {
+        let next = normalize_overlay_state(state);
+        if next == self.target {
+            return;
+        }
+        let cur = self.current_alpha(now);
+        self.target = next;
+        if self.shown == TaskbarState::Idle && next != TaskbarState::Idle {
+            self.shown = next;
+            self.from_alpha = 0.0;
+            self.phase = FadePhase::FadingIn;
+            self.started = now;
+        } else if next == self.shown && next != TaskbarState::Idle {
+            self.from_alpha = cur;
+            self.phase = FadePhase::FadingIn;
+            self.started = now;
+        } else if self.shown != TaskbarState::Idle {
+            self.from_alpha = cur;
+            self.phase = FadePhase::FadingOut;
+            self.started = now;
+        } else {
+            self.phase = FadePhase::Steady;
+            self.from_alpha = 0.0;
+        }
+    }
+
+    fn step(&mut self, now: std::time::Instant) -> (TaskbarState, f32, bool) {
+        let t = clamp01(
+            now.saturating_duration_since(self.started).as_secs_f32()
+                / OVERLAY_FADE_DURATION.as_secs_f32(),
+        );
+        match self.phase {
+            FadePhase::Steady => (
+                self.shown,
+                if self.shown == TaskbarState::Idle { 0.0 } else { 1.0 },
+                self.shown == TaskbarState::Working,
+            ),
+            FadePhase::FadingIn => {
+                if t >= 1.0 {
+                    self.phase = FadePhase::Steady;
+                    self.from_alpha = 1.0;
+                    (self.shown, 1.0, self.shown == TaskbarState::Working)
+                } else {
+                    (self.shown, self.current_alpha(now), true)
+                }
+            }
+            FadePhase::FadingOut => {
+                if t >= 1.0 {
+                    if self.target == TaskbarState::Idle {
+                        self.shown = TaskbarState::Idle;
+                        self.phase = FadePhase::Steady;
+                        self.from_alpha = 0.0;
+                        (TaskbarState::Idle, 0.0, false)
+                    } else {
+                        self.shown = self.target;
+                        self.from_alpha = 0.0;
+                        self.phase = FadePhase::FadingIn;
+                        self.started = now;
+                        (self.shown, 0.0, true)
+                    }
+                } else {
+                    (self.shown, self.current_alpha(now), true)
+                }
+            }
+        }
+    }
+}
 
 const OUTLINE_RGB: [u8; 3] = [0x14, 0x14, 0x16];
 const WORKING_RGB: [u8; 3] = [0xD4, 0xD4, 0xD8];
@@ -2787,27 +2943,55 @@ mod platform {
 
     struct OverlayIcons {
         working: [isize; WORKING_FRAMES],
-        badges: [isize; BADGE_STATES.len()],
+        working_fade: [isize; OVERLAY_FADE_STEPS],
+        badges: [[isize; OVERLAY_FADE_STEPS]; BADGE_STATES.len()],
     }
 
     impl OverlayIcons {
         fn new(size: usize) -> Self {
-            let create = |state, frame| {
-                let rgba = render_overlay_rgba(state, frame, size);
-                create_hicon_from_rgba(&rgba, size).unwrap_or(0)
-            };
+            let create = |rgba: &[u8]| create_hicon_from_rgba(rgba, size).unwrap_or(0);
+            let working_base = render_overlay_rgba(TaskbarState::Working, 0, size);
+            let working_fade = std::array::from_fn(|step| {
+                if step + 1 == OVERLAY_FADE_STEPS {
+                    create(&working_base)
+                } else {
+                    let scaled = scale_overlay_alpha(&working_base, overlay_fade_alpha(step));
+                    create(&scaled)
+                }
+            });
+            let badges = BADGE_STATES.map(|state| {
+                if state == TaskbarState::Idle {
+                    [0; OVERLAY_FADE_STEPS]
+                } else {
+                    let base = render_overlay_rgba(state, 0, size);
+                    std::array::from_fn(|step| {
+                        if step + 1 == OVERLAY_FADE_STEPS {
+                            create(&base)
+                        } else {
+                            let scaled = scale_overlay_alpha(&base, overlay_fade_alpha(step));
+                            create(&scaled)
+                        }
+                    })
+                }
+            });
             Self {
-                working: std::array::from_fn(|i| create(TaskbarState::Working, i)),
-                badges: BADGE_STATES.map(|state| {
-                    if state == TaskbarState::Idle { 0 } else { create(state, 0) }
+                working: std::array::from_fn(|i| {
+                    create(&render_overlay_rgba(TaskbarState::Working, i, size))
                 }),
+                working_fade,
+                badges,
             }
         }
     }
 
     impl Drop for OverlayIcons {
         fn drop(&mut self) {
-            for icon in self.working.into_iter().chain(self.badges) {
+            for icon in self
+                .working
+                .into_iter()
+                .chain(self.working_fade)
+                .chain(self.badges.into_iter().flatten())
+            {
                 if icon != 0 {
                     unsafe { DestroyIcon(icon); }
                 }
@@ -2863,50 +3047,75 @@ mod platform {
         let mut icons = None;
         let mut cached_size = 0;
         let mut current: Option<OverlayState> = None;
+        let mut last_applied: Option<(isize, isize)> = None;
         let mut next_frame = Instant::now();
         let mut started = next_frame;
+        let mut transition = OverlayTransition::new(next_frame);
         let mut retry = false;
         loop {
             let Some(state) = *signal.state.lock().unwrap() else { break };
             if cached_size != state.size {
                 icons = Some(OverlayIcons::new(state.size));
                 cached_size = state.size;
+                last_applied = None;
                 // A state change may have arrived during start-up or a DPI change.
                 if *signal.state.lock().unwrap() != Some(state) {
                     continue;
                 }
             }
             let cache = icons.as_ref().unwrap();
+            let now = Instant::now();
             let changed = current != Some(state);
-            let working = state.state == TaskbarState::Working;
             if changed {
-                started = Instant::now();
-                next_frame = started;
                 if let Some(old) = current.filter(|old| old.hwnd != state.hwnd) {
                     unsafe { set_overlay(taskbar, old.hwnd, 0, null()); }
+                    transition = OverlayTransition::new(now);
+                    last_applied = None;
                 }
-            }
-            let now = Instant::now();
-            if changed || ((working || retry) && now >= next_frame) {
-                let (icon, description) = if working {
-                    let frame = (now.duration_since(started).as_nanos() / FRAME_INTERVAL.as_nanos())
-                        as usize % WORKING_FRAMES;
-                    (cache.working[frame], working_description.as_ptr())
-                } else {
-                    let badge = match state.state {
-                        TaskbarState::Unread(n) => TaskbarState::Unread(n.clamp(1, 10)),
-                        other => other,
-                    };
-                    let i = BADGE_STATES.iter().position(|&item| item == badge).unwrap();
-                    (cache.badges[i], if i == 0 { null() } else { descriptions[i].as_ptr() })
-                };
-                let result = unsafe { set_overlay(taskbar, state.hwnd, icon, description) };
-                // Drop missed frames when Explorer is slow instead of sending a burst.
-                retry = result < 0;
-                next_frame = now + if retry { Duration::from_millis(500) } else { FRAME_INTERVAL };
+                if state.state == TaskbarState::Working
+                    && transition.shown != TaskbarState::Working
+                {
+                    started = now;
+                }
+                transition.set_target(state.state, now);
+                next_frame = now;
                 current = Some(state);
             }
-            let timeout = if working || retry {
+            let (shown_state, alpha, animating) = transition.step(now);
+            if changed || ((animating || retry) && now >= next_frame) {
+                let (icon, description) = match shown_state {
+                    TaskbarState::Idle => (0, null()),
+                    TaskbarState::Working => match alpha_to_fade_step(alpha) {
+                        None => (0, null()),
+                        Some(step) if step + 1 == OVERLAY_FADE_STEPS => {
+                            let frame = (now.duration_since(started).as_nanos()
+                                / FRAME_INTERVAL.as_nanos())
+                                as usize
+                                % WORKING_FRAMES;
+                            (cache.working[frame], working_description.as_ptr())
+                        }
+                        Some(step) => (cache.working_fade[step], working_description.as_ptr()),
+                    },
+                    other => match alpha_to_fade_step(alpha) {
+                        None => (0, null()),
+                        Some(step) => {
+                            let badge = normalize_overlay_state(other);
+                            let i = BADGE_STATES.iter().position(|&item| item == badge).unwrap();
+                            (cache.badges[i][step], descriptions[i].as_ptr())
+                        }
+                    },
+                };
+                if last_applied != Some((state.hwnd, icon)) || retry {
+                    let result = unsafe { set_overlay(taskbar, state.hwnd, icon, description) };
+                    // Drop missed frames when Explorer is slow instead of sending a burst.
+                    retry = result < 0;
+                    if !retry {
+                        last_applied = Some((state.hwnd, icon));
+                    }
+                }
+                next_frame = now + if retry { Duration::from_millis(500) } else { FRAME_INTERVAL };
+            }
+            let timeout = if animating || retry {
                 next_frame.saturating_duration_since(Instant::now()).as_micros().div_ceil(1_000) as u32
             } else {
                 u32::MAX
@@ -3434,6 +3643,65 @@ mod tests {
             rgba_to_bgra_topdown(&[200, 100, 50, 128]),
             [25, 50, 100, 128]
         );
+    }
+
+    #[test]
+    fn overlay_transition_fades_all_states_and_handles_switches() {
+        use std::time::{Duration, Instant};
+
+        let t0 = Instant::now();
+        let mut tr = OverlayTransition::new(t0);
+        let (st, a, anim) = tr.step(t0);
+        assert_eq!(st, TaskbarState::Idle);
+        assert_eq!(a, 0.0);
+        assert!(!anim);
+
+        // Idle -> NeedsAttention fades in over OVERLAY_FADE_DURATION.
+        tr.set_target(TaskbarState::NeedsAttention, t0);
+        let (st, a_mid, anim_mid) = tr.step(t0 + Duration::from_millis(80));
+        assert_eq!(st, TaskbarState::NeedsAttention);
+        assert!(a_mid > 0.0 && a_mid < 1.0);
+        assert!(anim_mid);
+        let (st, a_end, anim_end) = tr.step(t0 + OVERLAY_FADE_DURATION);
+        assert_eq!(st, TaskbarState::NeedsAttention);
+        assert_eq!(a_end, 1.0);
+        assert!(!anim_end);
+
+        // NeedsAttention -> Completed fades out first, then fades in Completed.
+        let t1 = t0 + OVERLAY_FADE_DURATION;
+        tr.set_target(TaskbarState::Completed, t1);
+        let (st, a_out, anim_out) = tr.step(t1 + Duration::from_millis(80));
+        assert_eq!(st, TaskbarState::NeedsAttention);
+        assert!(a_out > 0.0 && a_out < 1.0);
+        assert!(anim_out);
+        let t2 = t1 + OVERLAY_FADE_DURATION;
+        let (st, a_flip, anim_flip) = tr.step(t2);
+        assert_eq!(st, TaskbarState::Completed);
+        assert_eq!(a_flip, 0.0);
+        assert!(anim_flip);
+        let (st, a_in, anim_in) = tr.step(t2 + OVERLAY_FADE_DURATION);
+        assert_eq!(st, TaskbarState::Completed);
+        assert_eq!(a_in, 1.0);
+        assert!(!anim_in);
+
+        // Completed -> Idle fades out and parks.
+        let t3 = t2 + OVERLAY_FADE_DURATION;
+        tr.set_target(TaskbarState::Idle, t3);
+        let (st, _, anim_last) = tr.step(t3 + OVERLAY_FADE_DURATION);
+        assert_eq!(st, TaskbarState::Idle);
+        assert!(!anim_last);
+
+        // Working stays animating after fade-in completes.
+        let t4 = t3 + OVERLAY_FADE_DURATION;
+        tr.set_target(TaskbarState::Working, t4);
+        let (st, a_work, anim_work) = tr.step(t4 + OVERLAY_FADE_DURATION);
+        assert_eq!(st, TaskbarState::Working);
+        assert_eq!(a_work, 1.0);
+        assert!(anim_work);
+
+        // Alpha scaling leaves RGB untouched and halves alpha.
+        let scaled = scale_overlay_alpha(&[200, 100, 50, 200], 0.5);
+        assert_eq!(scaled, [200, 100, 50, 100]);
     }
 
     #[test]

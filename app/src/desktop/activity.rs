@@ -523,11 +523,10 @@ impl Desktop {
             let hcb = hkey.clone();
             let h = self.motion.hover_progress(&hkey);
             let row_fg = animation::lerp_rgb(c.muted, hover_text, h);
-            let chev_fg = animation::lerp_rgb(c.muted, c.fg, h);
             let icon_color = if symbol == "mcp-badge" {
-                MCP_ACCENT
+                animation::lerp_rgb(MCP_ACCENT, hover_text, h * 0.25)
             } else {
-                c.muted
+                row_fg
             };
             parent = parent.child(
                 tile(("commands", start_ix), cx, move |t, _, _| {
@@ -539,12 +538,18 @@ impl Desktop {
                 }))
                 .w_full()
                 .h(px(24. * z))
-                .gap(px(6.))
+                .gap(px(8.))
                 .text_color(row_fg)
                 .child(if worker_group {
                     super::agents::worker_icons(self, &items, c)
                 } else {
-                    row().child(icon(symbol, 14., icon_color))
+                    row().child(
+                        svg()
+                            .path(format!("icons/{symbol}.svg"))
+                            .size(px(14.))
+                            .flex_shrink_0()
+                            .text_color(icon_color),
+                    )
                 })
                 .child(label(title).flex_initial())
                 .child(
@@ -555,7 +560,7 @@ impl Desktop {
                         ))
                         .size(px(12.))
                         .flex_shrink_0()
-                        .text_color(chev_fg),
+                        .text_color(row_fg),
                 ),
             );
             if !open && group_progress <= 0.005 {
@@ -700,15 +705,20 @@ impl Desktop {
                 .child(
                     div()
                         .opacity(chev_opacity)
-                        .child(icon(
-                            if open {
-                                "chevron-down"
-                            } else {
-                                "chevron-right"
-                            },
-                            12.,
-                            if h > 0.5 && !open { c.strong() } else { tint },
-                        )),
+                        .child(
+                            svg()
+                                .path(format!(
+                                    "icons/{}.svg",
+                                    if open {
+                                        "chevron-down"
+                                    } else {
+                                        "chevron-right"
+                                    }
+                                ))
+                                .size(px(12.))
+                                .flex_shrink_0()
+                                .text_color(row_fg),
+                        ),
                 ),
             );
             if open || shell_p > 0.005 {

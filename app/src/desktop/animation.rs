@@ -839,15 +839,69 @@ impl Desktop {
         .into_any_element()
     }
 
-    pub(super) fn spinner(&self, _id: usize, color: u32) -> AnyElement {
-        let glyph = icon("loader-circle", 13., color);
+    pub(super) fn spinner(&self, id: usize, color: u32) -> AnyElement {
+        let size = 14.;
+        let paint = move |phase: f32| {
+            canvas(
+                |_, _, _| (),
+                move |bounds, _, w, _| {
+                    let center = bounds.center();
+                    let s = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+                    if s <= 0. {
+                        return;
+                    }
+                    let radius = s * 0.36;
+                    let line_width = (s * 0.115).max(1.25);
+                    let opts = StrokeOptions {
+                        line_width,
+                        line_cap: LineCap::Round,
+                        line_join: LineJoin::Round,
+                        ..Default::default()
+                    };
+                    let pt = |angle: f32| {
+                        center + point(px(angle.cos() * radius), px(angle.sin() * radius))
+                    };
+                    // Full faint track ring (48 segments for smooth anti-aliased circle).
+                    let mut track = gpui::PathBuilder::stroke(px(line_width))
+                        .with_style(gpui::PathStyle::Stroke(opts));
+                    const RING_SEGS: usize = 48;
+                    track.move_to(pt(0.));
+                    for i in 1..=RING_SEGS {
+                        let a = i as f32 * std::f32::consts::TAU / RING_SEGS as f32;
+                        track.line_to(pt(a));
+                    }
+                    if let Ok(path) = track.build() {
+                        w.paint_path(path, rgba((color << 8) | 0x42));
+                    }
+                    // Smooth bright vector arc rotated in screen space (no bitmap rotation aliasing).
+                    let start = phase * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+                    let span = std::f32::consts::TAU * 0.30;
+                    const ARC_SEGS: usize = 24;
+                    let mut arc = gpui::PathBuilder::stroke(px(line_width))
+                        .with_style(gpui::PathStyle::Stroke(opts));
+                    arc.move_to(pt(start));
+                    for i in 1..=ARC_SEGS {
+                        let a = start + span * (i as f32 / ARC_SEGS as f32);
+                        arc.line_to(pt(a));
+                    }
+                    if let Ok(path) = arc.build() {
+                        w.paint_path(path, rgba((color << 8) | 0xff));
+                    }
+                },
+            )
+            .size_full()
+        };
+        let box_view = div().size(px(size)).flex_shrink_0();
         if self.motion.reduced {
-            return glyph.into_any_element();
+            return box_view.child(paint(0.)).into_any_element();
         }
-        glyph
-            .with_timed_transformation(
-                TimedTransformation::rotation(Duration::from_secs(1), Transformation::default())
+        box_view
+            .with_animation(
+                ("vec-spinner", id),
+                Animation::new(Duration::from_secs(1))
+                    .repeat_synced()
                     .with_max_fps(60.),
+                move |v, t| v.child(paint(t)),
             )
             .into_any_element()
     }

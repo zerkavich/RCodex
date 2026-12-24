@@ -391,7 +391,7 @@ impl Desktop {
                     let work_hover = SharedString::from(format!("{}-work-row/{turn}", src.prefix()));
                     let work_hover_cb = work_hover.clone();
                     let work_h = self.motion.hover_progress(&work_hover);
-                    let work_fg = animation::lerp_rgb(c.muted, c.fg, work_h);
+                    let work_fg = animation::lerp_rgb(c.muted, c.strong(), work_h);
                     let tile_id = SharedString::from(motion_key.clone());
                     let raw_toggle = raw_key.clone();
                     let motion_toggle = motion_key.clone();
