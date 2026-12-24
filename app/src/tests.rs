@@ -362,11 +362,11 @@ fn windows_icon_has_all_resolutions_and_transparency() {
             .into_rgba8();
         assert_eq!(image.dimensions(), (n, n));
         assert_eq!(image.get_pixel(0, 0)[3], 0);
-        assert_eq!(image.get_pixel(n / 2, n / 2)[3], 255);
+        assert_eq!(image.get_pixel(n / 2, n / 2)[3], 0);
         assert!(
             image
                 .pixels()
-                .any(|p| p[0] > 190 && p[2] > p[1] && p[1] > 140 && p[3] > 230)
+                .any(|p| p[0] > 230 && p[1] > 170 && p[2] > 195 && p[2] > p[1] && p[3] > 230)
         );
         next += count;
     }

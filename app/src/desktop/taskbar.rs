@@ -1352,8 +1352,8 @@ mod platform {
                 let _ = SetCurrentProcessExplicitAppUserModelID(aumid_w.as_ptr());
             }
             let exe = current_exe_path();
-            let logo = cache_toast_logo("logo.png", include_bytes!(concat!(env!("OUT_DIR"), "/logo.png")));
-            let shortcut_icon = cache_toast_logo("logo.ico", include_bytes!(concat!(env!("OUT_DIR"), "/desktop.ico")));
+            let logo = cache_toast_logo("logo-rcodex.png", include_bytes!(concat!(env!("OUT_DIR"), "/logo.png")));
+            let shortcut_icon = cache_toast_logo("logo-rcodex.ico", include_bytes!(concat!(env!("OUT_DIR"), "/desktop.ico")));
             // 1. Register HKCU\Software\Classes\AppUserModelId\RCodex.Desktop
             unsafe {
                 let sub = wide_z(&format!(

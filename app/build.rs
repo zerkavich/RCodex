@@ -168,30 +168,14 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     build_emblem_masters(&out);
-    let read = |path: &str| {
-        println!("cargo:rerun-if-changed={path}");
-        usvg::Tree::from_data(&fs::read(path).unwrap(), &usvg::Options::default()).unwrap()
-    };
-    let normal = read("assets/codex-rust.svg");
-    let compact = read("assets/codex-rust-small.svg");
-    fs::write(out.join("logo.png"), raster(&normal, 512)).unwrap();
+    println!("cargo:rerun-if-changed=assets/rcodex-logo.png");
+    println!("cargo:rerun-if-changed=assets/codex-rust.ico");
+    fs::copy("assets/rcodex-logo.png", out.join("logo.png")).unwrap();
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    let sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
-    let mut file = vec![0, 0, 1, 0, sizes.len() as u8, 0];
-    let mut body = vec![];
-    for n in sizes {
-        let frame = raster(if n <= 24 { &compact } else { &normal }, n);
-        let offset = 6 + 16 * sizes.len() + body.len();
-        file.extend([n as u8, n as u8, 0, 0, 1, 0, 32, 0]);
-        file.extend((frame.len() as u32).to_le_bytes());
-        file.extend((offset as u32).to_le_bytes());
-        body.extend(frame)
-    }
-    file.extend(body);
     let icon = out.join("desktop.ico");
-    fs::write(&icon, file).unwrap();
+    fs::copy("assets/codex-rust.ico", &icon).unwrap();
     let rc = out.join("desktop.rc");
     let path = icon.to_str().unwrap().replace('\\', "/");
     fs::write(
