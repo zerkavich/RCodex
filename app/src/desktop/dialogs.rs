@@ -665,7 +665,7 @@ impl Desktop {
             Modal::Rename => tr("Переименовать чат"),
             Modal::Profile => tr("Profile"),
             Modal::Downloads => tr("Downloads"),
-            Modal::About => tr("About Codex Rust"),
+            Modal::About => tr("About RCodex"),
             Modal::Project => tr("Выбрать проект"),
             Modal::ProjectEditor => self.project_editor.title(),
             Modal::SectionNew => tr("New section"),
@@ -685,7 +685,7 @@ impl Desktop {
                     tr("Close temporary chat?")
                 }
             }
-            Modal::Close => tr("Close Codex Rust?"),
+            Modal::Close => tr("Close RCodex?"),
             Modal::MessageDetails => tr("Request details"),
             Modal::Sketch => tr("Рисовать"),
         };
@@ -1079,7 +1079,7 @@ impl Desktop {
                         ))
                     });
                     card=card.child(row().gap(px(14.)).child(img(logo.clone()).size(px(60.)).flex_shrink_0())
-                        .child(div().child(concat!("Codex Rust  ·  ",env!("CARGO_PKG_VERSION"))).font_weight(FontWeight::MEDIUM)))
+                        .child(div().child(concat!("RCodex  ·  ",env!("CARGO_PKG_VERSION"))).font_weight(FontWeight::MEDIUM)))
                         .child(div().text_color(rgb(c.subtle)).child(tr("An independent Windows client built with Rust and GPUI. Chat and tools run through the local Codex app server. WebView2 is used for browser tabs.")))
                         .child(label(if self.session.ready{tr("Connected to Codex")}else{tr("Disconnected")}).text_color(rgb(if self.session.ready{c.good}else{c.bad})))
                         .child(pill("open-data",tr("Open data folder"),false,c,cx,|_,_,cx|cx.open_with_system(Path::new(DATA))))

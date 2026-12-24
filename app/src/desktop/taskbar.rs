@@ -189,12 +189,12 @@ pub(super) enum TaskbarState {
 impl TaskbarState {
     pub(super) fn tooltip(self) -> &'static str {
         match self {
-            Self::Idle => "Codex Rust",
-            Self::Working => "Codex Rust — Выполнение…",
-            Self::NeedsAttention => "Codex Rust — Требуется внимание",
-            Self::Failed => "Codex Rust — Ошибка",
-            Self::Completed => "Codex Rust — Готово",
-            Self::Unread(_) => "Codex Rust — Непрочитанные чаты",
+            Self::Idle => "RCodex",
+            Self::Working => "RCodex — Выполнение…",
+            Self::NeedsAttention => "RCodex — Требуется внимание",
+            Self::Failed => "RCodex — Ошибка",
+            Self::Completed => "RCodex — Готово",
+            Self::Unread(_) => "RCodex — Непрочитанные чаты",
         }
     }
 
@@ -520,7 +520,7 @@ mod platform {
         },
     };
 
-    const APP_USER_MODEL_ID: &str = "CodexRust.Desktop";
+    const APP_USER_MODEL_ID: &str = "RCodex.Desktop";
 
     const COINIT_APARTMENTTHREADED: u32 = 0x2;
     const RO_INIT_SINGLETHREADED: u32 = 0;
@@ -1354,7 +1354,7 @@ mod platform {
             let exe = current_exe_path();
             let logo = cache_toast_logo("logo.png", include_bytes!(concat!(env!("OUT_DIR"), "/logo.png")));
             let shortcut_icon = cache_toast_logo("logo.ico", include_bytes!(concat!(env!("OUT_DIR"), "/desktop.ico")));
-            // 1. Register HKCU\Software\Classes\AppUserModelId\CodexRust.Desktop
+            // 1. Register HKCU\Software\Classes\AppUserModelId\RCodex.Desktop
             unsafe {
                 let sub = wide_z(&format!(
                     r"Software\Classes\AppUserModelId\{APP_USER_MODEL_ID}"
@@ -1374,7 +1374,7 @@ mod platform {
                     && hkey != 0
                 {
                     let name_k = wide_z("DisplayName");
-                    let name_v = wide_z("Codex Rust");
+                    let name_v = wide_z("RCodex");
                     let _ = RegSetValueExW(
                         hkey,
                         name_k.as_ptr(),
@@ -1416,7 +1416,11 @@ mod platform {
                     .join("Start Menu")
                     .join("Programs");
                 let _ = std::fs::create_dir_all(&lnk_dir);
-                let lnk_path = lnk_dir.join("Codex Rust.lnk");
+                let old_lnk = lnk_dir.join("Codex Rust.lnk");
+                if old_lnk.exists() {
+                    let _ = std::fs::remove_file(&old_lnk);
+                }
+                let lnk_path = lnk_dir.join("RCodex.lnk");
                 unsafe {
                     let _ = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED);
                     let mut sl: *mut c_void = null_mut();
@@ -1437,7 +1441,7 @@ mod platform {
                                 .map(|p| p.to_string_lossy().into_owned())
                                 .unwrap_or_default(),
                         );
-                        let desc_w = wide_z("Codex Rust");
+                        let desc_w = wide_z("RCodex");
                         let set_desc: SetWideStrFn = std::mem::transmute(*(*obj).vtbl.add(7));
                         let set_wd: SetWideStrFn = std::mem::transmute(*(*obj).vtbl.add(9));
                         let set_icon: SetIconLocFn = std::mem::transmute(*(*obj).vtbl.add(17));
@@ -2777,7 +2781,7 @@ mod platform {
 
     unsafe fn show_tray_menu(owner_hwnd: isize) {
         static CLASS_REG: OnceLock<()> = OnceLock::new();
-        let class_name = wide_z("CodexRustTrayMenu");
+        let class_name = wide_z("RCodexTrayMenu");
         CLASS_REG.get_or_init(|| unsafe {
             let hinst = GetModuleHandleW(null());
             let cursor = LoadCursorW(0, IDC_ARROW as *const u16);
@@ -3201,7 +3205,7 @@ mod platform {
             if self.tray_hwnd != 0 {
                 return true;
             }
-            let class_name = wide_z("CodexRustTrayHost");
+            let class_name = wide_z("RCodexTrayHost");
             unsafe {
                 let hinst = GetModuleHandleW(null());
                 let wc = WndClassW {

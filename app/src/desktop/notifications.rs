@@ -275,7 +275,7 @@ impl Desktop {
                 let raw_title = if !chat.info.title.trim().is_empty() && chat.temporary.is_none() {
                     chat.info.title.trim().to_owned()
                 } else {
-                    "Codex Rust".to_owned()
+                    "RCodex".to_owned()
                 };
                 let (body, state) = match event.kind {
                     Kind::Complete => {

@@ -366,7 +366,7 @@ fn windows_icon_has_all_resolutions_and_transparency() {
         assert!(
             image
                 .pixels()
-                .any(|p| p[0] > 210 && p[1] < 160 && p[3] > 230)
+                .any(|p| p[0] > 190 && p[2] > p[1] && p[1] > 140 && p[3] > 230)
         );
         next += count;
     }

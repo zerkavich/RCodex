@@ -327,7 +327,7 @@ mod win {
         let lower_stem = exe_stem.to_ascii_lowercase();
         if matches!(
             lower_stem.as_str(),
-            "codex" | "codex-rust" | "codex rust" | "textinputhost" | "shellexperiencehost" | "searchhost"
+            "codex" | "rcodex" | "codex-rust" | "codex rust" | "textinputhost" | "shellexperiencehost" | "searchhost"
         ) {
             return 1;
         }

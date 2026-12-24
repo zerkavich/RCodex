@@ -639,7 +639,7 @@ impl Desktop {
                 content = content.child(category(tr("Local connection"), c));
                 action!(
                     "client-info",
-                    "Codex Rust",
+                    "RCodex",
                     format!(
                         "Independent Windows client  ·  v{}",
                         env!("CARGO_PKG_VERSION")

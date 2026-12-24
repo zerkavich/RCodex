@@ -8,11 +8,11 @@ try {
     $arguments=@('build', '--locked')
     if ($Offline) {$arguments+='--offline'}
     $source="$root\build\target\debug\codex-rust.exe"
-    $name='Codex Rust Debug.exe'
+    $name='RCodex Debug.exe'
     if (-not $Development) {
         $arguments+=@('--release','--target-dir',"$root\build\optimized")
         $source="$root\build\optimized\release\codex-rust.exe"
-        $name='Codex Rust.exe'
+        $name='RCodex.exe'
     }
     cargo @arguments
     if ($LASTEXITCODE -ne 0) {throw "Cargo failed. The previous build is untouched."}

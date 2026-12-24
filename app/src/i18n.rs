@@ -369,7 +369,7 @@ const TEXT: &[(&str, &str)] = &[
     ("Горячие клавиши", "Keyboard shortcuts"),
     ("Документация Codex", "Codex documentation"),
     ("Справочник сервера приложений", "App server reference"),
-    ("О Codex Rust", "About Codex Rust"),
+    ("О RCodex", "About RCodex"),
     ("Локально", "Local"),
     ("Скиллы", "Skills"),
     ("Приложения и плагины", "Apps and plugins"),
@@ -1026,7 +1026,7 @@ const TEXT: &[(&str, &str)] = &[
     ("Предпросмотр изображения", "Image preview"),
     ("Закрыть дополнительный чат?", "Close side chat?"),
     ("Закрыть временный чат?", "Close temporary chat?"),
-    ("Закрыть Codex Rust?", "Close Codex Rust?"),
+    ("Закрыть RCodex?", "Close RCodex?"),
     ("Архивировать чат?", "Archive chat?"),
     (
         "Сравнить коммиты с момента расхождения веток по локальной истории Git.",

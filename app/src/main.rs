@@ -27,9 +27,9 @@ use transport::Profile;
 
 fn app_identity(preview: bool) -> (&'static str, &'static str) {
     if cfg!(debug_assertions) && preview {
-        ("CodexRust.Preview", "Codex Rust · QA")
+        ("RCodex.Preview", "RCodex · QA")
     } else {
-        ("CodexRust.Desktop", "Codex Rust")
+        ("RCodex.Desktop", "RCodex")
     }
 }
 
@@ -217,7 +217,7 @@ fn startup_error(err: &str) {
         let _ = MessageBoxW(
             None,
             &HSTRING::from(err),
-            w!("Codex Rust"),
+            w!("RCodex"),
             MB_OK | MB_ICONERROR,
         );
     }

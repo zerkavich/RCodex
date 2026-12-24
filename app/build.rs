@@ -208,11 +208,12 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "Codex Rust - independent desktop client\0"
+            VALUE "FileDescription", "RCodex\0"
             VALUE "FileVersion", "0.2.0\0"
-            VALUE "ProductName", "Codex Rust\0"
+            VALUE "InternalName", "RCodex\0"
+            VALUE "ProductName", "RCodex\0"
             VALUE "ProductVersion", "0.2.0\0"
-            VALUE "OriginalFilename", "Codex Rust.exe\0"
+            VALUE "OriginalFilename", "RCodex.exe\0"
         END
     END
     BLOCK "VarFileInfo"

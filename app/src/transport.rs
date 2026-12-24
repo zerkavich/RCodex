@@ -172,7 +172,7 @@ impl Client {
         };
         client.request("initialize",json!({
             "capabilities":{"experimentalApi":true,"requiredHumanApproval":true},
-            "clientInfo":{"name":"codex_rust_desktop","title":"Codex Rust","version":env!("CARGO_PKG_VERSION")}
+            "clientInfo":{"name":"rcodex_desktop","title":"RCodex","version":env!("CARGO_PKG_VERSION")}
         }));
         (client, feed)
     }

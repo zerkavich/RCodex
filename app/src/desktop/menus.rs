@@ -702,7 +702,7 @@ impl Desktop {
                     "",
                     |t, w, cx| t.open_url("https://developers.openai.com/codex/app-server/", w, cx)
                 );
-                item!("info", tr("О Codex Rust"), "", |t, w, cx| t.show_modal(
+                item!("info", tr("О RCodex"), "", |t, w, cx| t.show_modal(
                     Modal::About,
                     w,
                     cx
@@ -782,7 +782,7 @@ impl Desktop {
                     "Ctrl+Shift+R",
                     |t, w, cx| t.reconnect(w, cx)
                 );
-                item!("info", tr("О Codex Rust"), "", |t, w, cx| t.show_modal(
+                item!("info", tr("О RCodex"), "", |t, w, cx| t.show_modal(
                     Modal::About,
                     w,
                     cx
