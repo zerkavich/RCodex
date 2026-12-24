@@ -674,6 +674,26 @@ impl Desktop {
                         t.reconnect(w, cx)
                     }))
                 })
+                .when(
+                    !self.motion.banner_retained_offline
+                        && (self.chat().last_failed_draft.is_some()
+                            || self.chat().pending_retry.is_some()),
+                    |s| {
+                        s.child(pill(
+                            "retry-turn",
+                            tr("Повторить"),
+                            true,
+                            c,
+                            cx,
+                            |t, w, cx| {
+                                let key = t.session.active.clone();
+                                t.session.retry_last_turn(key);
+                                t.sync_editor(w, cx);
+                                cx.notify();
+                            },
+                        ))
+                    },
+                )
                 .child(button(
                     "dismiss-error",
                     "x",
@@ -681,6 +701,8 @@ impl Desktop {
                     c,
                     cx,
                     |t, _, _| {
+                        let key = t.session.active.clone();
+                        let _ = t.session.cancel_auto_retry(&key);
                         t.session.banner = None;
                         t.session.chat_mut().notice = None
                     },

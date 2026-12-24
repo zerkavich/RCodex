@@ -161,6 +161,8 @@ pub struct Settings {
     pub shortcuts: crate::keymap::Assignments,
     pub remember_window: bool,
     pub minimize_to_tray: bool,
+    pub hotkey_enabled: bool,
+    pub hotkey: String,
     pub remember_last: bool,
     #[serde(default)]
     pub startup_default_applied: bool,
@@ -233,6 +235,8 @@ impl Default for Settings {
             shortcuts: Default::default(),
             remember_window: true,
             minimize_to_tray: true,
+            hotkey_enabled: true,
+            hotkey: "Alt+Shift+C".to_owned(),
             remember_last: true,
             startup_default_applied: true,
             last_thread_id: None,
@@ -1483,6 +1487,10 @@ pub struct Chat {
     pub messages: Vec<Message>,
     pub draft: Draft,
     pub sending: Option<Draft>,
+    pub last_sent_draft: Option<Draft>,
+    pub last_failed_draft: Option<Draft>,
+    pub pending_retry: Option<Instant>,
+    pub auto_retry_count: u8,
     pub loaded: bool,
     pub loading: bool,
     pub history_error: Option<bool>,
@@ -1816,7 +1824,10 @@ impl Chat {
             self.answers.sending.clear();
             self.sending = None;
         } else if let Some(d) = self.sending.take() {
+            self.last_failed_draft = Some(d.clone());
             self.restore_draft(d)
+        } else if let Some(d) = self.last_sent_draft.clone() {
+            self.last_failed_draft = Some(d);
         }
         if self.turn.is_none() {
             self.started = None

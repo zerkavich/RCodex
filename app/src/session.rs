@@ -140,6 +140,7 @@ pub struct Session {
     pub banner: Option<String>,
     pub open_url: Option<String>,
     pub first_page: bool,
+    retry_scheduled: bool,
     index_version: [u64; 2],
     seq: u64,
 }
@@ -226,6 +227,7 @@ impl Session {
             banner: None,
             open_url: None,
             first_page: false,
+            retry_scheduled: false,
             index_version: [0; 2],
             seq: 0,
         };
@@ -748,13 +750,97 @@ impl Session {
             return false;
         }
         let key = self.active.clone();
-        self.submit_impl(key, Some(batch));
+        self.submit_impl(key, Some(batch), false);
         !self.chat().answers.sending.is_empty()
     }
     fn submit_for(&mut self, key: String) {
-        self.submit_impl(key, None)
+        self.submit_impl(key, None, false)
     }
-    fn submit_impl(&mut self, key: String, replies: Option<Vec<replies::Reply>>) {
+    pub fn retry_last_turn(&mut self, key: String) {
+        let Some(chat) = self.chats.get_mut(&key) else {
+            return;
+        };
+        chat.pending_retry = None;
+        chat.auto_retry_count = 0;
+        if chat.draft.empty()
+            && let Some(prev) = chat.last_failed_draft.clone()
+        {
+            chat.draft = prev;
+        }
+        self.submit_impl(key, None, false);
+    }
+    pub fn cancel_auto_retry(&mut self, key: &str) -> bool {
+        if let Some(chat) = self.chats.get_mut(key)
+            && chat.pending_retry.take().is_some()
+        {
+            chat.notice = Some("Автоповтор отменён.".into());
+            true
+        } else {
+            false
+        }
+    }
+    pub fn take_retry_scheduled(&mut self) -> bool {
+        std::mem::take(&mut self.retry_scheduled)
+    }
+    pub fn poll_auto_retries(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        let due: Vec<String> = self
+            .chats
+            .iter()
+            .filter_map(|(k, c)| {
+                c.pending_retry
+                    .filter(|at| now >= *at)
+                    .map(|_| k.clone())
+            })
+            .collect();
+        let mut fired = false;
+        for key in due {
+            if let Some(chat) = self.chats.get_mut(&key) {
+                chat.pending_retry = None;
+                if chat.busy() {
+                    continue;
+                }
+                if chat.draft.empty()
+                    && let Some(prev) = chat.last_failed_draft.clone()
+                {
+                    chat.draft = prev;
+                }
+                if !chat.draft.empty() {
+                    self.submit_impl(key, None, true);
+                    fired = true;
+                }
+            }
+        }
+        fired
+    }
+    fn record_turn_failure(&mut self, key: String, err: String, rpc_fail: bool) {
+        if let Some(c) = self.chats.get_mut(&key) {
+            if rpc_fail {
+                c.fail(err.clone());
+            } else {
+                if c.last_failed_draft.is_none() {
+                    c.last_failed_draft = c.last_sent_draft.clone();
+                }
+                c.notice = Some(err.clone());
+            }
+            if c.last_failed_draft.is_some() && alerts::can_auto_retry(&err, c.auto_retry_count) {
+                c.auto_retry_count += 1;
+                c.pending_retry = Some(std::time::Instant::now() + alerts::AUTO_RETRY_DELAY);
+                c.notice = Some(format!(
+                    "{err} — автоповтор через 2.5 с… (Esc для отмены)"
+                ));
+                self.retry_scheduled = true;
+            } else {
+                c.pending_retry = None;
+            }
+        }
+    }
+    fn submit_impl(
+        &mut self,
+        key: String,
+        replies: Option<Vec<replies::Reply>>,
+        is_auto_retry: bool,
+    ) {
         if !self.ready {
             self.banner = Some("Still connecting to Codex.".into());
             return;
@@ -804,6 +890,11 @@ impl Session {
         }
         chat.suggestion.dismiss();
         chat.notice = None;
+        chat.pending_retry = None;
+        if !is_auto_retry && replies.is_none() {
+            chat.auto_retry_count = 0;
+            chat.last_failed_draft = None;
+        }
         chat.auto_scroll = true;
         chat.timeline_revision += 1;
         let draft = if let Some(batch) = replies {
@@ -815,7 +906,9 @@ impl Session {
             }
         } else {
             chat.draft_version += 1;
-            std::mem::take(&mut chat.draft)
+            let taken = std::mem::take(&mut chat.draft);
+            chat.last_sent_draft = Some(taken.clone());
+            taken
         };
         let input = draft.input();
         chat.sending = Some(draft);
@@ -1169,9 +1262,7 @@ impl Session {
                 | Request::Send(k)
                 | Request::Steer(k)
                 | Request::PreparePlan(k) => {
-                    if let Some(chat) = self.chats.get_mut(&k) {
-                        chat.fail(err)
-                    }
+                    self.record_turn_failure(k, err, true);
                 }
                 Request::Archive(_, archive, _) => {
                     self.archive_outcomes.push_back(ArchiveOutcome::Failed(archive));
@@ -1892,8 +1983,21 @@ impl Session {
                 if key != self.active {
                     c.unread = true
                 }
+                let has_queue = !c.queue.rows.is_empty() || c.queue.incoming.is_some();
                 match turn_status {
-                    "failed" => c.notice = Some(s(&p["turn"]["error"], "message").into()),
+                    "failed" => {
+                        let msg = s(&p["turn"]["error"], "message").to_owned();
+                        let key_owned = key.to_owned();
+                        self.record_turn_failure(key_owned, msg, false);
+                    }
+                    "completed" => {
+                        if let Some(c) = self.chats.get_mut(key) {
+                            c.last_sent_draft = None;
+                            c.last_failed_draft = None;
+                            c.pending_retry = None;
+                            c.auto_retry_count = 0;
+                        }
+                    }
                     "interrupted" if !has_final_answer && (was_cancelled || controlled) => {
                         c.push(Message::new(
                             &format!("interrupted-{id}"),
@@ -1903,7 +2007,7 @@ impl Session {
                     }
                     _ => {}
                 }
-                if !c.queue.rows.is_empty() || c.queue.incoming.is_some() {
+                if has_queue {
                     self.load_queue(key)
                 } else if suggest {
                     self.suggest(key, id)

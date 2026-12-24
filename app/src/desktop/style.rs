@@ -860,6 +860,8 @@ impl Desktop {
                 self.web_zoom = false
             } else if self.address.focus_handle(cx).is_focused(w) {
                 self.focus_editor(w, cx)
+            } else if self.session.cancel_auto_retry(&self.session.active.clone()) {
+                cx.notify();
             } else if self.chat().busy() {
                 self.session.stop(self.session.active.clone())
             } else if self.panel.is_some() {

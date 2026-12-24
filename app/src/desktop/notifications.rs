@@ -460,6 +460,31 @@ impl Desktop {
                 self.alerts.taskbar.restore_window(hwnd);
                 cx.notify();
             }
+            TrayCommand::Activate(folder) => {
+                self.alerts.taskbar.restore_window(hwnd);
+                self.motion.drawer_open = false;
+                if let Some(dir) = folder.filter(|p| Path::new(p).is_dir()) {
+                    self.new_chat(dir, w, cx);
+                } else {
+                    self.focus_editor(w, cx);
+                }
+                cx.activate(true);
+                cx.notify();
+            }
+            TrayCommand::ToggleHotkey => {
+                if self.alerts.taskbar.is_window_focused(hwnd) {
+                    if self.prefs().minimize_to_tray {
+                        self.hide_window_to_tray(w, cx);
+                    } else {
+                        w.minimize_window();
+                    }
+                } else {
+                    self.alerts.taskbar.restore_window(hwnd);
+                    self.focus_editor(w, cx);
+                    cx.activate(true);
+                }
+                cx.notify();
+            }
             TrayCommand::OpenChat(key) => {
                 self.alerts.taskbar.restore_window(hwnd);
                 self.motion.drawer_open = false;
@@ -548,8 +573,24 @@ impl Desktop {
         let menu_state = self.tray_menu_state();
         let state = self.taskbar_state(foreground, self.alerts.unread.len());
         let tray_enabled = self.prefs().minimize_to_tray;
+        let hotkey_enabled = self.prefs().hotkey_enabled;
+        let hotkey = self.prefs().hotkey.clone();
+        let launch_opts = taskbar::take_launch_options();
+        let start_minimized = launch_opts.as_ref().is_some_and(|(m, _)| *m);
+        let launch_folder = launch_opts.and_then(|(_, f)| f);
         self.alerts.taskbar.set_menu_state(menu_state);
-        self.alerts.taskbar.sync(hwnd, state, tray_enabled);
+        self.alerts
+            .taskbar
+            .sync(hwnd, state, tray_enabled || start_minimized);
+        self.alerts.taskbar.sync_hotkey(hotkey_enabled, &hotkey);
+        if start_minimized {
+            self.alerts.taskbar.hide_to_tray(hwnd);
+            self.alerts.foreground_chat = None;
+            self.alerts.pause();
+        }
+        if let Some(dir) = launch_folder.filter(|p| Path::new(p).is_dir()) {
+            self.new_chat(dir, w, cx);
+        }
         for cmd in self.alerts.taskbar.drain_commands() {
             self.handle_tray_command(cmd, w, cx);
         }
@@ -854,6 +895,83 @@ impl Desktop {
                 },
             )),
         );
+        let hotkey_label = self.prefs().hotkey.clone();
+        out = out.child(
+            record(
+                "Глобальный хоткей вызова",
+                "Показывает или скрывает RCodex поверх всех окон с фокусом в поле ввода.",
+                c,
+            )
+            .child(pill(
+                "global-hotkey-preset",
+                &hotkey_label,
+                self.prefs().hotkey_enabled,
+                c,
+                cx,
+                |t, w, cx| {
+                    let next = taskbar::next_hotkey_preset(&t.prefs().hotkey);
+                    t.session.prefs.hotkey = next.to_owned();
+                    t.session.save();
+                    t.sync_taskbar_and_tray(w, cx);
+                    cx.notify();
+                },
+            ))
+            .child(toggle(
+                "global-hotkey-enabled",
+                self.prefs().hotkey_enabled,
+                c,
+                cx,
+                |t, w, cx| {
+                    t.session.prefs.hotkey_enabled = !t.prefs().hotkey_enabled;
+                    t.session.save();
+                    t.sync_taskbar_and_tray(w, cx);
+                    cx.notify();
+                },
+            )),
+        );
+        let autostart_on = taskbar::is_autostart_enabled();
+        let explorer_on = taskbar::is_explorer_menu_enabled();
+        out = out
+            .child(
+                record(
+                    "Автозапуск с Windows (в трей)",
+                    "Запускать RCodex с флагом --minimized при входе в систему (HKCU).",
+                    c,
+                )
+                .child(toggle(
+                    "autostart-enabled",
+                    autostart_on,
+                    c,
+                    cx,
+                    |t, _, cx| {
+                        let next = !taskbar::is_autostart_enabled();
+                        if let Err(err) = taskbar::set_autostart_enabled(next) {
+                            t.session.banner = Some(err);
+                        }
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                record(
+                    "Пункт «Открыть в RCodex» в Проводнике",
+                    "Добавить команду в контекстное меню папок и фона Проводника (HKCU).",
+                    c,
+                )
+                .child(toggle(
+                    "explorer-menu-enabled",
+                    explorer_on,
+                    c,
+                    cx,
+                    |t, _, cx| {
+                        let next = !taskbar::is_explorer_menu_enabled();
+                        if let Err(err) = taskbar::set_explorer_menu_enabled(next) {
+                            t.session.banner = Some(err);
+                        }
+                        cx.notify();
+                    },
+                )),
+            );
         out = out.child(category("Sound", c));
         switch!(
             "notify-sound",

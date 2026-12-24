@@ -1,6 +1,47 @@
 use super::{Chat, Value};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, time::Duration};
+
+pub const AUTO_RETRY_DELAY: Duration = Duration::from_millis(2500);
+pub const MAX_AUTO_RETRIES: u8 = 1;
+
+fn contains_status_code(lower: &str, code: &str) -> bool {
+    let bytes = lower.as_bytes();
+    let needle = code.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = lower[start..].find(code) {
+        let abs = start + pos;
+        let end = abs + needle.len();
+        let before_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
+        let after_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
+/// Detects transient proxy/upstream errors eligible for one soft automatic retry.
+pub fn is_transient_proxy_error(msg: &str) -> bool {
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("session_initialization_in_progress")
+        || lower.contains("bad gateway")
+        || lower.contains("service unavailable")
+        || lower.contains("gateway timeout")
+        || lower.contains("too many requests")
+        || lower.contains("rate limit")
+    {
+        return true;
+    }
+    ["409", "429", "502", "503", "504"]
+        .iter()
+        .any(|code| contains_status_code(&lower, code))
+}
+
+pub fn can_auto_retry(msg: &str, attempts_done: u8) -> bool {
+    attempts_done < MAX_AUTO_RETRIES && is_transient_proxy_error(msg)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub enum When {
@@ -148,5 +189,22 @@ mod tests {
         assert!(!Kind::Failed.enabled(&p, false) && Kind::Question.enabled(&p, false));
         p.questions = false;
         assert!(!Kind::Question.enabled(&p, true) && Kind::Approval.enabled(&p, true));
+    }
+
+    #[test]
+    fn transient_proxy_error_detector_and_retry_limit() {
+        assert!(is_transient_proxy_error("HTTP 409 Conflict: session_initialization_in_progress"));
+        assert!(is_transient_proxy_error("502 Bad Gateway"));
+        assert!(is_transient_proxy_error("upstream returned 503 Service Unavailable"));
+        assert!(is_transient_proxy_error("504 Gateway Timeout"));
+        assert!(is_transient_proxy_error("429 Too Many Requests"));
+        assert!(is_transient_proxy_error("session_initialization_in_progress"));
+        assert!(!is_transient_proxy_error("401 Unauthorized"));
+        assert!(!is_transient_proxy_error("Invalid prompt near line 1409"));
+        assert!(!is_transient_proxy_error("token count 5020 exceeded"));
+
+        assert!(can_auto_retry("503 Service Unavailable", 0));
+        assert!(!can_auto_retry("503 Service Unavailable", 1));
+        assert!(!can_auto_retry("401 Unauthorized", 0));
     }
 }

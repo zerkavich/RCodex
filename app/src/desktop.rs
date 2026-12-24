@@ -82,7 +82,7 @@ mod sources;
 mod worktree_ui;
 mod startup;
 mod style;
-mod taskbar;
+pub(crate) mod taskbar;
 mod terminal_tools;
 mod terminals;
 #[cfg(debug_assertions)]
@@ -995,6 +995,21 @@ impl Desktop {
                         }
                         for v in batch {
                             this.session.event(v)
+                        }
+                        if this.session.take_retry_scheduled() {
+                            cx.spawn_in(window, async move |weak, ctx| {
+                                ctx.background_executor()
+                                    .timer(crate::model::alerts::AUTO_RETRY_DELAY
+                                        + Duration::from_millis(60))
+                                    .await;
+                                let _ = weak.update_in(ctx, |t, w, cx| {
+                                    if t.session.poll_auto_retries() {
+                                        t.sync_editor(w, cx);
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .detach();
                         }
                         if (!had_account || this.session.account_epoch != identity)
                             && this.session.account_loaded

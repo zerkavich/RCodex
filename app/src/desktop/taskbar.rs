@@ -224,10 +224,98 @@ pub(super) fn should_hide_to_tray_on_minimize(_minimize_to_tray: bool) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum TrayCommand {
     Open,
+    Activate(Option<String>),
+    ToggleHotkey,
     OpenChat(String),
     Reply(String, String),
     NewChat,
     Exit,
+}
+
+pub(super) const SINGLE_INSTANCE_MUTEX: &str = r"Local\RCodex.SingleInstance";
+pub(super) const AUTOSTART_RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+pub(super) const AUTOSTART_VALUE_NAME: &str = "RCodex";
+pub(super) const EXPLORER_DIR_KEY: &str = r"Software\Classes\Directory\shell\RCodex";
+pub(super) const EXPLORER_BG_KEY: &str = r"Software\Classes\Directory\Background\shell\RCodex";
+pub(super) const HOTKEY_PRESETS: &[&str] = &[
+    "Alt+Shift+C",
+    "Ctrl+Shift+Space",
+    "Ctrl+Alt+C",
+    "Alt+Space",
+];
+
+pub(super) fn autostart_command(exe_path: &str) -> String {
+    format!("\"{exe_path}\" --minimized")
+}
+
+pub(super) fn explorer_menu_command(exe_path: &str) -> String {
+    format!("\"{exe_path}\" \"%V\"")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GlobalHotkey {
+    pub modifiers: u32,
+    pub vk: u32,
+}
+
+pub(super) fn parse_global_hotkey(spec: &str) -> Option<GlobalHotkey> {
+    const MOD_ALT: u32 = 0x0001;
+    const MOD_CONTROL: u32 = 0x0002;
+    const MOD_SHIFT: u32 = 0x0004;
+    const MOD_WIN: u32 = 0x0008;
+
+    let mut modifiers = 0u32;
+    let mut vk = None;
+    for raw in spec.split('+') {
+        let part = raw.trim();
+        if part.is_empty() {
+            return None;
+        }
+        let upper = part.to_ascii_uppercase();
+        match upper.as_str() {
+            "CTRL" | "CONTROL" => modifiers |= MOD_CONTROL,
+            "ALT" => modifiers |= MOD_ALT,
+            "SHIFT" => modifiers |= MOD_SHIFT,
+            "WIN" | "META" | "SUPER" => modifiers |= MOD_WIN,
+            "SPACE" => {
+                if vk.replace(0x20).is_some() {
+                    return None;
+                }
+            }
+            s if s.len() == 1 => {
+                let b = s.as_bytes()[0];
+                if b.is_ascii_alphanumeric() {
+                    if vk.replace(b as u32).is_some() {
+                        return None;
+                    }
+                } else {
+                    return None;
+                }
+            }
+            s if s.starts_with('F') => {
+                let n: u32 = s[1..].parse().ok()?;
+                if !(1..=12).contains(&n) || vk.replace(0x6F + n).is_some() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    let vk = vk?;
+    if modifiers == 0 {
+        return None;
+    }
+    Some(GlobalHotkey { modifiers, vk })
+}
+
+pub(super) fn next_hotkey_preset(current: &str) -> &'static str {
+    let idx = HOTKEY_PRESETS
+        .iter()
+        .position(|p| p.eq_ignore_ascii_case(current.trim()));
+    match idx {
+        Some(i) => HOTKEY_PRESETS[(i + 1) % HOTKEY_PRESETS.len()],
+        None => HOTKEY_PRESETS[0],
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -547,6 +635,13 @@ mod platform {
     const WM_MOUSELEAVE: u32 = 0x02A3;
     const WM_APP: u32 = 0x8000;
     const WM_TRAY: u32 = WM_APP + 42;
+    const WM_COPYDATA: u32 = 0x004A;
+    const WM_HOTKEY: u32 = 0x0312;
+    const COPYDATA_ACTIVATE: usize = 0x5243_4F44;
+    const HOTKEY_ID: i32 = 1;
+    const MOD_NOREPEAT: u32 = 0x4000;
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    const KEY_READ: u32 = 0x20019;
     const NIN_BALLOONHIDE: usize = 0x0403;
     const NIN_BALLOONTIMEOUT: usize = 0x0404;
     const NIN_BALLOONUSERCLICK: usize = 0x0405;
@@ -1060,6 +1155,23 @@ mod platform {
             lp_data: *const u8,
             cb_data: u32,
         ) -> i32;
+        fn RegOpenKeyExW(
+            h_key: isize,
+            lp_sub_key: *const u16,
+            ul_options: u32,
+            sam_desired: u32,
+            phk_result: *mut isize,
+        ) -> i32;
+        fn RegQueryValueExW(
+            h_key: isize,
+            lp_value_name: *const u16,
+            lp_reserved: *const u32,
+            lp_type: *mut u32,
+            lp_data: *mut u8,
+            lpcb_data: *mut u32,
+        ) -> i32;
+        fn RegDeleteValueW(h_key: isize, lp_value_name: *const u16) -> i32;
+        fn RegDeleteTreeW(h_key: isize, lp_sub_key: *const u16) -> i32;
         fn RegCloseKey(h_key: isize) -> i32;
     }
 
@@ -1200,6 +1312,18 @@ mod platform {
         fn DefWindowProcW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
         fn GetCursorPos(lp_point: *mut Point) -> i32;
         fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn GetForegroundWindow() -> isize;
+        fn AllowSetForegroundWindow(dw_process_id: u32) -> i32;
+        fn FindWindowExW(
+            hwnd_parent: isize,
+            hwnd_child_after: isize,
+            lpsz_class: *const u16,
+            lpsz_window: *const u16,
+        ) -> isize;
+        fn SendMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize;
+        fn GetWindowThreadProcessId(hwnd: isize, lpdw_process_id: *mut u32) -> u32;
+        fn RegisterHotKey(hwnd: isize, id: i32, fs_modifiers: u32, vk: u32) -> i32;
+        fn UnregisterHotKey(hwnd: isize, id: i32) -> i32;
         fn ShowWindow(hwnd: isize, n_cmd_show: i32) -> i32;
         fn IsIconic(hwnd: isize) -> i32;
     }
@@ -1220,6 +1344,8 @@ mod platform {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn CreateEventW(attrs: *const c_void, manual: i32, initial: i32, name: *const u16) -> isize;
+        fn CreateMutexW(attrs: *const c_void, initial_owner: i32, name: *const u16) -> isize;
+        fn GetLastError() -> u32;
         fn SetEvent(event: isize) -> i32;
         fn CloseHandle(handle: isize) -> i32;
         fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
@@ -2866,12 +2992,223 @@ mod platform {
         }
     }
 
+    #[repr(C)]
+    struct CopyDataStruct {
+        dw_data: usize,
+        cb_data: u32,
+        lp_data: *const c_void,
+    }
+
+    pub(crate) struct SingleInstanceGuard(isize);
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            if self.0 != 0 {
+                unsafe {
+                    let _ = CloseHandle(self.0);
+                }
+                self.0 = 0;
+            }
+        }
+    }
+
+    pub(crate) fn acquire_single_instance(folder: Option<&str>) -> Option<SingleInstanceGuard> {
+        let name = wide_z(SINGLE_INSTANCE_MUTEX);
+        let handle = unsafe { CreateMutexW(null(), 0, name.as_ptr()) };
+        if handle == 0 {
+            return Some(SingleInstanceGuard(0));
+        }
+        let already = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        if !already {
+            return Some(SingleInstanceGuard(handle));
+        }
+        unsafe {
+            let class_name = wide_z("RCodexTrayHost");
+            let hwnd = FindWindowExW(HWND_MESSAGE, 0, class_name.as_ptr(), null());
+            if hwnd != 0 {
+                let mut pid = 0u32;
+                let _ = GetWindowThreadProcessId(hwnd, &mut pid);
+                if pid != 0 {
+                    let _ = AllowSetForegroundWindow(pid);
+                }
+                let payload: Vec<u16> = folder
+                    .map(|f| f.encode_utf16().collect())
+                    .unwrap_or_default();
+                let cds = CopyDataStruct {
+                    dw_data: COPYDATA_ACTIVATE,
+                    cb_data: (payload.len() * size_of::<u16>()) as u32,
+                    lp_data: if payload.is_empty() {
+                        null()
+                    } else {
+                        payload.as_ptr() as *const c_void
+                    },
+                };
+                let _ = SendMessageW(
+                    hwnd,
+                    WM_COPYDATA,
+                    0,
+                    &cds as *const CopyDataStruct as isize,
+                );
+            }
+            let _ = CloseHandle(handle);
+        }
+        None
+    }
+
+    fn reg_set_sz(subkey: &str, name: Option<&str>, value: &str) -> Result<(), String> {
+        let subkey_w = wide_z(subkey);
+        let name_w = name.map(wide_z);
+        let val_w = wide_z(value);
+        let mut hkey = 0isize;
+        let status = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                subkey_w.as_ptr(),
+                0,
+                null(),
+                0,
+                KEY_WRITE,
+                null(),
+                &mut hkey,
+                null_mut(),
+            )
+        };
+        if status != 0 {
+            return Err(format!("RegCreateKeyExW failed ({status})"));
+        }
+        let res = unsafe {
+            RegSetValueExW(
+                hkey,
+                name_w.as_ref().map_or(null(), |v| v.as_ptr()),
+                0,
+                REG_SZ,
+                val_w.as_ptr() as *const u8,
+                (val_w.len() * size_of::<u16>()) as u32,
+            )
+        };
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        if res != 0 {
+            Err(format!("RegSetValueExW failed ({res})"))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn reg_value_exists(subkey: &str, name: Option<&str>) -> bool {
+        let subkey_w = wide_z(subkey);
+        let name_w = name.map(wide_z);
+        let mut hkey = 0isize;
+        let status = unsafe {
+            RegOpenKeyExW(HKEY_CURRENT_USER, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey)
+        };
+        if status != 0 {
+            return false;
+        }
+        let mut size = 0u32;
+        let mut ty = 0u32;
+        let res = unsafe {
+            RegQueryValueExW(
+                hkey,
+                name_w.as_ref().map_or(null(), |v| v.as_ptr()),
+                null(),
+                &mut ty,
+                null_mut(),
+                &mut size,
+            )
+        };
+        unsafe {
+            let _ = RegCloseKey(hkey);
+        }
+        res == 0 && ty == REG_SZ && size > 0
+    }
+
+    pub(crate) fn is_autostart_enabled() -> bool {
+        reg_value_exists(AUTOSTART_RUN_KEY, Some(AUTOSTART_VALUE_NAME))
+    }
+
+    pub(crate) fn set_autostart_enabled(enabled: bool) -> Result<(), String> {
+        if enabled {
+            let exe = current_exe_path()
+                .ok_or_else(|| "Не удалось определить путь к RCodex.exe".to_owned())?
+                .to_string_lossy()
+                .into_owned();
+            reg_set_sz(AUTOSTART_RUN_KEY, Some(AUTOSTART_VALUE_NAME), &autostart_command(&exe))
+        } else {
+            let subkey_w = wide_z(AUTOSTART_RUN_KEY);
+            let name_w = wide_z(AUTOSTART_VALUE_NAME);
+            let mut hkey = 0isize;
+            let status = unsafe {
+                RegOpenKeyExW(HKEY_CURRENT_USER, subkey_w.as_ptr(), 0, KEY_WRITE, &mut hkey)
+            };
+            if status != 0 {
+                return Ok(());
+            }
+            let _ = unsafe { RegDeleteValueW(hkey, name_w.as_ptr()) };
+            unsafe {
+                let _ = RegCloseKey(hkey);
+            }
+            Ok(())
+        }
+    }
+
+    pub(crate) fn is_explorer_menu_enabled() -> bool {
+        reg_value_exists(EXPLORER_DIR_KEY, None)
+    }
+
+    pub(crate) fn set_explorer_menu_enabled(enabled: bool) -> Result<(), String> {
+        if enabled {
+            let exe = current_exe_path()
+                .ok_or_else(|| "Не удалось определить путь к RCodex.exe".to_owned())?
+                .to_string_lossy()
+                .into_owned();
+            let cmd = explorer_menu_command(&exe);
+            for base in [EXPLORER_DIR_KEY, EXPLORER_BG_KEY] {
+                reg_set_sz(base, None, "Открыть в RCodex")?;
+                reg_set_sz(base, Some("Icon"), &exe)?;
+                reg_set_sz(&format!(r"{base}\command"), None, &cmd)?;
+            }
+            Ok(())
+        } else {
+            for base in [EXPLORER_DIR_KEY, EXPLORER_BG_KEY] {
+                let subkey_w = wide_z(base);
+                let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, subkey_w.as_ptr()) };
+            }
+            Ok(())
+        }
+    }
+
     unsafe extern "system" fn tray_wnd_proc(
         hwnd: isize,
         msg: u32,
         wparam: usize,
         lparam: isize,
     ) -> isize {
+        if msg == WM_COPYDATA && lparam != 0 {
+            let cds = unsafe { &*(lparam as *const CopyDataStruct) };
+            if cds.dw_data == COPYDATA_ACTIVATE {
+                let folder = if !cds.lp_data.is_null() && cds.cb_data >= 2 {
+                    let count = (cds.cb_data as usize) / size_of::<u16>();
+                    let slice = unsafe {
+                        std::slice::from_raw_parts(cds.lp_data as *const u16, count)
+                    };
+                    let decoded = String::from_utf16_lossy(slice)
+                        .trim_end_matches('\0')
+                        .trim()
+                        .to_owned();
+                    (!decoded.is_empty()).then_some(decoded)
+                } else {
+                    None
+                };
+                push_tray_cmd(TrayCommand::Activate(folder));
+                return 1;
+            }
+        }
+        if msg == WM_HOTKEY && wparam == HOTKEY_ID as usize {
+            push_tray_cmd(TrayCommand::ToggleHotkey);
+            return 0;
+        }
         if msg == WM_TRAY {
             let event = (lparam & 0xffff) as usize;
             if event == WM_LBUTTONUP || event == WM_LBUTTONDBLCLK {
@@ -3149,6 +3486,7 @@ mod platform {
         tray_added: bool,
         tray_state: TaskbarState,
         hidden_to_tray: bool,
+        registered_hotkey: Option<String>,
     }
 
     impl Default for WinTaskbar {
@@ -3161,6 +3499,7 @@ mod platform {
                 tray_added: false,
                 tray_state: TaskbarState::Idle,
                 hidden_to_tray: false,
+                registered_hotkey: None,
             }
         }
     }
@@ -3272,6 +3611,7 @@ mod platform {
         }
 
         pub(super) fn sync_tray(&mut self, main_hwnd: isize, enabled: bool, state: TaskbarState) {
+            let _ = self.ensure_tray_window();
             if !enabled {
                 if self.hidden_to_tray {
                     self.restore_window(main_hwnd);
@@ -3322,6 +3662,43 @@ mod platform {
                 let _ = SetForegroundWindow(main_hwnd);
             }
             self.hidden_to_tray = false;
+        }
+
+        pub(super) fn is_window_focused(&self, main_hwnd: isize) -> bool {
+            !self.hidden_to_tray
+                && unsafe { IsIconic(main_hwnd) == 0 && GetForegroundWindow() == main_hwnd }
+        }
+
+        pub(super) fn unregister_hotkey(&mut self) {
+            if self.registered_hotkey.take().is_some() && self.tray_hwnd != 0 {
+                unsafe {
+                    let _ = UnregisterHotKey(self.tray_hwnd, HOTKEY_ID);
+                }
+            }
+        }
+
+        pub(super) fn sync_hotkey(&mut self, enabled: bool, spec: &str) {
+            if !enabled {
+                self.unregister_hotkey();
+                return;
+            }
+            let normalized = spec.trim();
+            if self.registered_hotkey.as_deref() == Some(normalized) {
+                return;
+            }
+            self.unregister_hotkey();
+            let Some(hk) = parse_global_hotkey(normalized) else {
+                return;
+            };
+            if !self.ensure_tray_window() {
+                return;
+            }
+            let ok = unsafe {
+                RegisterHotKey(self.tray_hwnd, HOTKEY_ID, hk.modifiers | MOD_NOREPEAT, hk.vk) != 0
+            };
+            if ok {
+                self.registered_hotkey = Some(normalized.to_owned());
+            }
         }
 
         pub(super) fn dismiss_completion(&mut self, key: &str) {
@@ -3409,6 +3786,7 @@ mod platform {
                 // The worker releases the cached HICONs before exiting.
                 let _ = worker.join();
             }
+            self.unregister_hotkey();
             self.remove_tray();
             unsafe {
                 if self.tray_hwnd != 0 {
@@ -3499,6 +3877,8 @@ mod platform {
         pub(super) fn sync_tray(&mut self, _: isize, _: bool, _: TaskbarState) {}
         pub(super) fn hide_to_tray(&mut self, _: isize) {}
         pub(super) fn restore_window(&mut self, _: isize) {}
+        pub(super) fn is_window_focused(&self, _: isize) -> bool { false }
+        pub(super) fn sync_hotkey(&mut self, _: bool, _: &str) {}
         pub(super) fn show_toast(&mut self, _: &str, _: &str, _: Option<String>, _: TaskbarState) {}
         pub(super) fn dismiss_completion(&mut self, _: &str) {}
         pub(super) fn remove_tray(&mut self) {}
@@ -3555,6 +3935,14 @@ impl Controller {
         self.inner.restore_window(hwnd);
     }
 
+    pub(super) fn is_window_focused(&self, hwnd: isize) -> bool {
+        self.inner.is_window_focused(hwnd)
+    }
+
+    pub(super) fn sync_hotkey(&mut self, enabled: bool, spec: &str) {
+        self.inner.sync_hotkey(enabled, spec);
+    }
+
     pub(super) fn remove_tray(&mut self) {
         self.inner.remove_tray();
     }
@@ -3562,6 +3950,43 @@ impl Controller {
     pub(super) fn drain_commands(&self) -> Vec<TrayCommand> {
         platform::drain_tray_cmds()
     }
+}
+
+#[cfg(windows)]
+pub(crate) use platform::{
+    acquire_single_instance, is_autostart_enabled, is_explorer_menu_enabled,
+    set_autostart_enabled, set_explorer_menu_enabled,
+};
+
+#[cfg(not(windows))]
+pub(crate) struct SingleInstanceGuard;
+#[cfg(not(windows))]
+pub(crate) fn acquire_single_instance(_: Option<&str>) -> Option<SingleInstanceGuard> {
+    Some(SingleInstanceGuard)
+}
+#[cfg(not(windows))]
+pub(super) fn is_autostart_enabled() -> bool { false }
+#[cfg(not(windows))]
+pub(super) fn set_autostart_enabled(_: bool) -> Result<(), String> { Ok(()) }
+#[cfg(not(windows))]
+pub(super) fn is_explorer_menu_enabled() -> bool { false }
+#[cfg(not(windows))]
+pub(super) fn set_explorer_menu_enabled(_: bool) -> Result<(), String> { Ok(()) }
+
+fn launch_options_slot() -> &'static std::sync::Mutex<Option<(bool, Option<String>)>> {
+    static SLOT: std::sync::OnceLock<std::sync::Mutex<Option<(bool, Option<String>)>>> =
+        std::sync::OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+pub(crate) fn set_launch_options(minimized: bool, folder: Option<String>) {
+    if let Ok(mut slot) = launch_options_slot().lock() {
+        *slot = Some((minimized, folder));
+    }
+}
+
+pub(super) fn take_launch_options() -> Option<(bool, Option<String>)> {
+    launch_options_slot().lock().ok().and_then(|mut s| s.take())
 }
 
 #[cfg(test)]
@@ -3770,5 +4195,42 @@ mod tests {
             xml_escape("A & B <C> \"D\" 'E'"),
             "A &amp; B &lt;C&gt; &quot;D&quot; &apos;E&apos;"
         );
+    }
+
+    #[test]
+    fn registry_commands_and_hotkey_parsing() {
+        assert_eq!(
+            autostart_command(r"D:\CodexRust\RCodex.exe"),
+            "\"D:\\CodexRust\\RCodex.exe\" --minimized"
+        );
+        assert_eq!(
+            explorer_menu_command(r"D:\CodexRust\RCodex.exe"),
+            "\"D:\\CodexRust\\RCodex.exe\" \"%V\""
+        );
+        assert_eq!(
+            parse_global_hotkey("Alt+Shift+C"),
+            Some(GlobalHotkey {
+                modifiers: 0x0001 | 0x0004,
+                vk: b'C' as u32,
+            })
+        );
+        assert_eq!(
+            parse_global_hotkey("Ctrl+Shift+Space"),
+            Some(GlobalHotkey {
+                modifiers: 0x0002 | 0x0004,
+                vk: 0x20,
+            })
+        );
+        assert_eq!(
+            parse_global_hotkey("Ctrl+F12"),
+            Some(GlobalHotkey {
+                modifiers: 0x0002,
+                vk: 0x7B,
+            })
+        );
+        assert!(parse_global_hotkey("C").is_none());
+        assert!(parse_global_hotkey("Alt+").is_none());
+        assert!(parse_global_hotkey("Ctrl+Shift+F13").is_none());
+        assert_eq!(next_hotkey_preset("Alt+Shift+C"), "Ctrl+Shift+Space");
     }
 }

@@ -34,12 +34,23 @@ fn app_identity(preview: bool) -> (&'static str, &'static str) {
 }
 
 fn main() {
-    let profile = match megabuild_profile(env::args().skip(1)) {
-        Ok(profile) => profile,
+    let launch = match parse_launch_args(env::args().skip(1)) {
+        Ok(launch) => launch,
         Err(err) => {
             startup_error(&err.to_string());
             return;
         }
+    };
+    let profile = launch.profile;
+    let preview = cfg!(debug_assertions) && launch.preview;
+    let minimized = !preview && launch.minimized;
+    let _single_instance = if !launch.diagnose && !preview {
+        match desktop::taskbar::acquire_single_instance(launch.folder.as_deref()) {
+            Some(guard) => Some(guard),
+            None => return,
+        }
+    } else {
+        None
     };
     if let Err(err) = transport::setup_dirs() {
         startup_error(&err.to_string());
@@ -56,13 +67,13 @@ fn main() {
         let msg = format!("{}\n{}", chrono::Local::now(), p);
         let _ = fs::write(format!(r"{}\last-error.txt", transport::DATA), &msg);
     }));
-    if env::args().any(|a| a == "--diagnose") {
+    if launch.diagnose {
         std::process::exit(if diagnose(profile) { 0 } else { 1 });
     }
+    desktop::taskbar::set_launch_options(minimized, launch.folder.clone());
     gpui_platform::application()
         .with_assets(assets::Icons)
         .run(move |cx: &mut App| {
-            let preview = cfg!(debug_assertions) && env::args().any(|v| v == "--qa");
             let (app_id, title) = app_identity(preview);
             cx.set_app_identity(app_id, title);
             gpui_component::init(cx);
@@ -138,7 +149,7 @@ fn main() {
                 initial
             };
             let options = WindowOptions {
-                focus: !preview,
+                focus: !preview && !minimized,
                 #[cfg(debug_assertions)]
                 inactive_frame_interval: if preview
                     && env::args().any(|a| a == "--qa-tour")
@@ -173,7 +184,7 @@ fn main() {
                 }
                 window.set_window_title(title);
                 let view = cx.new(|cx| desktop::Desktop::new(window, cx, profile.clone()));
-                if start_maximized {
+                if start_maximized && !minimized {
                     desktop::maximize_window(window);
                 }
                 cx.new(|cx| {
@@ -185,28 +196,58 @@ fn main() {
                 })
             })
             .detach_and_log_err(cx);
-            if !preview {
+            if !preview && !minimized {
                 cx.activate(true);
             }
         });
 }
-fn megabuild_profile(args: impl IntoIterator<Item = String>) -> anyhow::Result<Profile> {
+#[derive(Debug, Default, PartialEq, Eq)]
+struct LaunchArgs {
+    profile: Profile,
+    minimized: bool,
+    folder: Option<String>,
+    diagnose: bool,
+    preview: bool,
+}
+fn parse_launch_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<LaunchArgs> {
     let mut args = args.into_iter();
     let mut selected = None;
+    let mut out = LaunchArgs::default();
     while let Some(arg) = args.next() {
-        let value = if arg == "--megabuild-profile" {
-            args.next()
-                .ok_or_else(|| anyhow::anyhow!("Missing connection profile name."))?
+        if arg == "--megabuild-profile" {
+            let value = args
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("Missing connection profile name."))?;
+            if selected.replace(Profile::parse(&value)?).is_some() {
+                anyhow::bail!("Specify only one connection profile.");
+            }
         } else if let Some(value) = arg.strip_prefix("--megabuild-profile=") {
-            value.into()
-        } else {
+            if selected.replace(Profile::parse(value)?).is_some() {
+                anyhow::bail!("Specify only one connection profile.");
+            }
+        } else if arg == "--minimized" {
+            out.minimized = true;
+        } else if arg == "--diagnose" {
+            out.diagnose = true;
+        } else if arg == "--qa" {
+            out.preview = true;
+        } else if matches!(arg.as_str(), "--width" | "--height" | "--qa-url") {
+            let _ = args.next();
+        } else if arg.starts_with('-') {
             continue;
-        };
-        if selected.replace(Profile::parse(&value)?).is_some() {
-            anyhow::bail!("Specify only one connection profile.");
+        } else if out.folder.is_none() {
+            let trimmed = arg.trim().trim_matches('"');
+            if !trimmed.is_empty() {
+                out.folder = Some(trimmed.to_owned());
+            }
         }
     }
-    Ok(selected.unwrap_or_default())
+    out.profile = selected.unwrap_or_default();
+    Ok(out)
+}
+#[cfg(test)]
+fn megabuild_profile(args: impl IntoIterator<Item = String>) -> anyhow::Result<Profile> {
+    Ok(parse_launch_args(args)?.profile)
 }
 fn startup_error(err: &str) {
     use windows::{
@@ -275,4 +316,21 @@ fn parses_megabuild_profile() {
     assert!(parse(&["--megabuild-profile"]).is_err());
     assert!(parse(&["--megabuild-profile", "other"]).is_err());
     assert!(parse(&["--megabuild-profile=daily", "--megabuild-profile=work"]).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn parses_launch_flags_and_folder() {
+    let parse = |args: &[&str]| parse_launch_args(args.iter().map(|s| s.to_string())).unwrap();
+    let a = parse(&["--minimized", r"D:\CodexRust"]);
+    assert!(a.minimized);
+    assert_eq!(a.folder.as_deref(), Some(r"D:\CodexRust"));
+    assert!(!a.diagnose);
+    let b = parse(&["--megabuild-profile=work", "--minimized"]);
+    assert_eq!(b.profile, Profile::Work);
+    assert!(b.minimized);
+    assert_eq!(b.folder, None);
+    let c = parse(&[r"C:\My Projects\demo"]);
+    assert!(!c.minimized);
+    assert_eq!(c.folder.as_deref(), Some(r"C:\My Projects\demo"));
 }
