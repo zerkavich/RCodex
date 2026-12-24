@@ -24,7 +24,7 @@
 > *English TL;DR:* Native Rust/GPUI Windows desktop for local Codex CLI with live context/cost HUD, Win32 single-instance forwarding, global hotkey (`Alt+Shift+C`), `--minimized` tray autostart, Explorer context menu (`HKCU`), native WinRT toasts, ConPTY terminal, WebView2 tabs, and smart transient proxy retry.
 
 <p align="center">
-  <img src="docs/images/workspace.png" alt="Split view: чат, вывод команд и встроенная вкладка GitHub через WebView2" width="100%">
+  <img src="docs/images/hud-pinned.png" alt="Актуальный интерфейс RCodex: русский UI, HUD контекста и стоимости, композер с кольцом и профилем" width="100%">
 </p>
 
 ---
@@ -32,6 +32,10 @@
 ## Почему RCodex
 
 Официальный десктопный клиент построен на веб-стеке (Electron / WebView). **RCodex** рендерит интерфейс нативно через **Rust + GPUI** с прямым Win32 / COM FFI (без лишних крейтов и фоновых веб-процессов для самого UI).
+
+<p align="center">
+  <img src="docs/images/compare-ui.png" alt="Сравнение шапки и сайдбара RCodex vs официальный Codex Desktop" width="100%">
+</p>
 
 | Возможность | RCodex (Rust + GPUI) | Оригинальный Codex Desktop (Electron / WebView) |
 | --- | --- | --- |
@@ -62,6 +66,14 @@
 | Кольцо в композере | Закреплённый HUD | Hover по сегменту модели |
 | :---: | :---: | :---: |
 | ![Кольцо контекста](docs/images/hud-ring.png) | ![Закреплённый HUD](docs/images/hud-pinned.png) | ![Hover по сегменту](docs/images/hud-segment-hover.png) |
+
+## Профили Megabuild и выбор рассуждений
+
+Быстрое переключение профилей (`Daily` / `Broke` / `Work`), режима прокси и языка интерфейса прямо из меню аккаунта, а также плавный слайдер глубины рассуждений и выбора модели рядом с композером.
+
+| Меню аккаунта и Megabuild | Слайдер рассуждений | Выбор модели |
+| :---: | :---: | :---: |
+| ![Меню Megabuild](docs/images/account-megabuild.png) | ![Слайдер рассуждений](docs/images/reasoning-picker.png) | ![Выбор модели](docs/images/reasoning-models.png) |
 
 ---
 
