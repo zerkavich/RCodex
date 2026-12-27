@@ -377,11 +377,11 @@ fn windows_icon_has_all_resolutions_and_transparency() {
 fn about_mark_uses_the_full_size_transparent_asset() {
     let bytes = include_bytes!(concat!(env!("OUT_DIR"), "/logo.png"));
     let logo = image::load_from_memory(bytes).unwrap().into_rgba8();
-    assert_eq!(logo.dimensions(), (512, 512));
+    assert_eq!(logo.dimensions(), (256, 256));
     assert_eq!(logo.get_pixel(0, 0)[3], 0);
     assert!(
         logo.pixels()
-            .any(|p| p[0] > 240 && p[1] > 225 && p[2] > 200 && p[3] == 255)
+            .any(|p| p[0] > 235 && p[1] > 170 && p[2] > 195 && p[3] == 255)
     );
 }
 

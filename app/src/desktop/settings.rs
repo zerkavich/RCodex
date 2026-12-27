@@ -150,6 +150,12 @@ impl Desktop {
             self.query
                 .update(cx, |s, cx| s.set_placeholder(tr("Поиск по чатам"), w, cx));
         }
+        self.parity_ui
+            .auto_name
+            .update(cx, |s, cx| s.set_placeholder(tr("Название задачи"), w, cx));
+        self.parity_ui.auto_prompt.update(cx, |s, cx| {
+            s.set_placeholder(tr("Промпт по расписанию…"), w, cx)
+        });
         self.localize_solver(w, cx);
     }
 

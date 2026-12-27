@@ -46,8 +46,8 @@ impl ParityUi {
             skill_root: cx.new(|c| InputState::new(w, c).placeholder(r"D:\my-skills")),
             provider_id: cx.new(|c| InputState::new(w, c).placeholder("provider_id")),
             provider_url: cx.new(|c| InputState::new(w, c).placeholder("https://api.example.com/v1")),
-            auto_name: cx.new(|c| InputState::new(w, c).placeholder("Название задачи")),
-            auto_prompt: cx.new(|c| InputState::new(w, c).placeholder("Промпт по расписанию…")),
+            auto_name: cx.new(|c| InputState::new(w, c).placeholder(tr("Название задачи"))),
+            auto_prompt: cx.new(|c| InputState::new(w, c).placeholder(tr("Промпт по расписанию…"))),
             auto_interval: cx.new(|c| {
                 let mut s = InputState::new(w, c).placeholder("60");
                 s.set_value("60", w, c);
@@ -536,6 +536,20 @@ impl Desktop {
                 .ml(px(6.)),
             ),
         );
+        if !self.session.parity.gateway_oauth_status.is_empty() {
+            out = out.child(record(
+                "Gateway OAuth",
+                self.session.parity.gateway_oauth_status.clone(),
+                c,
+            ));
+        }
+        if !self.session.parity.remote_control_status.is_empty() {
+            out = out.child(record(
+                "Remote Control",
+                self.session.parity.remote_control_status.clone(),
+                c,
+            ));
+        }
         out
     }
 

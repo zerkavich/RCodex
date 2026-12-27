@@ -1899,6 +1899,8 @@ const TEXT: &[(&str, &str)] = &[
     ),
     ("В списке CUA", "In CUA allowlist"),
     ("Запрос Computer Use / cua_repl", "Computer Use / cua_repl request"),
+    ("Название задачи", "Task name"),
+    ("Промпт по расписанию…", "Scheduled prompt…"),
 ];
 
 #[cfg(test)]
@@ -1920,6 +1922,8 @@ mod tests {
         assert_eq!(UiLanguage::En.text("Шаблон артефакта:"), "Artifact template:");
         assert_eq!(UiLanguage::En.text("Вызов инструмента / чтение ресурса MCP"), "Call MCP tool / read resource");
         assert_eq!(UiLanguage::En.text("В списке CUA"), "In CUA allowlist");
+        assert_eq!(UiLanguage::En.text("Название задачи"), "Task name");
+        assert_eq!(UiLanguage::En.text("Промпт по расписанию…"), "Scheduled prompt…");
         assert_eq!(UiLanguage::En.text("Доступна новая версия"), "Update available");
         assert_eq!(UiLanguage::Ru.text("Daily"), "Daily");
         assert_eq!(
