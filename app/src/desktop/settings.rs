@@ -367,7 +367,8 @@ impl Desktop {
                     })
                     .child(icon(glyph, 16., if page == dest { c.fg } else { c.subtle }))
                     .when(!compact, |s| s.child(label(title).text_size(px(14.))))
-                    .tooltip(move |w, cx| Tooltip::new(title).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(title, Some(340.), c, c.bg == 0xffffff, w, cx)),
             )
         }
         nav = nav.child(nav_items);

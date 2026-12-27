@@ -498,7 +498,8 @@ impl Desktop {
                 .top(px((y - 12.).clamp(0., (bounds.h - 26.).max(0.))))
                 .left(px((x - 12.).clamp(0., (bounds.w - 26.).max(0.))))
                 .child(pin(i + 1))
-                .tooltip(move |w, cx| Tooltip::new(message.clone()).build(w, cx)),
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(message.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
             )
         }
         if let Some(pair) = o.drag {

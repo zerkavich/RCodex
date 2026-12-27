@@ -815,7 +815,8 @@ impl Desktop {
                         cx.stop_propagation()
                     }),
                 )
-                .tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx))
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(detail.clone(), Some(340.), c, c.bg == 0xffffff, w, cx))
                 .child(icon(
                     if tab.doc.is_some() {
                         "file-code"
@@ -976,7 +977,8 @@ impl Desktop {
                         .text_color(rgb(c.subtle))
                         .child(icon("globe", 13.5, c.subtle))
                         .child(label(tr("Превью")))
-                        .tooltip(|w, cx| Tooltip::new(tr("Превью в WebView2")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Превью в WebView2"), None, c, c.bg == 0xffffff, w, cx)),
                     );
                 } else if ext_lower == "tex" {
                     let tex_path = p_open.clone();
@@ -994,7 +996,8 @@ impl Desktop {
                         .text_color(rgb(c.subtle))
                         .child(icon("play", 13.5, c.subtle))
                         .child(label("LaTeX → PDF"))
-                        .tooltip(|w, cx| Tooltip::new(tr("Собрать через tectonic / pdflatex")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Собрать через tectonic / pdflatex"), None, c, c.bg == 0xffffff, w, cx)),
                     );
                 }
                 bar = bar
@@ -1013,7 +1016,8 @@ impl Desktop {
                         .text_color(rgb(c.subtle))
                         .child(icon("git-branch", 13.5, c.subtle))
                         .when(width > 420., |s| s.child(label(tr("Показать изменения"))))
-                        .tooltip(|w, cx| Tooltip::new(tr("Показать изменения")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Показать изменения"), None, c, c.bg == 0xffffff, w, cx)),
                     )
                     .child(
                         tile("file-open-system", cx, {
@@ -1030,7 +1034,8 @@ impl Desktop {
                         .text_color(rgb(c.subtle))
                         .child(icon("arrow-up-right", 13.5, c.subtle))
                         .when(width > 470., |s| s.child(label(tr("Открыть"))))
-                        .tooltip(|w, cx| Tooltip::new(tr("Открыть")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Открыть"), None, c, c.bg == 0xffffff, w, cx)),
                     )
                     .child(button(
                         "file-copy",
@@ -1128,7 +1133,8 @@ impl Desktop {
                                 .px(px(4.))
                                 .hover(move |s| s.bg(rgb(c.raised)))
                                 .child(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1))
-                                .tooltip(|w, cx| Tooltip::new(tr("Go to line  Ctrl+L")).build(w, cx)),
+                                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                                .tooltip(move |w, cx| fast_tooltip(tr("Go to line  Ctrl+L"), None, c, c.bg == 0xffffff, w, cx)),
                             )
                             .child(if doc.crlf { "CRLF" } else { "LF" })
                             .child("UTF-8")
@@ -1148,7 +1154,8 @@ impl Desktop {
                             t.show_gallery(vec![photo.clone()], 0, w, cx)
                         }),
                     )
-                    .tooltip(|w, cx| Tooltip::new(tr("View image")).build(w, cx))
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(tr("View image"), None, c, c.bg == 0xffffff, w, cx))
                     .child(
                         img(tab.path.clone())
                             .size_full()

@@ -944,7 +944,8 @@ impl Desktop {
                             .justify_center()
                             .hover(move |s| s.bg(rgb(c.hover)))
                             .child(icon("x", 14., c.muted))
-                            .tooltip(|w, cx| Tooltip::new(tr("Remove from history")).build(w, cx)),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tr("Remove from history"), None, c, c.bg == 0xffffff, w, cx)),
                         )
                     })
                     .when(m == Modal::Bookmarks, |s| {
@@ -959,7 +960,8 @@ impl Desktop {
                             .justify_center()
                             .hover(move |s| s.bg(rgb(c.hover)))
                             .child(icon("pencil", 14., c.muted))
-                            .tooltip(|w, cx| Tooltip::new(tr("Edit bookmark")).build(w, cx)),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tr("Edit bookmark"), None, c, c.bg == 0xffffff, w, cx)),
                         )
                     })
                     .when(m == Modal::Drafts, |s| {
@@ -973,7 +975,8 @@ impl Desktop {
                             .justify_center()
                             .hover(move |s| s.bg(rgb(c.hover)))
                             .child(icon("trash", 14., c.muted))
-                            .tooltip(|w, cx| Tooltip::new(tr("Discard draft")).build(w, cx)),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tr("Discard draft"), None, c, c.bg == 0xffffff, w, cx)),
                         )
                     })
                     .when(m == Modal::Archived, |s| {

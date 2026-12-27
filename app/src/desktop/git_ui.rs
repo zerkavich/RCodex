@@ -260,7 +260,8 @@ impl Desktop {
                                 ))
                                 .child(label(name.clone()).flex_1())
                                 .child(label(change.kind).text_color(rgb(c.muted)))
-                                .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
+                                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                                .tooltip(move |w, cx| fast_tooltip(title.clone(), Some(340.), c, c.bg == 0xffffff, w, cx))
                         })
                         .collect::<Vec<_>>()
                 }),

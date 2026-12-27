@@ -322,9 +322,8 @@ impl Desktop {
                                 16.,
                                 c.bg,
                             ))
-                            .tooltip(|w, cx| {
-                                Tooltip::new(tr("Transcribe to draft  Enter")).build(w, cx)
-                            }),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+.tooltip(move |w, cx| fast_tooltip(tr("Transcribe to draft  Enter"), None, c, c.bg == 0xffffff, w, cx)),
                     )
             } else {
                 controls = controls

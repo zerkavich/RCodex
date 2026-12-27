@@ -266,7 +266,8 @@ impl Desktop {
             .text_size(px(12.))
             .child("Aa")
             .when(self.term_tools.case, |v| v.bg(rgb(0x414142)))
-            .tooltip(|w, cx| Tooltip::new(tr("Match case")).build(w, cx)),
+            .tooltip_show_delay(std::time::Duration::from_millis(200))
+            .tooltip(move |w, cx| fast_tooltip(tr("Match case"), None, c, c.bg == 0xffffff, w, cx)),
         )
         .child(button(
             "term-prev",

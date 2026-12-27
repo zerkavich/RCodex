@@ -161,7 +161,8 @@ pub(super) fn hex_swatch_chip(
             cx.stop_propagation();
             record_hex_copy(copy_val.clone(), cx);
         })
-        .tooltip(move |w, cx| Tooltip::new(tip_text).build(w, cx))
+        .tooltip_show_delay(std::time::Duration::from_millis(200))
+        .tooltip(move |w, cx| fast_tooltip(tip_text, Some(340.), Colors::new(light), light, w, cx))
         .child(
             div()
                 .size(px(10.5 * zoom))

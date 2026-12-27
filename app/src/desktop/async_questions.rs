@@ -421,7 +421,8 @@ impl Desktop {
                 .group_hover(hover, |s| s.opacity(1.))
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .child(icon("copy", 13., c.muted))
-                .tooltip(|w, cx| Tooltip::new(tr("Copy response")).build(w, cx)),
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(tr("Copy response"), None, c, c.bg == 0xffffff, w, cx)),
             );
         }
         if !m.text.is_empty() && !m.questions.iter().any(|q| q.title == m.text) {

@@ -733,7 +733,8 @@ impl Desktop {
                         .child(icon("git-branch", 14., c.subtle))
                         .child(label(branch).flex_initial())
                         .child(icon("chevron-down", 12., c.muted))
-                        .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(hint.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
                 )
                 .when(count > 0, |s| {
                     s.child(
@@ -749,7 +750,8 @@ impl Desktop {
                         .when(width > 414., |r| {
                             r.child(label(crate::i18n::file_count(count)).text_color(rgb(c.muted)))
                         })
-                        .tooltip(|w, cx| Tooltip::new(tr("Jump to file")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Jump to file"), None, c, c.bg == 0xffffff, w, cx)),
                     )
                 })
                 .child(label(format!("+{}", plan.added)).text_color(rgb(c.good)))
@@ -952,7 +954,8 @@ impl Desktop {
                                     .text_color(rgb(c.muted)),
                             )
                         })
-                        .tooltip(move |w, cx| Tooltip::new(tip_path.clone()).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tip_path.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
                     )
                     .when(file.added > 0, |s| {
                         s.child(
@@ -981,7 +984,8 @@ impl Desktop {
                         .items_center()
                         .hover(move |s| s.bg(rgb(c.badge)))
                         .child(icon("message-square", 13., c.muted))
-                        .tooltip(|w, cx| Tooltip::new(tr("Спросить про diff")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Спросить про diff"), None, c, c.bg == 0xffffff, w, cx)),
                     )
                     .when(file.flag != "Deleted", |s| {
                         s.child(
@@ -995,7 +999,8 @@ impl Desktop {
                             .items_center()
                             .hover(move |s| s.bg(rgb(c.badge)))
                             .child(icon("arrow-up-right", 13.5, c.muted))
-                            .tooltip(|w, cx| Tooltip::new(tr("Открыть файл")).build(w, cx)),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tr("Открыть файл"), None, c, c.bg == 0xffffff, w, cx)),
                         )
                     });
                 let mut card = col()
@@ -1195,7 +1200,8 @@ impl Desktop {
                 .flex_1()
                 .font_weight(FontWeight::MEDIUM),
         )
-        .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx));
+        .tooltip_show_delay(std::time::Duration::from_millis(200))
+        .tooltip(move |w, cx| fast_tooltip(title.clone(), Some(340.), c, c.bg == 0xffffff, w, cx));
         if !file.flag.is_empty() && (width > 400. || !summary) {
             entry = entry.child(
                 label(tr(file.flag))
@@ -1226,13 +1232,20 @@ impl Desktop {
                     14.,
                     if viewed { c.good } else { c.muted },
                 ))
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
                 .tooltip(move |w, cx| {
-                    Tooltip::new(if viewed {
-                        "Mark unviewed"
-                    } else {
-                        "Mark viewed"
-                    })
-                    .build(w, cx)
+                    fast_tooltip(
+                        if viewed {
+                            tr("Mark unviewed")
+                        } else {
+                            tr("Mark viewed")
+                        },
+                        None,
+                        c,
+                        c.bg == 0xffffff,
+                        w,
+                        cx,
+                    )
                 }),
             )
         }
@@ -1259,7 +1272,8 @@ impl Desktop {
                 .flex_shrink_0()
                 .hover(move |s| s.bg(rgb(c.badge)))
                 .child(icon(symbol, 15., c.subtle))
-                .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(tip, Some(340.), c, c.bg == 0xffffff, w, cx))
                 .when(self.git.busy, |s| s.opacity(0.45).cursor_default())
             };
             if change.staged && self.review.scope != Scope::Unstaged {
@@ -1280,7 +1294,8 @@ impl Desktop {
                     .flex_shrink_0()
                     .hover(move |s| s.bg(rgb(c.badge)))
                     .child(icon("undo-2", 13., c.muted))
-                    .tooltip(|w, cx| Tooltip::new(tr("Откатить изменения файла")).build(w, cx))
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(tr("Откатить изменения файла"), None, c, c.bg == 0xffffff, w, cx))
                     .when(self.git.busy, |s| s.opacity(0.45).cursor_default()),
                 );
             }
@@ -1295,7 +1310,8 @@ impl Desktop {
             .flex_shrink_0()
             .hover(move |s| s.bg(rgb(c.badge)))
             .child(icon("message-square", 13., c.muted))
-            .tooltip(|w, cx| Tooltip::new(tr("Спросить про diff")).build(w, cx)),
+            .tooltip_show_delay(std::time::Duration::from_millis(200))
+            .tooltip(move |w, cx| fast_tooltip(tr("Спросить про diff"), None, c, c.bg == 0xffffff, w, cx)),
         );
         if file.flag != "Deleted" {
             entry = entry.child(
@@ -1423,7 +1439,8 @@ impl Desktop {
                             .opacity(0.)
                             .group_hover(group.clone(), |s| s.opacity(1.))
                             .child(icon("plus", 15., 0xffffff))
-                            .tooltip(|w, cx| Tooltip::new(tr("Add a comment")).build(w, cx)),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tr("Add a comment"), None, c, c.bg == 0xffffff, w, cx)),
                         )
                     });
                 first = false;
@@ -1448,7 +1465,8 @@ impl Desktop {
                 .min_w_0()
                 .child(rendered)
                 .hover(move |s| s.text_color(rgb(c.fg)))
-                .tooltip(move |w, cx| Tooltip::new(format!("Open line {target}")).build(w, cx)),
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(format!("{} {target}", tr("Open line")), None, c, c.bg == 0xffffff, w, cx)),
             )
         } else {
             cell.child(rendered.flex_1())

@@ -232,7 +232,8 @@ impl Desktop {
                                     .into_any_element()
                             }),
                     )
-                    .tooltip(|w, cx| Tooltip::new(tr("Open image")).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(tr("Open image"), None, c, c.bg == 0xffffff, w, cx)),
                 );
             }
             group = group.child(strip);
@@ -335,7 +336,8 @@ impl Desktop {
                 .bg(rgb(c.raised))
                 .overflow_hidden()
                 .child(image)
-                .tooltip(|w, cx| Tooltip::new(tr("Open image")).build(w, cx)),
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(tr("Open image"), None, c, c.bg == 0xffffff, w, cx)),
             )
         }
         strip
@@ -634,7 +636,8 @@ impl Desktop {
                             .rounded(px(7.))
                             .hover(|s| s.bg(rgba(0xffffff1c)))
                             .child(icon("x", 16., 0xf4f4f5))
-                            .tooltip(|w, cx| Tooltip::new(tr("Close (Esc)")).build(w, cx)),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tr("Close (Esc)"), None, c, false, w, cx)),
                     ),
             )
             .when(busy, |s| s.opacity(0.55));
@@ -711,7 +714,8 @@ impl Desktop {
                     .shadow_md()
                     .hover(|s| s.bg(rgba(0x2e2e33f0)))
                     .child(icon(sym, 18., 0xf4f4f5))
-                    .tooltip(move |w, cx| Tooltip::new(tr(tip)).build(w, cx))
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(tr(tip), Some(340.), c, false, w, cx))
             };
             body = body
                 .child(
@@ -762,7 +766,8 @@ impl Desktop {
                             .text_center()
                             .text_color(rgb(dark_c.muted))
                             .text_size(px(12.))
-                            .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx)),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tooltip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
                     ),
             )
     }

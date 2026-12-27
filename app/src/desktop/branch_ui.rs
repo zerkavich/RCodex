@@ -70,7 +70,7 @@ impl Desktop {
                 })
                 .tooltip({
                     let name = name.clone();
-                    move |w, cx| Tooltip::new(format!("Switch branch · {name}")).build(w, cx)
+                    move |w, cx| fast_tooltip(format!("{} · {name}", tr("Switch branch")), Some(340.), c, c.bg == 0xffffff, w, cx)
                 }),
         )
     }

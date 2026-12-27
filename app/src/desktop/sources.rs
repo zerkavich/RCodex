@@ -92,7 +92,8 @@ impl Desktop {
                             ),
                     )
                     .child(icon("arrow-up-right", 13., c.muted))
-                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(hint.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
             )
         }
         if resources.pages.len() > 4 {

@@ -756,7 +756,8 @@ impl Desktop {
                 .child(text.to_owned()),
         )
         .child(icon("arrow-up-left", 15., c.muted))
-        .tooltip(|w, cx| Tooltip::new(tr("Add to draft")).build(w, cx))
+        .tooltip_show_delay(std::time::Duration::from_millis(200))
+        .tooltip(move |w, cx| fast_tooltip(tr("Add to draft"), None, c, c.bg == 0xffffff, w, cx))
     }
     fn plugin_page(&self, p: &Plugin, c: Colors, cx: &mut Cx) -> Div {
         let inv = &self.session.extensions;
@@ -882,7 +883,8 @@ impl Desktop {
                     .justify_center()
                     .hover(move |s| s.bg(rgb(c.raised)))
                     .child(icon("copy", 14., c.muted))
-                    .tooltip(|w, cx| Tooltip::new(tr("Copy tool name")).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(tr("Copy tool name"), None, c, c.bg == 0xffffff, w, cx)),
                 ),
             );
             count += 1

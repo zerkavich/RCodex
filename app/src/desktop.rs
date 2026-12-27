@@ -12,7 +12,6 @@ use gpui_component::{
     Theme, ThemeMode,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     text::TextView,
-    tooltip::Tooltip,
 };
 use serde_json::Value;
 use std::{

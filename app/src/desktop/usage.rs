@@ -185,7 +185,8 @@ impl Desktop {
             )
             .size_full(),
         )
-        .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+        .tooltip_show_delay(std::time::Duration::from_millis(200))
+        .tooltip(move |w, cx| fast_tooltip(hint.clone(), Some(340.), c, c.bg == 0xffffff, w, cx))
     }
 }
 pub(super) fn meter_row(limit: &WindowLimit, c: Colors, compact: bool) -> Div {
@@ -305,7 +306,8 @@ pub(super) fn chart(activity: &Activity, width: f32, c: Colors) -> Div {
                         })),
                 )
                 .hover(move |s| s.bg(rgb(c.raised)))
-                .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx));
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(hint.clone(), Some(340.), c, c.bg == 0xffffff, w, cx));
             columns = columns.child(bar)
         }
         view = view.child(columns).child(
@@ -344,7 +346,8 @@ pub(super) fn chart(activity: &Activity, width: f32, c: Colors) -> Div {
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(17.)),
                     )
-                    .tooltip(move |w, cx| Tooltip::new(desc.clone()).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(desc.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
             )
         }
     }

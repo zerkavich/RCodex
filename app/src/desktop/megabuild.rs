@@ -423,7 +423,8 @@ impl Desktop {
                     .bg(rgb(color))
                     .when(!self.hud.is_dragging(), |s| {
                         s.hover(move |h| h.bg(rgb(color + 0x202020)))
-                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx))
                     })
                     .on_hover(cx.listener(move |t, inside: &bool, _, cx| {
                         if t.hud.is_dragging() {
@@ -605,7 +606,8 @@ impl Desktop {
                                     s.cursor_pointer().hover(|h| h.bg(rgba(0xffffff22)))
                                 })
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .tooltip(move |w, cx| Tooltip::new(proxy_tip).build(w, cx))
+                                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                                .tooltip(move |w, cx| fast_tooltip(proxy_tip, Some(340.), c, c.bg == 0xffffff, w, cx))
                                 .child(if online {
                                     tr("Прокси ON")
                                 } else {
@@ -643,9 +645,8 @@ impl Desktop {
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgba(0xffffff14)).text_color(rgb(c.fg)))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .tooltip(|w, cx| {
-                            Tooltip::new(tr("Открыть настройки прайсинга")).build(w, cx)
-                        })
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+.tooltip(move |w, cx| fast_tooltip(tr("Открыть настройки прайсинга"), None, c, c.bg == 0xffffff, w, cx))
                         .child(label(tariff_label)),
                     )
                     .when(day_unpriced > 0, |s| {

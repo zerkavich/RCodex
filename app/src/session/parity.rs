@@ -92,6 +92,9 @@ pub struct ParityState {
     pub mcp_last_output: Option<String>,
     pub provider_caps_note: String,
     pub loaded_threads: Vec<String>,
+    pub shared_plugins: Vec<SharedPluginEntry>,
+    pub workspace_messages: Vec<WorkspaceMessageEntry>,
+    pub last_command_process_id: Option<String>,
     pub realtime_transcript: Vec<String>,
     pub realtime_active: bool,
     pub config_requirements_note: String,
@@ -149,6 +152,22 @@ pub struct HookEntry {
     pub command: String,
     #[allow(dead_code)]
     pub source: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SharedPluginEntry {
+    pub remote_id: String,
+    pub name: String,
+    pub discoverability: String,
+    pub local_path: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceMessageEntry {
+    pub id: String,
+    pub scope_id: String,
+    pub body: String,
+    pub kind: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1281,11 +1300,71 @@ impl Session {
                 self.parity.last_status = Some(format!("{method}: {}", truncate(&serde_json::to_string(r).unwrap_or_default(), 180)));
             }
             ParityRequest::CommandExec => {
-                self.parity.last_status = Some(truncate(&serde_json::to_string(r).unwrap_or_default(), 220));
+                let pid = s(r, "processId");
+                if !pid.is_empty() {
+                    self.parity.last_command_process_id = Some(pid.to_owned());
+                } else {
+                    self.parity.last_command_process_id = None;
+                }
+                let out = s(r, "stdout");
+                let err = s(r, "stderr");
+                let summary = if !out.is_empty() || !err.is_empty() {
+                    let code = r["exitCode"].as_i64().unwrap_or(0);
+                    let body = if !err.is_empty() && out.is_empty() {
+                        err
+                    } else {
+                        out
+                    };
+                    format!("exit {code}: {}", truncate(body.trim(), 200))
+                } else {
+                    truncate(&serde_json::to_string(r).unwrap_or_default(), 220)
+                };
+                self.parity.last_status = Some(summary);
             }
-            ParityRequest::PluginShare(op)
-            | ParityRequest::AccountGatewayOAuth(op)
-            | ParityRequest::AccountMeta(op) => {
+            ParityRequest::PluginShare(op) => {
+                match op.as_str() {
+                    "list" => {
+                        self.parity.shared_plugins = parse_shared_plugins(r);
+                        self.parity.last_status = Some(format!(
+                            "Shared plugins: {}",
+                            self.parity.shared_plugins.len()
+                        ));
+                    }
+                    "save" | "delete" | "checkout" | "updateTargets" => {
+                        self.parity.last_status = Some(format!(
+                            "plugin/share/{op}: {}",
+                            truncate(&serde_json::to_string(r).unwrap_or_default(), 180)
+                        ));
+                        self.parity_plugin_share_list();
+                    }
+                    _ => {
+                        self.parity.last_status = Some(format!(
+                            "{op}: {}",
+                            truncate(&serde_json::to_string(r).unwrap_or_default(), 200)
+                        ));
+                    }
+                }
+            }
+            ParityRequest::AccountMeta(op) => match op.as_str() {
+                "workspaceMessages" => {
+                    self.parity.workspace_messages = parse_workspace_messages(r);
+                    self.parity.last_status = Some(format!(
+                        "Workspace messages: {}",
+                        self.parity.workspace_messages.len()
+                    ));
+                }
+                "dismissOrgMessage" => {
+                    self.parity.last_status = Some("dismissOrgMessage: OK".into());
+                    self.parity_account_workspace_messages_read();
+                }
+                _ => {
+                    self.parity.last_status = Some(format!(
+                        "{op}: {}",
+                        truncate(&serde_json::to_string(r).unwrap_or_default(), 200)
+                    ));
+                }
+            },
+            ParityRequest::AccountGatewayOAuth(op) => {
                 self.parity.last_status = Some(format!(
                     "{op}: {}",
                     truncate(&serde_json::to_string(r).unwrap_or_default(), 200)
@@ -1859,6 +1938,73 @@ pub(super) fn parse_hooks_list(r: &Value) -> Vec<HookEntry> {
     hooks
 }
 
+pub(super) fn parse_shared_plugins(r: &Value) -> Vec<SharedPluginEntry> {
+    list(r, "data")
+        .iter()
+        .filter_map(|item| {
+            let plugin = if item["plugin"].is_object() {
+                &item["plugin"]
+            } else {
+                item
+            };
+            let ctx = &plugin["shareContext"];
+            let remote_id = first_nonempty(&[
+                s(plugin, "remotePluginId"),
+                s(ctx, "remotePluginId"),
+                s(plugin, "id"),
+            ]);
+            if remote_id.is_empty() {
+                return None;
+            }
+            let name = first_nonempty(&[
+                s(plugin, "name"),
+                s(plugin, "id"),
+                &remote_id,
+            ]);
+            let discoverability = first_nonempty(&[
+                s(ctx, "discoverability"),
+                s(plugin, "discoverability"),
+                "PRIVATE",
+            ]);
+            let local_path = s(item, "localPluginPath").to_owned();
+            Some(SharedPluginEntry {
+                remote_id,
+                name,
+                discoverability,
+                local_path,
+            })
+        })
+        .collect()
+}
+
+pub(super) fn parse_workspace_messages(r: &Value) -> Vec<WorkspaceMessageEntry> {
+    let mut out = Vec::new();
+    for msg in list(r, "messages") {
+        let id = first_nonempty(&[s(msg, "messageId"), s(msg, "id")]);
+        if id.is_empty() {
+            continue;
+        }
+        let body = first_nonempty(&[s(msg, "messageBody"), s(msg, "body"), s(msg, "title")]);
+        let scope_id = first_nonempty(&[s(msg, "scopeId"), s(&r["gateway"], "scopeId")]);
+        let kind = first_nonempty(&[s(msg, "messageType"), s(msg, "type")]);
+        out.push(WorkspaceMessageEntry {
+            id,
+            scope_id,
+            body,
+            kind,
+        });
+    }
+    out
+}
+
+fn first_nonempty(candidates: &[&str]) -> String {
+    candidates
+        .iter()
+        .find(|v| !v.trim().is_empty())
+        .map(|v| (*v).to_owned())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2035,5 +2181,47 @@ mod tests {
             session.chat().live_phase.as_deref(),
             Some("Building · Tests")
         );
+    }
+
+    #[test]
+    fn parses_shared_plugins_and_workspace_messages_schemas() {
+        let shared = super::parse_shared_plugins(&json!({
+            "data": [
+                {
+                    "localPluginPath": "D:\\plugins\\demo",
+                    "plugin": {
+                        "id": "demo-local",
+                        "name": "Demo Plugin",
+                        "remotePluginId": "rem_123",
+                        "shareContext": {
+                            "remotePluginId": "rem_123",
+                            "discoverability": "LISTED"
+                        }
+                    }
+                }
+            ]
+        }));
+        assert_eq!(shared.len(), 1);
+        assert_eq!(shared[0].remote_id, "rem_123");
+        assert_eq!(shared[0].name, "Demo Plugin");
+        assert_eq!(shared[0].discoverability, "LISTED");
+        assert_eq!(shared[0].local_path, "D:\\plugins\\demo");
+
+        let msgs = super::parse_workspace_messages(&json!({
+            "featureEnabled": true,
+            "gateway": { "scopeId": "org_42" },
+            "messages": [
+                {
+                    "messageId": "m_1",
+                    "messageBody": "Maintenance tonight",
+                    "messageType": "NOTICE"
+                }
+            ]
+        }));
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].id, "m_1");
+        assert_eq!(msgs[0].scope_id, "org_42");
+        assert_eq!(msgs[0].body, "Maintenance tonight");
+        assert_eq!(msgs[0].kind, "NOTICE");
     }
 }

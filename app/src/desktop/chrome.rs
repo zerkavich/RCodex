@@ -382,7 +382,8 @@ impl Desktop {
                         .bg(edge_fade(1.)),
                 ),
         )
-        .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx));
+        .tooltip_show_delay(std::time::Duration::from_millis(200))
+        .tooltip(move |w, cx| fast_tooltip(hint.clone(), Some(340.), c, c.bg == 0xffffff, w, cx));
         entry = self.ordered_row(entry, self.thread_group(t, indent), &t.id, &t.title, cx);
         if selected {
             entry = self.reveal.attach(entry, &self.side_scroll)
@@ -438,7 +439,8 @@ impl Desktop {
                         16.,
                         if pinned { c.fg } else { c.muted },
                     ))
-                    .tooltip(move |w, cx| Tooltip::new(pin_tip).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(pin_tip, Some(340.), c, c.bg == 0xffffff, w, cx)),
                 )
                 .child(
                     tile(archive_el_id, cx, move |t, _, cx| {
@@ -449,7 +451,8 @@ impl Desktop {
                     .justify_center()
                     .hover(move |s| s.bg(rgb(c.badge)))
                     .child(icon("archive", 13.5, c.subtle))
-                    .tooltip(|w, cx| Tooltip::new(tr("Архивировать")).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(tr("Архивировать"), None, c, c.bg == 0xffffff, w, cx)),
                 );
             entry = entry.child(actions);
         }

@@ -666,7 +666,8 @@ impl Desktop {
                                     c,
                                 )
                                 .child(label(name))
-                                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                                .tooltip(move |w, cx| fast_tooltip(tip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
                             )
                             .child(label(after))
                             .into_any_element()
@@ -695,7 +696,8 @@ impl Desktop {
                         .opacity(h)
                         .hover(move |s| s.bg(rgb(c.raised)))
                         .child(icon("arrow-up-right", 14., tint))
-                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
                     )
                 })
                 .child(
@@ -870,9 +872,8 @@ impl Desktop {
                                 .group_hover(shell_group.clone(), |s| s.opacity(1.))
                                 .hover(move |s| s.bg(rgb(c.badge)))
                                 .child(icon("message-square", 13., c.muted))
-                                .tooltip(|w, cx| {
-                                    Tooltip::new(tr("Спросить про команду")).build(w, cx)
-                                }),
+                                .tooltip_show_delay(std::time::Duration::from_millis(200))
+.tooltip(move |w, cx| fast_tooltip(tr("Спросить про команду"), None, c, c.bg == 0xffffff, w, cx)),
                             )
                             .child(
                                 tile(("copy-shell", id_ix), cx, move |t, _, cx| {
@@ -899,9 +900,8 @@ impl Desktop {
                                 .group_hover(shell_group.clone(), |s| s.opacity(1.))
                                 .hover(move |s| s.bg(rgb(c.badge)))
                                 .child(icon("copy", 13., c.muted))
-                                .tooltip(|w, cx| {
-                                    Tooltip::new(tr("Copy command and output")).build(w, cx)
-                                }),
+                                .tooltip_show_delay(std::time::Duration::from_millis(200))
+.tooltip(move |w, cx| fast_tooltip(tr("Copy command and output"), None, c, c.bg == 0xffffff, w, cx)),
                             ),
                     )
                     .child(

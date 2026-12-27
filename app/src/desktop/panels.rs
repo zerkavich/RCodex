@@ -627,7 +627,8 @@ impl Desktop {
                     .hover(move |s| s.bg(rgb(c.badge)))
                     .child(icon("x", 12., c.muted)),
                 )
-                .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx));
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(title.clone(), Some(340.), c, c.bg == 0xffffff, w, cx));
             tabs = tabs.child(item);
         }
         header = header
@@ -723,7 +724,8 @@ impl Desktop {
                                 self.last_scale,
                             )
                             .id("worker-header-icon")
-                            .tooltip(move |w, cx| Tooltip::new(tr(status.label())).build(w, cx)),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tr(status.label()), Some(340.), c, c.bg == 0xffffff, w, cx)),
                         )
                         .child(
                             label(title)

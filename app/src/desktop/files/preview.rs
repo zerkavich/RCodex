@@ -138,7 +138,8 @@ impl Desktop {
                         cx.stop_propagation();
                         clipboard(code.to_string(), cx)
                     })
-                    .tooltip(|w, cx| Tooltip::new(tr("Copy code")).build(w, cx))
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(tr("Copy code"), None, c, c.bg == 0xffffff, w, cx))
             })
             .image_source(move |url| embedded(&root, &file, url.as_ref(), nonce))
             .on_link_click(move |href, _, _, _| {

@@ -2079,6 +2079,27 @@ const TEXT: &[(&str, &str)] = &[
         "Запросить список опубликованных/общих плагинов (plugin/share/list).",
         "List published/shared plugins (plugin/share/list).",
     ),
+    ("Команда shell или exec…", "Shell or exec command…"),
+    ("Команда shell или exec", "Shell or exec command"),
+    ("Путь для fs/*…", "Path for fs/*…"),
+    ("Путь для fs/*", "Path for fs/*"),
+    ("Путь к плагину…", "Plugin path…"),
+    ("Путь к плагину", "Plugin path"),
+    ("Запрос кредитов", "Credits nudge"),
+    (
+        "Отправить напоминание администратору о пополнении кредитов.",
+        "Send a reminder email to your admin to add credits.",
+    ),
+    ("Элементы", "Items"),
+    ("В чате", "In chat"),
+    ("Список", "List"),
+    ("Читать", "Read"),
+    ("Опубликовать", "Publish"),
+    ("В список", "Make listed"),
+    ("Скрыть", "Hide"),
+    ("Отметить просмотренным", "Mark viewed"),
+    ("Снять отметку просмотра", "Mark unviewed"),
+    ("Открыть строку", "Open line"),
 ];
 
 #[cfg(test)]

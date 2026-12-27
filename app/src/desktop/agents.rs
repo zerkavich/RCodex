@@ -197,7 +197,8 @@ impl Desktop {
                     .flex_1()
                     .text_size(px(14. * z)),
             )
-            .tooltip(|w, cx| Tooltip::new(tr("View subagents")).build(w, cx)),
+            .tooltip_show_delay(std::time::Duration::from_millis(200))
+            .tooltip(move |w, cx| fast_tooltip(tr("View subagents"), None, c, c.bg == 0xffffff, w, cx)),
         )
     }
     pub(super) fn workers_back(&mut self, w: &mut Win, cx: &mut Cx) {

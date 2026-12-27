@@ -241,7 +241,8 @@ impl Desktop {
                 .rounded(px(7.))
                 .hover(move |s| s.bg(rgb(c.hover)))
                 .child(icon(ic, 15., c.subtle))
-                .tooltip(move |w, cx| Tooltip::new(name).build(w, cx))
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(name, Some(340.), c, c.bg == 0xffffff, w, cx))
             };
             if job.state.active() {
                 actions = actions.child(make("Cancel", "x", Choice::Cancel, cx))
@@ -322,7 +323,8 @@ impl Desktop {
                         c.muted
                     },
                 )))
-                .tooltip(move |w, cx| Tooltip::new(tooltip.clone()).build(w, cx));
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(tooltip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx));
             if matches!(job.state, State::Running | State::Paused)
                 && let Some(total) = job.total.filter(|n| *n > 0)
             {

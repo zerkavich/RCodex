@@ -473,7 +473,8 @@ fn arrow(
         .flex_shrink_0()
         .hover(move |s| s.bg(rgb(c.badge)))
         .child(icon(name, 15., c.subtle))
-        .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+        .tooltip_show_delay(std::time::Duration::from_millis(200))
+        .tooltip(move |w, cx| fast_tooltip(label, Some(340.), c, c.bg == 0xffffff, w, cx))
 }
 impl Desktop {
     fn toggle_inline_edit(&mut self, src: conversation::ChatSource, key: &str, motion: &str) {
@@ -568,7 +569,8 @@ impl Desktop {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     , file_hover_key, file_h, h, c, cx)
                     .child(label(name))
-                    .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(open_tip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
                 )
                 .child(
                     row()
@@ -914,7 +916,8 @@ impl Desktop {
                             .child(label(name)),
                         )
                         .child(stats(edit.added, edit.removed, c))
-                        .tooltip(|w, cx| Tooltip::new(tr("View changes")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("View changes"), None, c, c.bg == 0xffffff, w, cx)),
                     )
                     .child(space())
                     .child(
@@ -928,7 +931,8 @@ impl Desktop {
                         .justify_center()
                         .hover(move |s| s.bg(rgb(c.hover)))
                         .child(icon("message-square", 13.5, c.muted))
-                        .tooltip(|w, cx| Tooltip::new(tr("Спросить про diff")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Спросить про diff"), None, c, c.bg == 0xffffff, w, cx)),
                     )
                     .child(
                         tile(
@@ -943,7 +947,8 @@ impl Desktop {
                         .justify_center()
                         .hover(move |s| s.bg(rgb(c.hover)))
                         .child(icon("arrow-up-right", 13.5, c.muted))
-                        .tooltip(|w, cx| Tooltip::new(tr("Открыть файл")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Открыть файл"), None, c, c.bg == 0xffffff, w, cx)),
                     )
                     .child(
                         tile(
@@ -956,7 +961,8 @@ impl Desktop {
                         .justify_center()
                         .hover(move |s| s.bg(rgb(c.hover)))
                         .child(icon("copy", 13.5, c.muted))
-                        .tooltip(|w, cx| Tooltip::new(tr("Copy diff")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Copy diff"), None, c, c.bg == 0xffffff, w, cx)),
                     ),
             )
             .child(body_wrap)
@@ -1064,7 +1070,8 @@ impl Desktop {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             , file_hover_key, file_h, h, c, cx)
                             .child(label(file_name(edit.file())))
-                            .tooltip(move |w, cx| Tooltip::new(open_tip.clone()).build(w, cx)),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(open_tip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
                         )
                         .into_any_element()
                 } else {
@@ -1104,7 +1111,8 @@ impl Desktop {
                     )
                 }),
             )
-            .tooltip(|w, cx| Tooltip::new(tr("View changes")).build(w, cx));
+            .tooltip_show_delay(std::time::Duration::from_millis(200))
+            .tooltip(move |w, cx| fast_tooltip(tr("View changes"), None, c, c.bg == 0xffffff, w, cx));
         if count == 0 {
             return col().w(px(width)).mb(px(11.)).child(header);
         }
@@ -1246,7 +1254,8 @@ impl Desktop {
                         .max_w(px(width * 0.5))
                         .text_size(px(13. * z)), file_hover_key, file_h, h, c, cx)
                         .child(label(display.1))
-                        .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(path.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
                     )
                     .child(
                         label(display.0)
@@ -1270,7 +1279,8 @@ impl Desktop {
                         .when(h <= 0., |s| s.invisible())
                         .hover(move |s| s.bg(rgb(c.badge)))
                         .child(icon("git-branch", 12.5, c.muted))
-                        .tooltip(|w, cx| Tooltip::new(tr("Показать изменения")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Показать изменения"), None, c, c.bg == 0xffffff, w, cx)),
                     )
                     .child(
                         tile(("edit-file-ask", id_ix * 512 + i), cx, move |t, w, cx| {
@@ -1285,7 +1295,8 @@ impl Desktop {
                         .when(h <= 0., |s| s.invisible())
                         .hover(move |s| s.bg(rgb(c.badge)))
                         .child(icon("message-square", 12.5, c.muted))
-                        .tooltip(|w, cx| Tooltip::new(tr("Спросить про diff")).build(w, cx)),
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Спросить про diff"), None, c, c.bg == 0xffffff, w, cx)),
                     )
                      .child(row().gap(px(4.)).flex_shrink_0().text_size(px(12.8 * z))
                         .child(label(format!("+{}", edit.added)).text_color(animation::lerp_rgb(c.muted, c.good, h)))
@@ -1528,7 +1539,8 @@ impl Desktop {
                                     .text_size(px(12.5)),
                             )
                             .child(label(file.relative.clone()).flex_1().text_size(px(13.)))
-                            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
                     );
                 }
                 body = body.child(rows);

@@ -1336,7 +1336,8 @@ impl Desktop {
                                 13.,
                                 if pinned { c.fg } else { c.muted },
                             ))
-                            .tooltip(move |w, cx| Tooltip::new(tip_pin).build(w, cx)),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tip_pin, Some(340.), c, c.bg == 0xffffff, w, cx)),
                         );
                     children.push(row_el.into_any_element());
                     total += 32.;

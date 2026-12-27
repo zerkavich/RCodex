@@ -208,7 +208,8 @@ impl Desktop {
                             .rounded_full()
                             .bg(rgb(preset))
                             .aria_label(tr(name))
-                            .tooltip(move |w, cx| Tooltip::new(tr(name)).build(w, cx))
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+                            .tooltip(move |w, cx| fast_tooltip(tr(name), Some(340.), c, c.bg == 0xffffff, w, cx))
                             .when(preset == color, |s| {
                                 s.child(icon("check", 12., initials_color(preset)))
                             })

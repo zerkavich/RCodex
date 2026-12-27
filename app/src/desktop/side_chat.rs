@@ -253,7 +253,8 @@ impl Desktop {
                     .justify_center()
                     .hover(move |s| s.bg(rgb(c.badge)))
                     .child(icon("x", 12., c.muted))
-                    .tooltip(|w, cx| Tooltip::new(tr("Close side chat")).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(tr("Close side chat"), None, c, c.bg == 0xffffff, w, cx)),
                 ),
             )
         }
@@ -454,7 +455,8 @@ impl Desktop {
                                     .justify_center()
                                     .hover(move |s| s.bg(rgb(c.raised)))
                                     .child(icon("copy", 13., c.muted))
-                                    .tooltip(|w, cx| Tooltip::new(tr("Copy message")).build(w, cx)),
+                                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                                    .tooltip(move |w, cx| fast_tooltip(tr("Copy message"), None, c, c.bg == 0xffffff, w, cx)),
                                 )
                                 .child(
                                     tile(("side-to-chat", i), cx, move |t, w, cx| {
@@ -648,9 +650,8 @@ impl Desktop {
                                 s.child(div().size(px(9.)).rounded(px(1.5)).bg(rgb(c.raised)))
                             })
                             .when(!stop, |s| s.child(icon("arrow-up", 17., c.bg)))
-                            .tooltip(move |w, cx| {
-                                Tooltip::new(if stop { tr("Stop") } else { tr("Send") }).build(w, cx)
-                            }),
+                            .tooltip_show_delay(std::time::Duration::from_millis(200))
+.tooltip(move |w, cx| fast_tooltip(if stop { tr("Stop") } else { tr("Send") }, None, c, c.bg == 0xffffff, w, cx)),
                         ),
                 ),
         )

@@ -408,7 +408,8 @@ impl Desktop {
                     fast_tooltip(tr("Attach to chat"), None, c, c.bg == 0xffffff, w, cx)
                 }),
             )
-            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx));
+            .tooltip_show_delay(std::time::Duration::from_millis(200))
+            .tooltip(move |w, cx| fast_tooltip(tip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx));
         div().h(px(30.)).px(px(7.)).child(view)
     }
     pub(super) fn file_tree(&self, c: Colors, cx: &mut Cx) -> Div {

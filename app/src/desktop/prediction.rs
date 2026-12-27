@@ -78,7 +78,8 @@ impl Desktop {
                         )
                         .when(!compact, |s| s.child("to accept")),
                 )
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(tip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
         )
     }
 }

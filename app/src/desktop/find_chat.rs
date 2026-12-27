@@ -452,7 +452,8 @@ impl Desktop {
                     .text_color(rgb(c.muted))
                     .hover(move |s| s.bg(rgb(c.hover)).text_color(rgb(c.fg)))
                     .child(icon("x", 14., c.muted))
-                    .tooltip(|w, cx| Tooltip::new(tr("Close find  Esc")).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(tr("Close find  Esc"), None, c, c.bg == 0xffffff, w, cx)),
             );
         let bottom_row = row()
             .w_full()
@@ -470,7 +471,8 @@ impl Desktop {
                     .items_center()
                     .hover(move |s| s.bg(rgb(c.hover)))
                     .child(icon("chevron-up", 14., c.subtle))
-                    .tooltip(|w, cx| Tooltip::new(tr("Previous result  Shift+Enter")).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(tr("Previous result  Shift+Enter"), None, c, c.bg == 0xffffff, w, cx)),
             )
             .child(
                 tile("find-later", cx, |t, _, _| t.change_hit(false))
@@ -481,7 +483,8 @@ impl Desktop {
                     .items_center()
                     .hover(move |s| s.bg(rgb(c.hover)))
                     .child(icon("chevron-down", 14., c.subtle))
-                    .tooltip(|w, cx| Tooltip::new(tr("Next result  Enter")).build(w, cx)),
+                    .tooltip_show_delay(std::time::Duration::from_millis(200))
+                    .tooltip(move |w, cx| fast_tooltip(tr("Next result  Enter"), None, c, c.bg == 0xffffff, w, cx)),
             )
             .child(space())
             .when(!diff && results.loading_turn, |s| {
@@ -497,7 +500,8 @@ impl Desktop {
                         .text_size(px(12.))
                         .text_color(rgb(c.muted))
                         .when_some(active_tip, |l, tip| {
-                            l.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                            l.tooltip_show_delay(std::time::Duration::from_millis(200))
+                                .tooltip(move |w, cx| fast_tooltip(tip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx))
                         }),
                 )
             });

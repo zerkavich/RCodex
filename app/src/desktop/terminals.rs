@@ -261,7 +261,8 @@ impl Desktop {
                         )
                     }),
                 )
-                .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
+                .tooltip_show_delay(std::time::Duration::from_millis(200))
+                .tooltip(move |w, cx| fast_tooltip(path.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
             )
         }
         tabs

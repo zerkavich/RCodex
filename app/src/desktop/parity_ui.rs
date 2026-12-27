@@ -26,6 +26,9 @@ pub(super) struct ParityUi {
     pub auto_prompt: Entity<InputState>,
     pub auto_interval: Entity<InputState>,
     pub ssh_host: Entity<InputState>,
+    pub thread_cmd: Entity<InputState>,
+    pub remote_fs_path: Entity<InputState>,
+    pub plugin_share_path: Entity<InputState>,
     pub wsl_distros: Vec<String>,
     pub ssh_hosts: Vec<String>,
     pub remotes_loaded: bool,
@@ -54,6 +57,9 @@ impl ParityUi {
                 s
             }),
             ssh_host: cx.new(|c| InputState::new(w, c).placeholder(tr("user@host or ~/.ssh/config alias"))),
+            thread_cmd: cx.new(|c| InputState::new(w, c).placeholder(tr("Команда shell или exec…"))),
+            remote_fs_path: cx.new(|c| InputState::new(w, c).placeholder(tr("Путь для fs/*…"))),
+            plugin_share_path: cx.new(|c| InputState::new(w, c).placeholder(tr("Путь к плагину…"))),
             wsl_distros: Vec::new(),
             ssh_hosts: Vec::new(),
             remotes_loaded: false,
@@ -432,6 +438,49 @@ impl Desktop {
                 },
             )),
         );
+        for (i, msg) in self.session.parity.workspace_messages.iter().take(10).enumerate() {
+            let msg_id = msg.id.clone();
+            let scope_id = msg.scope_id.clone();
+            let title = if msg.kind.is_empty() {
+                msg.id.clone()
+            } else {
+                format!("{} · {}", msg.kind, msg.id)
+            };
+            let mut row_el = record(title, msg.body.clone(), c);
+            if !scope_id.is_empty() {
+                row_el = row_el.child(pill_id(
+                    ("ws-msg-dismiss", i),
+                    tr("Скрыть"),
+                    false,
+                    c,
+                    cx,
+                    move |t, _, cx| {
+                        t.session
+                            .parity_account_dismiss_org_message(msg_id.clone(), scope_id.clone());
+                        cx.notify();
+                    },
+                ));
+            }
+            out = out.child(row_el);
+        }
+        out = out.child(
+            record(
+                tr("Запрос кредитов"),
+                tr("Отправить напоминание администратору о пополнении кредитов."),
+                c,
+            )
+            .child(pill(
+                "account-credits-nudge",
+                tr("Отправить"),
+                false,
+                c,
+                cx,
+                |t, _, cx| {
+                    t.session.parity_account_send_credits_nudge("credits".into());
+                    cx.notify();
+                },
+            )),
+        );
         let oauth_detail = if self.session.parity.gateway_oauth_status.is_empty() {
             tr("Статус account/gatewayOAuth не запрашивался.").to_owned()
         } else {
@@ -606,6 +655,8 @@ impl Desktop {
             )),
         );
         let active_tid = self.session.active.clone();
+        let active_tid_items = active_tid.clone();
+        let active_tid_sh = active_tid.clone();
         out = out.child(
             record(
                 tr("Вложения текущего чата"),
@@ -627,6 +678,97 @@ impl Desktop {
                     cx.notify();
                 },
             )),
+        );
+        let mut cmd_row = row()
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(8.))
+            .py(px(6.))
+            .child(input_box(&self.parity_ui.thread_cmd, tr("Команда shell или exec"), c))
+            .child(pill(
+                "thread-items-list",
+                tr("Элементы"),
+                false,
+                c,
+                cx,
+                move |t, _, cx| {
+                    if !active_tid_items.is_empty() {
+                        t.session.parity_list_thread_items(active_tid_items.clone(), None);
+                        cx.notify();
+                    }
+                },
+            ))
+            .child(pill(
+                "thread-shell-run",
+                tr("В чате"),
+                false,
+                c,
+                cx,
+                move |t, _, cx| {
+                    let cmd = t.parity_ui.thread_cmd.read(cx).value().trim().to_owned();
+                    if !active_tid_sh.is_empty() && !cmd.is_empty() {
+                        t.session
+                            .parity_thread_shell_command(active_tid_sh.clone(), cmd);
+                        cx.notify();
+                    }
+                },
+            ))
+            .child(pill("cmd-exec-run", "Exec", false, c, cx, |t, _, cx| {
+                let cmd = t.parity_ui.thread_cmd.read(cx).value().trim().to_owned();
+                if !cmd.is_empty() {
+                    let argv = match transport::current_remote_target() {
+                        RemoteTarget::Local => vec!["cmd".into(), "/C".into(), cmd],
+                        RemoteTarget::Wsl(_) | RemoteTarget::Ssh(_) => {
+                            vec!["sh".into(), "-lc".into(), cmd]
+                        }
+                    };
+                    t.session.parity_command_exec(argv, None);
+                    cx.notify();
+                }
+            }));
+        if let Some(pid) = self.session.parity.last_command_process_id.clone() {
+            cmd_row = cmd_row.child(pill("cmd-exec-stop", tr("Остановить"), false, c, cx, move |t, _, cx| {
+                t.session.parity_command_terminate(pid.clone());
+                t.session.parity.last_command_process_id = None;
+                cx.notify();
+            }));
+        }
+        out = out.child(cmd_row);
+        out = out.child(
+            row()
+                .w_full()
+                .flex_shrink_0()
+                .gap(px(8.))
+                .py(px(6.))
+                .child(input_box(&self.parity_ui.remote_fs_path, tr("Путь для fs/*"), c))
+                .child(pill("fs-read-dir", tr("Список"), false, c, cx, |t, _, cx| {
+                    let path = t.parity_ui.remote_fs_path.read(cx).value().trim().to_owned();
+                    if !path.is_empty() {
+                        t.session.parity_fs_read_dir(path);
+                        cx.notify();
+                    }
+                }))
+                .child(pill("fs-stat", tr("Инфо"), false, c, cx, |t, _, cx| {
+                    let path = t.parity_ui.remote_fs_path.read(cx).value().trim().to_owned();
+                    if !path.is_empty() {
+                        t.session.parity_fs_metadata(path);
+                        cx.notify();
+                    }
+                }))
+                .child(pill("fs-mkdir", tr("Папка"), false, c, cx, |t, _, cx| {
+                    let path = t.parity_ui.remote_fs_path.read(cx).value().trim().to_owned();
+                    if !path.is_empty() {
+                        t.session.parity_fs_mkdir(path);
+                        cx.notify();
+                    }
+                }))
+                .child(pill("fs-read-file", tr("Читать"), false, c, cx, |t, _, cx| {
+                    let path = t.parity_ui.remote_fs_path.read(cx).value().trim().to_owned();
+                    if !path.is_empty() {
+                        t.session.parity_fs_read_file(path);
+                        cx.notify();
+                    }
+                })),
         );
 
         out = out.child(category(tr("Обновления и диагностика"), c));
@@ -1011,6 +1153,103 @@ impl Desktop {
                 },
             )),
         );
+        out = out.child(
+            row()
+                .w_full()
+                .flex_shrink_0()
+                .gap(px(8.))
+                .py(px(6.))
+                .child(input_box(
+                    &self.parity_ui.plugin_share_path,
+                    tr("Путь к плагину"),
+                    c,
+                ))
+                .child(pill(
+                    "plugin-share-save",
+                    tr("Опубликовать"),
+                    false,
+                    c,
+                    cx,
+                    |t, w, cx| {
+                        let path = t
+                            .parity_ui
+                            .plugin_share_path
+                            .read(cx)
+                            .value()
+                            .trim()
+                            .to_owned();
+                        if !path.is_empty() {
+                            t.session.parity_plugin_share_save(path, None, None, None);
+                            t.parity_ui
+                                .plugin_share_path
+                                .update(cx, |s, c| s.set_value("", w, c));
+                            cx.notify();
+                        }
+                    },
+                )),
+        );
+        for (i, sp) in self.session.parity.shared_plugins.iter().take(20).enumerate() {
+            let rid_co = sp.remote_id.clone();
+            let rid_vis = sp.remote_id.clone();
+            let rid_del = sp.remote_id.clone();
+            let is_listed = sp.discoverability.eq_ignore_ascii_case("LISTED");
+            let next_vis = if is_listed { "PRIVATE" } else { "LISTED" };
+            let detail = if sp.local_path.is_empty() {
+                format!("{} · {}", sp.remote_id, sp.discoverability)
+            } else {
+                format!("{} · {}", sp.discoverability, sp.local_path)
+            };
+            out = out.child(
+                record(sp.name.clone(), detail, c)
+                    .child(pill_id(
+                        ("plugin-share-co", i),
+                        tr("Подключить"),
+                        false,
+                        c,
+                        cx,
+                        move |t, _, cx| {
+                            t.session.parity_plugin_share_checkout(rid_co.clone());
+                            cx.notify();
+                        },
+                    ))
+                    .child(
+                        pill_id(
+                            ("plugin-share-vis", i),
+                            if is_listed {
+                                tr("Скрыть")
+                            } else {
+                                tr("В список")
+                            },
+                            false,
+                            c,
+                            cx,
+                            move |t, _, cx| {
+                                t.session.parity_plugin_share_update_targets(
+                                    rid_vis.clone(),
+                                    serde_json::json!(next_vis),
+                                    serde_json::json!([]),
+                                );
+                                cx.notify();
+                            },
+                        )
+                        .ml(px(6.)),
+                    )
+                    .child(
+                        pill_id(
+                            ("plugin-share-del", i),
+                            tr("Удалить"),
+                            false,
+                            c,
+                            cx,
+                            move |t, _, cx| {
+                                t.session.parity_plugin_share_delete(rid_del.clone());
+                                cx.notify();
+                            },
+                        )
+                        .ml(px(6.)),
+                    ),
+            );
+        }
 
         if !self.session.parity.apps.is_empty() {
             out = out.child(category(tr("Приложения"), c));
