@@ -343,7 +343,7 @@ impl Session {
     }
     pub fn save(&mut self) {
         if let Err(e) = self.save_preferences() {
-            self.banner = Some(format!("Cannot save preferences: {e}"));
+            self.banner = Some(format!("{} {e}", crate::i18n::tr("Cannot save preferences:")));
         }
     }
 
@@ -1320,7 +1320,7 @@ impl Session {
                 Request::Occurrences(req) => self.occurrence_reply(req, None),
                 Request::Transcript => {
                     self.stop_transcript();
-                    self.banner = Some(format!("Cannot export this conversation. {err}"))
+                    self.banner = Some(format!("{} {err}", crate::i18n::tr("Cannot export this conversation.")))
                 }
                 Request::History(k, older, compact) => {
                     if let Some(chat) = self.chats.get_mut(&k) {
@@ -2029,7 +2029,7 @@ impl Session {
                 let count = p["samplePaths"].as_array().map(Vec::len).unwrap_or(0)
                     + p["extraCount"].as_u64().unwrap_or(0) as usize;
                 if count > 0 {
-                    self.banner = Some(format!("Sandbox: {count} world-writable path(s) detected."));
+                    self.banner = Some(format!("{}: {count} {}", crate::i18n::tr("Sandbox"), crate::i18n::tr("world-writable path(s) detected.")));
                 }
                 return;
             }

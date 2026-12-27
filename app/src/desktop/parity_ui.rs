@@ -282,7 +282,7 @@ impl Desktop {
     ) {
         match crate::workspace::artifact_preview::register_file(path) {
             Ok(url) => self.open_preview_url(&url, w, cx),
-            Err(e) => self.session.banner = Some(format!("Cannot preview file: {e}")),
+            Err(e) => self.session.banner = Some(format!("{} {e}", tr("Cannot preview file:"))),
         }
     }
 

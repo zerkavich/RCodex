@@ -1127,7 +1127,7 @@ impl Desktop {
             })
             .child(line(c));
         if let Some(err) = tab.and_then(|tab| tab.error.as_ref()) {
-            pane = pane.child(div().p(px(22.)).text_color(rgb(c.bad)).child(err.clone()))
+            pane = pane.child(div().p(px(22.)).text_color(rgb(c.bad)).child(tr(err).to_owned()))
         } else if tab.is_none_or(|t| t.url.is_empty()) {
             pane = pane.child(self.start_page(width, cx))
         }

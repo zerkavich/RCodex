@@ -138,7 +138,7 @@ impl Desktop {
         self.terminal.show(&cwd);
         match Terminal::start(&cwd) {
             Err(e) => {
-                self.session.banner = Some(format!("Terminal: {e}"));
+                self.session.banner = Some(format!("{}: {e}", tr("Terminal")));
                 if !self.terminal.is_some() {
                     self.panel = None
                 }

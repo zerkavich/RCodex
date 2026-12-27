@@ -749,7 +749,7 @@ impl Desktop {
                     .bg(rgb(c.pop))
                     .text_color(rgb(c.bad))
                     .rounded(px(11.))
-                    .child(msg.clone()),
+                    .child(tr(msg).to_owned()),
             )
         }
         Some(layer)

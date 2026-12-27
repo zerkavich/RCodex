@@ -702,7 +702,7 @@ impl Desktop {
                             tab.dirty = state.read(cx).value().as_str() != doc.text.as_ref();
                             tab.doc = Some(doc);
                         }
-                        Err(e) => tab.error = Some(format!("Save failed. {e}")),
+                        Err(e) => tab.error = Some(format!("{} {e}", tr("Save failed."))),
                     }
                     cx.notify()
                 }
@@ -1087,7 +1087,7 @@ impl Desktop {
                             .py(px(8.))
                             .text_size(px(12.5))
                             .text_color(rgb(c.bad))
-                            .child(message.clone()),
+                            .child(tr(message).to_owned()),
                     )
                 }
                 let status = if tab.saving {
@@ -1123,7 +1123,7 @@ impl Desktop {
                             .gap(px(12.))
                             .text_size(px(12.))
                             .text_color(rgb(c.muted))
-                            .child(status)
+                            .child(tr(status))
                             .child(space())
                             .child(
                                 tile("line-number", cx, |t, w, cx| {
@@ -1132,7 +1132,7 @@ impl Desktop {
                                 .rounded_md()
                                 .px(px(4.))
                                 .hover(move |s| s.bg(rgb(c.raised)))
-                                .child(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1))
+                                .child(format!("{} {}, {} {}", tr("Ln"), pos.line + 1, tr("Col"), pos.character + 1))
                                 .tooltip_show_delay(std::time::Duration::from_millis(200))
                                 .tooltip(move |w, cx| fast_tooltip(tr("Go to line  Ctrl+L"), None, c, c.bg == 0xffffff, w, cx)),
                             )

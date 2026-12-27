@@ -160,7 +160,7 @@ impl Desktop {
         cx.spawn_in(w, async move |weak, ctx| {
             if let Err(err) = future.await {
                 let _ = weak.update_in(ctx, |t, _, cx| {
-                    t.session.banner = Some(format!("Couldn’t open a new window. {err}"));
+                    t.session.banner = Some(format!("{} {err}", tr("Couldn’t open a new window.")));
                     cx.notify()
                 });
             }

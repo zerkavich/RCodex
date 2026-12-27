@@ -2228,6 +2228,55 @@ const TEXT: &[(&str, &str)] = &[
     ("авторизация восстановлена", "auth recovered"),
     ("подключено", "connected"),
     ("отключено", "disconnected"),
+    ("Снимок страницы слишком велик для аннотирования.", "This page snapshot is too large to annotate."),
+    ("Сначала подключитесь к локальному серверу Codex.", "Connect to your local Codex server first."),
+    ("Не удалось сохранить настройки:", "Cannot save preferences:"),
+    ("Подключение к Codex ещё выполняется.", "Still connecting to Codex."),
+    ("Восстановите этот чат, чтобы продолжить.", "Restore this chat to continue."),
+    ("Подождите, пока этот чат загрузится.", "Wait for this chat to load."),
+    ("Запустите ревью кода в сохранённом чате.", "Start a code review in a saved chat."),
+    ("Выберите свободный подключённый чат для ревью.", "Choose an idle, connected chat to start a review."),
+    ("Выберите проект перед запуском ревью.", "Choose a project before starting a review."),
+    ("Остановите этот ход из окна, в котором он запущен.", "Use the window that started this turn to stop it."),
+    ("Не удалось экспортировать этот разговор.", "Cannot export this conversation."),
+    ("Песочница", "Sandbox"),
+    ("доступных для записи путей обнаружено.", "world-writable path(s) detected."),
+    ("Эта скорость недоступна для выбранной модели.", "That speed is unavailable for the selected model."),
+    ("Codex не вернул отдельную ветку.", "Codex did not return a distinct branch."),
+    ("Ветка создана. Её можно открыть в недавних.", "Branch created. You can open it in Recents."),
+    ("Эта ссылка на чат недоступна в текущем аккаунте.", "This chat link isn’t available in the current account."),
+    ("Этот чат недоступен или архивирован.", "This chat is unavailable or archived."),
+    ("Обновите список проектов и выберите снова.", "Refresh the project list and choose again."),
+    ("Ставьте следующие сообщения в очередь из окна с этим ходом.", "Queue follow-ups in the window running this turn."),
+    ("Откройте сохранённый чат, чтобы задать боковой вопрос.", "Open a saved chat to ask a side question."),
+    ("Завершите или остановите этот разговор перед закрытием.", "Finish or stop this conversation before closing."),
+    ("Откройте сохранённый чат для экспорта транскрипта.", "Open a saved chat to export a transcript."),
+    ("Подключитесь к локальному серверу для загрузки всего разговора.", "Connect to the local server to load the full conversation."),
+    ("Сначала выберите сохранённый разговор.", "Choose a saved conversation first."),
+    ("Не удалось открыть новое окно.", "Couldn’t open a new window."),
+    ("Файл находится за пределами текущего проекта.", "The file is outside the current project."),
+    ("Не удалось открыть предпросмотр файла:", "Cannot preview file:"),
+    ("Дождитесь сохранения текущего проекта.", "Wait for the current project to finish saving."),
+    ("Этот черновик уже открыт в другом окне.", "This draft is already open in another window."),
+    ("Этот черновик открыт в другом окне.", "This draft is open in another window."),
+    ("Этот файл больше не связан с этим чатом.", "This file is no longer linked in this chat."),
+    ("Не удалось сохранить последний чат.", "Couldn’t save the last chat."),
+    ("Терминал принимает до 64 КБ за одну вставку.", "The terminal accepts up to 64 KB per paste."),
+    ("Дождитесь загрузки страницы.", "Wait for the page to finish loading."),
+    ("Время получения изображения страницы истекло.", "The page image timed out."),
+    ("Добавьте эти комментарии в чат, прежде чем отмечать новые.", "Add these comments to chat before marking more."),
+    ("Комментарий должен быть короче 4 000 символов.", "Keep this comment under 4,000 characters."),
+    ("Сохраните или отмените правки перед перезагрузкой.", "Save or discard your edits before reloading."),
+    ("Не удалось сохранить.", "Save failed."),
+    ("Чат или настройки изменились. Проверьте черновик перед отправкой.", "Chat or settings changed. Review the draft before sending."),
+    ("Папка проекта недоступна. Очередь приостановлена.", "The project folder is unavailable. Queue paused."),
+    ("Подтверждение очереди не завершено. Проверьте сохранённые сообщения перед повтором.", "Queue confirmation was incomplete. Check the saved messages before retrying."),
+    ("Это сообщение больше не в очереди.", "This message is no longer queued."),
+    ("Очередь изменилась до готовности чата.", "The queue changed before the chat was ready."),
+    ("Есть несохранённые изменения", "Unsaved changes"),
+    ("Только чтение", "Read only"),
+    ("Стр", "Ln"),
+    ("Кол", "Col"),
 ];
 
 #[cfg(test)]
@@ -2270,6 +2319,10 @@ mod tests {
         assert_eq!(UiLanguage::Ru.text("Local WAV file up to 4 MB"), "Локальный WAV-файл до 4 МБ");
         assert_eq!(UiLanguage::En.text("В историю"), "Inject");
         assert_eq!(UiLanguage::En.text("Сбросить лимит"), "Reset limit");
+        assert_eq!(UiLanguage::Ru.text("Connect to your local Codex server first."), "Сначала подключитесь к локальному серверу Codex.");
+        assert_eq!(UiLanguage::Ru.text("Could not open the local file for preview."), "Не удалось открыть локальный файл для предпросмотра.");
+        assert_eq!(UiLanguage::Ru.text("Unsaved changes"), "Есть несохранённые изменения");
+        assert_eq!(UiLanguage::Ru.text("Read only"), "Только чтение");
         assert_eq!(UiLanguage::En.text("Доступна новая версия"), "Update available");
         assert_eq!(UiLanguage::Ru.text("Daily"), "Daily");
         assert_eq!(

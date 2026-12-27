@@ -204,7 +204,9 @@ impl Desktop {
                                 rgba(0xffffff16)
                             })
                         })
-                        .child(icon("x", 13., c.muted)),
+                        .child(icon("x", 13., c.muted))
+                        .tooltip_show_delay(std::time::Duration::from_millis(200))
+                        .tooltip(move |w, cx| fast_tooltip(tr("Dismiss"), None, c, light, w, cx)),
                 )
             })
             .when(busy, |s| {
