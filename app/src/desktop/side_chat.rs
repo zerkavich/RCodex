@@ -253,7 +253,7 @@ impl Desktop {
                     .justify_center()
                     .hover(move |s| s.bg(rgb(c.badge)))
                     .child(icon("x", 12., c.muted))
-                    .tooltip(|w, cx| Tooltip::new("Close side chat").build(w, cx)),
+                    .tooltip(|w, cx| Tooltip::new(tr("Close side chat")).build(w, cx)),
                 ),
             )
         }
@@ -349,7 +349,7 @@ impl Desktop {
                                 .text_center()
                                 .text_color(rgb(c.muted))
                                 .text_size(px(14.))
-                                .child("Ask a follow-up here without interrupting the main chat."),
+                                .child(tr("Ask a follow-up here without interrupting the main chat.")),
                         ),
                 )
                 .child(space())

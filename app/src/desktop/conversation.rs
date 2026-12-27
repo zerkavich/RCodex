@@ -488,9 +488,9 @@ impl Desktop {
             .border_l_1()
             .when(rounded, |s| s.rounded_tl(px(10.)));
         let title = if new && chat.temporary.is_none() {
-            tr("Новый чат")
+            tr("Новый чат").to_owned()
         } else {
-            &chat.info.title
+            crate::model::display_thread_title(&chat.info.title)
         };
         let mut top = row()
             .h(px(45.))
@@ -559,7 +559,7 @@ impl Desktop {
             if self.panel.is_none() {
                 let pinned = &self.prefs().pinned_header_buttons;
                 let cwd = self.cwd();
-                let has_dir = !cwd.is_empty() && Path::new(&cwd).is_dir();
+                let has_dir = !cwd.is_empty() && appshot::cached_is_dir(&cwd);
                 if width > 560. {
                     if pinned.iter().any(|k| k == "vscode") && has_dir {
                         let code_dir = cwd.clone();
@@ -1708,7 +1708,10 @@ impl Desktop {
                                         .text_color(rgb(c.muted)),
                                 ),
                         )
-                        .tooltip(move |w, cx| Tooltip::new(hint.clone()).max_w(px(460.)).build(w, cx));
+                        .tooltip_show_delay(Duration::from_millis(200))
+                        .tooltip(move |w, cx| {
+                            fast_tooltip(hint.clone(), Some(460.), c, light, w, cx)
+                        });
                         refs = refs.child(card);
                     }
                     inner = inner.items_end().child(refs);
@@ -2282,7 +2285,7 @@ fn file_accent_color(path: &str, light: bool) -> u32 {
 }
 
 /// Borderless, background-free polychrome language/Office or official Codex vector file icon.
-fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement {
+pub(super) fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement {
     let dev_px = (26. * scale.max(1.)).round().clamp(26., 96.) as u32;
     let p = Path::new(path);
     if appshot::cached_is_dir(path) {

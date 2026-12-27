@@ -1497,7 +1497,7 @@ impl Desktop {
         let issue = match state {
             Err(err) => Some(err.clone()),
             Ok(plan) => {
-                body=body.child(div().text_size(px(13.5)).line_height(px(20.)).child("Apply this message’s changes to the working tree. Staged changes stay in the index and the chat is preserved."))
+                body=body.child(div().text_size(px(13.5)).line_height(px(20.)).child(tr("Apply this message’s changes to the working tree. Staged changes stay in the index and the chat is preserved.")))
                     .child(label(check.dir.clone()).text_size(px(12.5)).text_color(rgb(c.muted)));
                 let mut rows = col()
                     .id("patch-files")

@@ -241,7 +241,7 @@ impl Desktop {
         let mut seen = HashSet::new();
         self.repeated_titles.clear();
         for thread in &self.session.threads {
-            let prefix = one_line(&thread.title, 28);
+            let prefix = one_line(&crate::model::display_thread_title(&thread.title), 28);
             if !seen.insert(prefix.clone()) {
                 self.repeated_titles.insert(prefix);
             }
@@ -299,7 +299,7 @@ impl Desktop {
         let z = self.prefs().zoom;
         let row_key = format!("{}/{section}/{}", section.len(), t.id);
         let grp = SharedString::from(format!("history/{row_key}"));
-        let title = t.title.clone();
+        let title = crate::model::display_thread_title(&t.title);
         let wt_branch = self.linked_worktree_badge(&t.cwd);
         let hint = SharedString::from(if let Some(ref b) = wt_branch {
             format!("{}\nWorktree: {b}\n{}", title, t.cwd)
@@ -676,9 +676,9 @@ impl Desktop {
                     .iter()
                     .find(|v| v.role == crate::model::Role::User)
                 {
-                    one_line(&prompt.text, 66)
+                    one_line(&crate::model::display_thread_title(&prompt.text), 66)
                 } else {
-                    chat.info.title.clone()
+                    crate::model::display_thread_title(&chat.info.title)
                 };
                 scroll = scroll.child(
                     tile(("local", i), cx, move |t, w, cx| {

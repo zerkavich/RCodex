@@ -1921,6 +1921,39 @@ const TEXT: &[(&str, &str)] = &[
         "Перезагрузить конфигурацию серверов MCP для этой сессии Codex? Это может переподключить настроенные инструменты.",
         "Reload MCP server configuration for this Codex session? This can reconnect configured tools.",
     ),
+    ("Ещё действия", "More actions"),
+    ("Забрать", "Fetch"),
+    ("Обновить (--ff-only)", "Pull (--ff-only)"),
+    ("Обновить", "Pull"),
+    ("В stash", "Stash"),
+    ("Вернуть из stash", "Pop"),
+    ("Скопировано", "Copied"),
+    ("Предпросмотр diff недоступен", "No diff preview available"),
+    ("Копировать diff", "Copy diff"),
+    ("Копировать сообщение", "Copy message"),
+    ("Добавить в черновик", "Add to draft"),
+    ("Копировать имя инструмента", "Copy tool name"),
+    ("Перейти к строке  Ctrl+L", "Go to line  Ctrl+L"),
+    ("Просмотреть изображение", "View image"),
+    (
+        "Применить изменения этого сообщения к рабочей папке. Индексированные изменения останутся в индексе, чат сохранится.",
+        "Apply this message’s changes to the working tree. Staged changes stay in the index and the chat is preserved.",
+    ),
+    ("Нет изменений", "No changes"),
+    ("Закрыть боковой чат", "Close side chat"),
+    (
+        "Задайте уточняющий вопрос здесь, не прерывая основной чат.",
+        "Ask a follow-up here without interrupting the main chat.",
+    ),
+    ("Закрыть поиск  Esc", "Close find  Esc"),
+    ("Предыдущий результат  Shift+Enter", "Previous result  Shift+Enter"),
+    ("Следующий результат  Enter", "Next result  Enter"),
+    ("Загрузка веток…", "Loading branches…"),
+    (
+        "Обновляет локальный checkout. Другие окна этого проекта увидят те же файлы.",
+        "Updates the local checkout. Other windows using this project will see the same files.",
+    ),
+    ("Копировать ответ", "Copy response"),
 ];
 
 #[cfg(test)]
@@ -1947,6 +1980,11 @@ mod tests {
         assert_eq!(UiLanguage::Ru.text("Text document"), "Текстовый документ");
         assert_eq!(UiLanguage::Ru.text("Show in folder"), "Показать в папке");
         assert_eq!(UiLanguage::Ru.text("Servers configured in Codex"), "Серверы, настроенные в Codex");
+        assert_eq!(UiLanguage::Ru.text("More actions"), "Ещё действия");
+        assert_eq!(UiLanguage::Ru.text("Copy diff"), "Копировать diff");
+        assert_eq!(UiLanguage::Ru.text("No changes"), "Нет изменений");
+        assert_eq!(UiLanguage::Ru.text("Close side chat"), "Закрыть боковой чат");
+        assert_eq!(UiLanguage::Ru.text("Copy response"), "Копировать ответ");
         assert_eq!(UiLanguage::En.text("Доступна новая версия"), "Update available");
         assert_eq!(UiLanguage::Ru.text("Daily"), "Daily");
         assert_eq!(

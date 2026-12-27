@@ -203,7 +203,7 @@ impl Desktop {
             .text_size(px(12.5))
             .text_color(rgb(c.muted))
             .child(icon("circle-question-mark", 15., c.subtle))
-            .child("Question")
+            .child(tr("Question"))
             .child(space());
         if count > 1 {
             let next = all[(i + 1) % count].clone();
@@ -421,7 +421,7 @@ impl Desktop {
                 .group_hover(hover, |s| s.opacity(1.))
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .child(icon("copy", 13., c.muted))
-                .tooltip(|w, cx| Tooltip::new("Copy response").build(w, cx)),
+                .tooltip(|w, cx| Tooltip::new(tr("Copy response")).build(w, cx)),
             );
         }
         if !m.text.is_empty() && !m.questions.iter().any(|q| q.title == m.text) {

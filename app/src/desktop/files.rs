@@ -1118,7 +1118,7 @@ impl Desktop {
                                 .px(px(4.))
                                 .hover(move |s| s.bg(rgb(c.raised)))
                                 .child(format!("Ln {}, Col {}", pos.line + 1, pos.character + 1))
-                                .tooltip(|w, cx| Tooltip::new("Go to line  Ctrl+L").build(w, cx)),
+                                .tooltip(|w, cx| Tooltip::new(tr("Go to line  Ctrl+L")).build(w, cx)),
                             )
                             .child(if doc.crlf { "CRLF" } else { "LF" })
                             .child("UTF-8")
@@ -1138,7 +1138,7 @@ impl Desktop {
                             t.show_gallery(vec![photo.clone()], 0, w, cx)
                         }),
                     )
-                    .tooltip(|w, cx| Tooltip::new("View image").build(w, cx))
+                    .tooltip(|w, cx| Tooltip::new(tr("View image")).build(w, cx))
                     .child(
                         img(tab.path.clone())
                             .size_full()

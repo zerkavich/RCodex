@@ -861,7 +861,7 @@ impl Desktop {
                     .gap(px(9.))
                     .text_color(rgb(c.muted))
                     .child(icon("check", 24., c.muted))
-                    .child("No changes"),
+                    .child(tr("No changes")),
             );
         }
         if plan.partial {

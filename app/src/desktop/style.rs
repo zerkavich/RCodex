@@ -265,7 +265,58 @@ pub(super) fn button(
                 .flex_shrink_0()
                 .text_color(rgb(color)),
         )
-        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+        .tooltip_show_delay(Duration::from_millis(220))
+        .tooltip(move |w, cx| fast_tooltip(tip.clone(), None, c, c.bg == 0xffffff, w, cx))
+}
+
+struct FastTooltip {
+    text: SharedString,
+    max_w: Option<f32>,
+    bg: u32,
+    fg: u32,
+    border: u32,
+}
+
+impl Render for FastTooltip {
+    fn render(&mut self, _: &mut Win, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .bg(rgb(self.bg))
+            .text_color(rgb(self.fg))
+            .border_1()
+            .border_color(rgb(self.border))
+            .rounded(px(9.))
+            .px(px(10.))
+            .py(px(5.))
+            .text_size(px(12.5))
+            .line_height(px(17.))
+            .when_some(self.max_w, |d, mw| d.max_w(px(mw)))
+            .child(self.text.clone())
+    }
+}
+
+/// Lightweight native tooltip matching Codex Desktop surface tokens without
+/// `gpui-component`'s extra `.m_3()` margin, `shadow_md()` pass, or action lookup.
+pub(super) fn fast_tooltip(
+    text: impl Into<SharedString>,
+    max_w: Option<f32>,
+    c: Colors,
+    light: bool,
+    _: &mut Win,
+    cx: &mut App,
+) -> AnyView {
+    let (bg, fg, border) = if light {
+        (0x18181b, 0xfafafa, 0x27272a)
+    } else {
+        (0x26262a, 0xf4f4f5, c.badge)
+    };
+    cx.new(|_| FastTooltip {
+        text: text.into(),
+        max_w,
+        bg,
+        fg,
+        border,
+    })
+    .into()
 }
 pub(super) fn pill(
     id: &'static str,

@@ -102,6 +102,48 @@ pub(super) fn excerpt<'a>(
         return None;
     }
     let preview = sample(source);
+    let cacheable = source.len() <= 8192;
+    let key = cacheable.then(|| {
+        (
+            width.max(30.).to_bits(),
+            size.to_bits(),
+            family.clone(),
+            preview.to_owned(),
+            source.len() > preview.len() && !source[preview.len()..].trim().is_empty(),
+        )
+    });
+    thread_local! {
+        static CACHE: std::cell::RefCell<
+            std::collections::HashMap<(u32, u32, SharedString, String, bool), Option<usize>>,
+        > = std::cell::RefCell::new(std::collections::HashMap::new());
+    }
+    if let Some(ref k) = key
+        && let Some(cached) = CACHE.with(|c| c.borrow().get(k).copied())
+    {
+        return cached.and_then(|end| source.get(..end));
+    }
+    let result = compute_excerpt(source, preview, width, size, family, w);
+    if let Some(k) = key {
+        let len = result.map(|s| s.len());
+        CACHE.with(|c| {
+            let mut map = c.borrow_mut();
+            if map.len() >= 192 {
+                map.clear();
+            }
+            map.insert(k, len);
+        });
+    }
+    result
+}
+
+fn compute_excerpt<'a>(
+    source: &'a str,
+    preview: &'a str,
+    width: f32,
+    size: f32,
+    family: SharedString,
+    w: &Win,
+) -> Option<&'a str> {
     // Measure wrapped rows, not newline count. This is cached by the same
     // window text system that lays out the selectable text below.
     let run = TextRun {

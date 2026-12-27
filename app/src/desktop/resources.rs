@@ -148,44 +148,46 @@ impl Desktop {
                 group = group.child(line(c))
             }
             let open = file.href.clone();
+            let open_btn = file.href.clone();
             let more = file.href.clone();
             let context = more.clone();
             let raw_hint = file.path.to_string_lossy();
             let hint = short_path(&raw_hint, 64);
+            let light = self.prefs().light;
             let can_open = file.preview || can_loopback_preview(&file.path);
             let action = tr(if can_open {
                 "Open"
             } else {
                 "Show in folder"
             });
-            let color = match file.icon {
-                "file-archive" => {
-                    if self.prefs().light {
-                        0x916617
-                    } else {
-                        0xe8bc69
-                    }
-                }
-                "file-spreadsheet" => c.good,
-                "presentation" => {
-                    if self.prefs().light {
-                        0xc2431c
-                    } else {
-                        0xff9472
-                    }
-                }
-                "file-code" | "file-image" => c.purple,
-                _ => {
-                    if self.prefs().light {
-                        0x3869b5
-                    } else {
-                        0x83b6f9
-                    }
-                }
-            };
             let open_id = SharedString::from(format!("open-answer-output-{i}-{j}"));
+            let open_pill_id = SharedString::from(format!("open-answer-pill-{i}-{j}"));
             let more_id = SharedString::from(format!("choose-answer-output-{i}-{j}"));
+            let row_id = SharedString::from(format!("answer-output-row-{i}-{j}"));
             let wide = width > if can_open { 265. } else { 380. };
+            let glyph: AnyElement = if file.icon == "file-image" {
+                row()
+                    .justify_center()
+                    .size(px(34.))
+                    .flex_shrink_0()
+                    .rounded(px(9.))
+                    .bg(rgb(c.raised))
+                    .child(icon(file.icon, 19., c.purple))
+                    .into_any_element()
+            } else {
+                row()
+                    .justify_center()
+                    .size(px(34.))
+                    .flex_shrink_0()
+                    .rounded(px(9.))
+                    .bg(rgb(c.raised))
+                    .child(super::conversation::file_card_icon(
+                        &raw_hint,
+                        light,
+                        self.last_scale,
+                    ))
+                    .into_any_element()
+            };
             let primary = tile(open_id, cx, move |t, w, cx| {
                 t.output_action(&open, Action::Open, w, cx)
             })
@@ -195,15 +197,7 @@ impl Desktop {
             .gap(px(12.))
             .pl(px(14.))
             .pr(px(6.))
-            .child(
-                row()
-                    .justify_center()
-                    .size(px(34.))
-                    .flex_shrink_0()
-                    .rounded(px(9.))
-                    .bg(rgb(c.raised))
-                    .child(icon(file.icon, 19., color)),
-            )
+            .child(glyph)
             .child(
                 col()
                     .flex_1()
@@ -222,21 +216,23 @@ impl Desktop {
                             .text_color(rgb(c.muted)),
                     ),
             )
-            .when(wide, |s| {
-                s.child(
-                    row()
-                        .h(px(28.))
-                        .px(px(11.))
-                        .flex_shrink_0()
-                        .border_1()
-                        .border_color(rgb(c.badge))
-                        .rounded(px(9.))
-                        .text_size(px(12.8))
-                        .hover(move |v| v.bg(rgb(c.raised)))
-                        .child(action),
-                )
-            })
-            .tooltip(move |w, cx| Tooltip::new(hint.clone()).max_w(px(460.)).build(w, cx));
+            .tooltip_show_delay(Duration::from_millis(200))
+            .tooltip(move |w, cx| fast_tooltip(hint.clone(), Some(460.), c, light, w, cx));
+            let open_pill = wide.then(|| {
+                tile(open_pill_id, cx, move |t, w, cx| {
+                    t.output_action(&open_btn, Action::Open, w, cx)
+                })
+                .h(px(28.))
+                .px(px(11.))
+                .mr(px(4.))
+                .flex_shrink_0()
+                .border_1()
+                .border_color(rgb(c.badge))
+                .rounded(px(9.))
+                .text_size(px(12.8))
+                .hover(move |v| v.bg(rgb(c.raised)))
+                .child(action)
+            });
             let menu = tile(more_id, cx, move |t, _, _| t.output_menu(&more))
                 .size(px(28.))
                 .justify_center()
@@ -248,9 +244,13 @@ impl Desktop {
                     15.,
                     c.subtle,
                 ))
-                .tooltip(|w, cx| Tooltip::new(tr("Choose where to open")).build(w, cx));
+                .tooltip_show_delay(Duration::from_millis(200))
+                .tooltip(move |w, cx| {
+                    fast_tooltip(tr("Choose where to open"), None, c, light, w, cx)
+                });
             group = group.child(
                 row()
+                    .id(row_id)
                     .h(px(64.))
                     .w_full()
                     .pr(px(11.))
@@ -261,6 +261,7 @@ impl Desktop {
                     })
                     .hover(move |s| s.bg(rgb(c.hover)))
                     .child(primary)
+                    .children(open_pill)
                     .child(menu)
                     .on_mouse_down(
                         MouseButton::Right,

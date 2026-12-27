@@ -411,6 +411,24 @@ fn referenced_local_files_parse_cleanly_without_blank_text() {
     let input = draft.input();
     let raw = input[0]["text"].as_str().unwrap();
     assert!(raw.starts_with("Referenced local file: "));
+
+    assert_eq!(
+        crate::model::display_thread_title(
+            r"Referenced local file: C:\Users\U S E R\Downloads\Лекция 15.pdf"
+        ),
+        "Лекция 15.pdf"
+    );
+    assert_eq!(
+        crate::model::display_thread_title(
+            "Referenced local file: D:\\a.pdf\n\nReferenced local file: D:\\b.docx"
+        ),
+        "a.pdf (+1)"
+    );
+    assert_eq!(
+        crate::model::display_thread_title("Check this\n\nReferenced local file: D:\\notes.md"),
+        "Check this"
+    );
+    assert_eq!(crate::model::display_thread_title("Plain title"), "Plain title");
 }
 
 #[test]

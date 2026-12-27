@@ -242,7 +242,7 @@ impl Desktop {
             return div()
                 .text_size(px(13.))
                 .text_color(rgb(c.muted))
-                .child("Loading branches…");
+                .child(tr("Loading branches…"));
         };
         let mut row = row()
             .gap(px(7.))
@@ -285,7 +285,7 @@ impl Desktop {
         body=body.child(div().text_color(rgb(c.muted)).child(view.root.clone()))
             .child(row().gap(px(7.)).child(icon("git-branch",15.,c.muted)).child(label(view.branch.clone()).max_w(px(156.)))
                 .child(icon("arrow-right",14.,c.muted)).child(label(destination.to_owned()).flex_1()))
-            .child(div().text_color(rgb(c.muted)).child("Updates the local checkout. Other windows using this project will see the same files."));
+            .child(div().text_color(rgb(c.muted)).child(tr("Updates the local checkout. Other windows using this project will see the same files.")));
         if let Some(msg) = self
             .branches
             .problem

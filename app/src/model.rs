@@ -1279,6 +1279,27 @@ pub fn parse_referenced_files(raw: &str) -> (String, Vec<String>) {
     (kept.join("\n").trim().to_owned(), files)
 }
 
+/// Human-friendly title for display only (keeps raw server title intact for RPCs).
+pub fn display_thread_title(raw: &str) -> String {
+    let (body, files) = parse_referenced_files(raw);
+    if files.is_empty() {
+        return raw.to_owned();
+    }
+    if !body.is_empty() {
+        return body;
+    }
+    let first = Path::new(&files[0])
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .unwrap_or(&files[0]);
+    if files.len() > 1 {
+        format!("{first} (+{})", files.len() - 1)
+    } else {
+        first.to_owned()
+    }
+}
+
 pub fn is_pasted_text_path(path: &str) -> bool {
     let p = Path::new(path);
     let ext_ok = p

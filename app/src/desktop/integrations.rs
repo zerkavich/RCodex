@@ -442,7 +442,7 @@ impl Desktop {
                 .text_color(rgb(c.subtle))
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .child(icon("arrow-left", 14., c.subtle))
-                .child("Back"),
+                .child(tr("Back")),
             )
         }
         if let Some(i) = index {
@@ -756,7 +756,7 @@ impl Desktop {
                 .child(text.to_owned()),
         )
         .child(icon("arrow-up-left", 15., c.muted))
-        .tooltip(|w, cx| Tooltip::new("Add to draft").build(w, cx))
+        .tooltip(|w, cx| Tooltip::new(tr("Add to draft")).build(w, cx))
     }
     fn plugin_page(&self, p: &Plugin, c: Colors, cx: &mut Cx) -> Div {
         let inv = &self.session.extensions;
@@ -882,7 +882,7 @@ impl Desktop {
                     .justify_center()
                     .hover(move |s| s.bg(rgb(c.raised)))
                     .child(icon("copy", 14., c.muted))
-                    .tooltip(|w, cx| Tooltip::new("Copy tool name").build(w, cx)),
+                    .tooltip(|w, cx| Tooltip::new(tr("Copy tool name")).build(w, cx)),
                 ),
             );
             count += 1

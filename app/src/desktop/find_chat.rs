@@ -452,7 +452,7 @@ impl Desktop {
                     .text_color(rgb(c.muted))
                     .hover(move |s| s.bg(rgb(c.hover)).text_color(rgb(c.fg)))
                     .child(icon("x", 14., c.muted))
-                    .tooltip(|w, cx| Tooltip::new("Close find  Esc").build(w, cx)),
+                    .tooltip(|w, cx| Tooltip::new(tr("Close find  Esc")).build(w, cx)),
             );
         let bottom_row = row()
             .w_full()
@@ -470,7 +470,7 @@ impl Desktop {
                     .items_center()
                     .hover(move |s| s.bg(rgb(c.hover)))
                     .child(icon("chevron-up", 14., c.subtle))
-                    .tooltip(|w, cx| Tooltip::new("Previous result  Shift+Enter").build(w, cx)),
+                    .tooltip(|w, cx| Tooltip::new(tr("Previous result  Shift+Enter")).build(w, cx)),
             )
             .child(
                 tile("find-later", cx, |t, _, _| t.change_hit(false))
@@ -481,7 +481,7 @@ impl Desktop {
                     .items_center()
                     .hover(move |s| s.bg(rgb(c.hover)))
                     .child(icon("chevron-down", 14., c.subtle))
-                    .tooltip(|w, cx| Tooltip::new("Next result  Enter").build(w, cx)),
+                    .tooltip(|w, cx| Tooltip::new(tr("Next result  Enter")).build(w, cx)),
             )
             .child(space())
             .when(!diff && results.loading_turn, |s| {
