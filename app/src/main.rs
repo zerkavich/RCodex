@@ -79,6 +79,11 @@ fn main() {
             let (app_id, title) = app_identity(preview);
             cx.set_app_identity(app_id, title);
             gpui_component::init(cx);
+            gpui_base::TooltipDefaults::new()
+                .with_move_transition(false)
+                .with_show_delay(std::time::Duration::from_millis(350))
+                .with_grace_period(std::time::Duration::from_millis(120))
+                .install(cx);
             gpui_base::set_reduce_motion_preference(gpui_base::ReduceMotionPreference::Allow, cx);
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
             gpui_base::LayoutDirection::Ltr.set_global(cx);

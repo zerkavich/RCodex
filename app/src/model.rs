@@ -1255,6 +1255,30 @@ pub fn parse_pasted_text_blocks(raw: &str) -> (String, Vec<PastedTextBlock>) {
     (out.trim().to_owned(), blocks)
 }
 
+/// Extract standalone `Referenced local file: <path>` lines from a user message
+/// (with or without leading blank lines) so the UI renders clean file cards instead
+/// of raw path text.
+pub fn parse_referenced_files(raw: &str) -> (String, Vec<String>) {
+    const PREFIX: &str = "Referenced local file: ";
+    let mut kept = Vec::new();
+    let mut files = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if let Some(path) = trimmed.strip_prefix(PREFIX) {
+            let clean = path.trim();
+            if !clean.is_empty() {
+                files.push(clean.to_owned());
+                continue;
+            }
+        }
+        kept.push(line);
+    }
+    if files.is_empty() {
+        return (raw.to_owned(), files);
+    }
+    (kept.join("\n").trim().to_owned(), files)
+}
+
 pub fn is_pasted_text_path(path: &str) -> bool {
     let p = Path::new(path);
     let ext_ok = p
@@ -1334,10 +1358,16 @@ impl Draft {
                     }
                     text.push_str(&block);
                 } else {
-                    text.push_str(&format!("\n\nReferenced local file: {file}"));
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(&format!("Referenced local file: {file}"));
                 }
             } else {
-                text.push_str(&format!("\n\nReferenced local file: {file}"))
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(&format!("Referenced local file: {file}"))
             }
         }
         let mut mention_prefixes = Vec::new();

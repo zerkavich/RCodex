@@ -1303,7 +1303,9 @@ impl Desktop {
         match m.role {
             Role::User => {
                 let (display_txt, pasted_blocks) = crate::model::parse_pasted_text_blocks(&txt);
+                let (display_txt, ref_files) = crate::model::parse_referenced_files(&display_txt);
                 let has_pasted = !pasted_blocks.is_empty();
+                let has_refs = !ref_files.is_empty();
                 let txt = display_txt;
                 let key = format!("user-expanded/{id}");
                 let motion_key = format!("{}-{key}", src.prefix());
@@ -1653,7 +1655,65 @@ impl Desktop {
                     }
                     inner = inner.items_end().child(chips);
                 }
-                if !txt.is_empty() || !has_pasted {
+                if has_refs {
+                    let scale = w.scale_factor();
+                    let light = self.prefs().light;
+                    let mut refs = col()
+                        .gap(px(6.))
+                        .mb(px(if txt.is_empty() { 0. } else { 6. }))
+                        .items_end();
+                    for (ri, raw_path) in ref_files.iter().enumerate() {
+                        let name = file_name(raw_path);
+                        let ext_label = Path::new(raw_path)
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .map(|e| e.to_ascii_uppercase())
+                            .filter(|e| !e.is_empty() && e.len() <= 8)
+                            .unwrap_or_else(|| tr("Файл").to_owned());
+                        let open_path = raw_path.clone();
+                        let hint = resources::short_path(raw_path, 64);
+                        let card = tile(("ref-file", id_ix * 31 + ri), cx, move |t, w, cx| {
+                            t.preview_attachment(&open_path, w, cx)
+                        })
+                        .max_w(px(width * 0.70))
+                        .gap(px(10.))
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(px(12.))
+                        .bg(rgb(c.raised))
+                        .border_1()
+                        .border_color(rgb(c.border))
+                        .hover(move |s| s.bg(rgb(c.hover)))
+                        .child(
+                            row()
+                                .justify_center()
+                                .size(px(30.))
+                                .flex_shrink_0()
+                                .child(file_card_icon(raw_path, light, scale)),
+                        )
+                        .child(
+                            col()
+                                .min_w_0()
+                                .gap(px(1.))
+                                .overflow_hidden()
+                                .child(
+                                    label(name)
+                                        .text_size(px(13. * z))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(c.fg)),
+                                )
+                                .child(
+                                    label(ext_label)
+                                        .text_size(px(11.5 * z))
+                                        .text_color(rgb(c.muted)),
+                                ),
+                        )
+                        .tooltip(move |w, cx| Tooltip::new(hint.clone()).max_w(px(460.)).build(w, cx));
+                        refs = refs.child(card);
+                    }
+                    inner = inner.items_end().child(refs);
+                }
+                if !txt.is_empty() || (!has_pasted && !has_refs) {
                     inner = inner.items_end().child(
                         div()
                             .relative()

@@ -156,6 +156,14 @@ impl Desktop {
         self.parity_ui.auto_prompt.update(cx, |s, cx| {
             s.set_placeholder(tr("Промпт по расписанию…"), w, cx)
         });
+        for (input, text) in self.inspector.inputs.iter().zip([
+            "Search skills",
+            "Search apps and plugins",
+            "Search MCP servers",
+            "Search tools",
+        ]) {
+            input.update(cx, |s, cx| s.set_placeholder(tr(text), w, cx));
+        }
         self.localize_solver(w, cx);
     }
 

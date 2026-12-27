@@ -368,6 +368,7 @@ impl Desktop {
                 .relative()
                 .flex_1()
                 .min_w_0()
+                .pr(px(4.))
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .child(title)
@@ -396,6 +397,7 @@ impl Desktop {
             entry = entry.child(
                 label(short_time(t.updated))
                     .flex_shrink_0()
+                    .pl(px(4.))
                     .text_size(px(12. * z))
                     .text_color(rgb(c.muted)),
             )

@@ -33,7 +33,7 @@ impl Inspector {
                 "Search MCP servers",
                 "Search tools",
             ]
-            .map(|text| cx.new(|c| InputState::new(w, c).placeholder(text))),
+            .map(|text| cx.new(|c| InputState::new(w, c).placeholder(tr(text)))),
             selection: None,
             pending: Pending::None,
             preview: None,
@@ -623,7 +623,7 @@ impl Desktop {
             )
             .child(path_row(&skill.path, c, cx))
             .when(!skill.plugin.is_empty(), |s| {
-                s.child(note(format!("From {}", skill.plugin), c))
+                s.child(note(format!("{} {}", tr("From"), skill.plugin), c))
             });
         if let Some(error) = &inv.skill_error {
             body = body.child(note(error, c).text_color(rgb(c.bad)))
@@ -1049,19 +1049,19 @@ impl Desktop {
                     out = out.child(note(msg, c).text_color(rgb(c.bad)))
                 }
                 if self.inspector.waiting() {
-                    out=out.child(self.confirm_change("Reload MCP server configuration for this Codex session? This can reconnect configured tools.","Reload",c,cx))
+                    out=out.child(self.confirm_change(tr("Reload MCP server configuration for this Codex session? This can reconnect configured tools."),tr("Reload"),c,cx))
                 } else {
                     out = out.child(
                         row()
                             .gap(px(9.))
-                            .child(note("Servers configured in Codex", c).flex_1())
+                            .child(note(tr("Servers configured in Codex"), c).flex_1())
                             .child(
                                 pill(
                                     "mcp-reload",
                                     if inv.reloading {
-                                        "Reloading…"
+                                        tr("Reloading…")
                                     } else {
-                                        "Reload"
+                                        tr("Reload")
                                     },
                                     false,
                                     c,
@@ -1098,11 +1098,11 @@ impl Desktop {
                         }
                         if heading {
                             out = out.child(category(
-                                if from_plugin {
+                                tr(if from_plugin {
                                     "From plugins"
                                 } else {
                                     "Servers"
-                                },
+                                }),
                                 c,
                             ));
                             heading = false

@@ -300,7 +300,15 @@ impl Desktop {
             .and_then(|e| e.to_str())
             .unwrap_or_default()
             .to_ascii_lowercase();
-        if matches!(ext.as_str(), "pdf" | "pptx" | "ppt" | "docx" | "doc" | "xlsx" | "xls" | "zip" | "7z" | "rar" | "tar" | "gz" | "exe" | "dll" | "mp4" | "mkv" | "mov" | "avi" | "webm" | "mp3" | "wav" | "ogg") {
+        if ext == "pdf" {
+            self.preview_local_file_in_browser(&path, w, cx);
+            return;
+        }
+        if matches!(ext.as_str(), "docx" | "xlsx" | "pptx") {
+            self.preview_office_file_in_browser(path, w, cx);
+            return;
+        }
+        if matches!(ext.as_str(), "ppt" | "doc" | "xls" | "zip" | "7z" | "rar" | "tar" | "gz" | "exe" | "dll" | "mp4" | "mkv" | "mov" | "avi" | "webm" | "mp3" | "wav" | "ogg") {
             cx.reveal_path(&path);
             return;
         }

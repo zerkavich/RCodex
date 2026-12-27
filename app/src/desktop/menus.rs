@@ -241,7 +241,7 @@ impl Desktop {
                 use resources::Action;
                 if let Some(file) = self.find_output(&self.target) {
                     heading!(file.name);
-                    if file.preview {
+                    if file.preview || resources::can_loopback_preview(&file.path) {
                         let href = self.target.clone();
                         item!(
                             "file-text",
@@ -756,11 +756,10 @@ impl Desktop {
                     tr("Аккаунт").into()
                 });
                 if self.session.signed_in {
-                    item!("user-round", tr("Profile"), "", |t, w, cx| t.show_modal(
-                        Modal::Profile,
-                        w,
-                        cx
-                    ));
+                    item!("user-round", tr("Profile"), "", |t, w, cx| {
+                        t.show_modal(Modal::Settings, w, cx);
+                        t.select_page(settings::Page::Account, cx);
+                    });
                 } else {
                     item!("log-in", tr("Sign in with ChatGPT"), "", |t, _, _| {
                         t.login_waiting = true;

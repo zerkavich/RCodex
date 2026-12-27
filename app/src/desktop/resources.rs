@@ -10,6 +10,35 @@ pub(super) enum Action {
     Attach,
     Save,
 }
+pub(super) fn can_loopback_preview(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "pdf" | "html" | "htm" | "svg" | "docx" | "xlsx" | "pptx"
+            )
+        })
+}
+pub(super) fn short_path(path: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = path.chars().collect();
+    if chars.len() <= max_chars || max_chars < 16 {
+        return path.to_owned();
+    }
+    let sep = path.rfind(['\\', '/']).map(|idx| path[..idx].chars().count());
+    let file_len = sep.map(|s| chars.len().saturating_sub(s)).unwrap_or(0);
+    let tail_keep = if file_len > 0 && file_len + 12 < max_chars {
+        file_len
+    } else {
+        (max_chars / 2).saturating_sub(1)
+    };
+    let head_keep = max_chars.saturating_sub(tail_keep + 1).max(6);
+    let mut out = String::with_capacity(max_chars + 4);
+    out.extend(&chars[..head_keep]);
+    out.push('…');
+    out.extend(&chars[chars.len() - tail_keep..]);
+    out
+}
 impl Desktop {
     pub(super) fn output_menu(&mut self, href: &str) {
         self.target = href.to_owned();
@@ -63,6 +92,18 @@ impl Desktop {
                         }
                         match action {
                             Action::Open if active.preview => t.follow_local(&uri, w, cx),
+                            Action::Open if can_loopback_preview(&path) => {
+                                let ext = path
+                                    .extension()
+                                    .and_then(|e| e.to_str())
+                                    .unwrap_or_default()
+                                    .to_ascii_lowercase();
+                                if matches!(ext.as_str(), "docx" | "xlsx" | "pptx") {
+                                    t.preview_office_file_in_browser(path, w, cx);
+                                } else {
+                                    t.preview_local_file_in_browser(&path, w, cx);
+                                }
+                            }
                             Action::Open | Action::Reveal => cx.reveal_path(&path),
                             Action::Attach => {
                                 t.attach(&[path]);
@@ -109,12 +150,14 @@ impl Desktop {
             let open = file.href.clone();
             let more = file.href.clone();
             let context = more.clone();
-            let hint = file.path.to_string_lossy().into_owned();
-            let action = if file.preview {
+            let raw_hint = file.path.to_string_lossy();
+            let hint = short_path(&raw_hint, 64);
+            let can_open = file.preview || can_loopback_preview(&file.path);
+            let action = tr(if can_open {
                 "Open"
             } else {
                 "Show in folder"
-            };
+            });
             let color = match file.icon {
                 "file-archive" => {
                     if self.prefs().light {
@@ -142,7 +185,7 @@ impl Desktop {
             };
             let open_id = SharedString::from(format!("open-answer-output-{i}-{j}"));
             let more_id = SharedString::from(format!("choose-answer-output-{i}-{j}"));
-            let wide = width > if file.preview { 245. } else { 354. };
+            let wide = width > if can_open { 265. } else { 380. };
             let primary = tile(open_id, cx, move |t, w, cx| {
                 t.output_action(&open, Action::Open, w, cx)
             })
@@ -173,7 +216,7 @@ impl Desktop {
                             .font_weight(FontWeight::MEDIUM),
                     )
                     .child(
-                        label(file.kind)
+                        label(tr(file.kind))
                             .text_size(px(12.5))
                             .line_height(px(17.))
                             .text_color(rgb(c.muted)),
@@ -193,7 +236,7 @@ impl Desktop {
                         .child(action),
                 )
             })
-            .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx));
+            .tooltip(move |w, cx| Tooltip::new(hint.clone()).max_w(px(460.)).build(w, cx));
             let menu = tile(more_id, cx, move |t, _, _| t.output_menu(&more))
                 .size(px(28.))
                 .justify_center()
@@ -205,7 +248,7 @@ impl Desktop {
                     15.,
                     c.subtle,
                 ))
-                .tooltip(|w, cx| Tooltip::new("Choose where to open").build(w, cx));
+                .tooltip(|w, cx| Tooltip::new(tr("Choose where to open")).build(w, cx));
             group = group.child(
                 row()
                     .h(px(64.))
@@ -244,7 +287,10 @@ impl Desktop {
                 .text_color(rgb(c.subtle))
                 .text_size(px(13.))
                 .hover(move |s| s.bg(rgb(c.hover)))
-                .child(format!("Show {} more", files.len() - count))
+                .child(crate::i18n::message(
+                    "Show {} more files",
+                    files.len() - count,
+                ))
                 .child(icon("chevron-down", 14., c.muted)),
             )
         }

@@ -386,6 +386,34 @@ fn about_mark_uses_the_full_size_transparent_asset() {
 }
 
 #[test]
+fn referenced_local_files_parse_cleanly_without_blank_text() {
+    let (txt, files) =
+        crate::model::parse_referenced_files("Referenced local file: C:\\Users\\U S E R\\Downloads\\Лекция 15.pdf");
+    assert!(txt.is_empty());
+    assert_eq!(files, vec![r"C:\Users\U S E R\Downloads\Лекция 15.pdf"]);
+
+    let (txt2, files2) = crate::model::parse_referenced_files(
+        "\n\nReferenced local file: D:\\a.pdf\n\nReferenced local file: D:\\b.docx",
+    );
+    assert!(txt2.is_empty());
+    assert_eq!(files2, vec![r"D:\a.pdf", r"D:\b.docx"]);
+
+    let (txt3, files3) =
+        crate::model::parse_referenced_files("Check this\n\nReferenced local file: D:\\notes.md");
+    assert_eq!(txt3, "Check this");
+    assert_eq!(files3, vec![r"D:\notes.md"]);
+
+    let draft = crate::model::Draft {
+        text: String::new(),
+        files: vec![r"C:\Docs\report.pdf".into()],
+        skills: vec![],
+    };
+    let input = draft.input();
+    let raw = input[0]["text"].as_str().unwrap();
+    assert!(raw.starts_with("Referenced local file: "));
+}
+
+#[test]
 fn paths_stay_within_project() {
     let root = Path::new(r"D:\CodexRust\app\src");
     assert!(workspace::document::open(root, &root.join("model.rs")).is_ok());

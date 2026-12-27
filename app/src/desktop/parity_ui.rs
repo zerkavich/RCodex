@@ -536,14 +536,19 @@ impl Desktop {
                 .ml(px(6.)),
             ),
         );
-        if !self.session.parity.gateway_oauth_status.is_empty() {
+        let last = self.session.parity.last_status.as_deref();
+        if !self.session.parity.gateway_oauth_status.is_empty()
+            && last != Some(self.session.parity.gateway_oauth_status.as_str())
+        {
             out = out.child(record(
                 "Gateway OAuth",
                 self.session.parity.gateway_oauth_status.clone(),
                 c,
             ));
         }
-        if !self.session.parity.remote_control_status.is_empty() {
+        if !self.session.parity.remote_control_status.is_empty()
+            && last != Some(self.session.parity.remote_control_status.as_str())
+        {
             out = out.child(record(
                 "Remote Control",
                 self.session.parity.remote_control_status.clone(),
@@ -565,9 +570,11 @@ impl Desktop {
                 .child(input_box(&self.parity_ui.auto_name, "Name", c))
                 .child(
                     row()
-                        .w(px(90.))
+                        .w(px(110.))
                         .h(px(34.))
                         .px(px(10.))
+                        .gap(px(4.))
+                        .flex_shrink_0()
                         .rounded(px(9.))
                         .border_1()
                         .border_color(rgb(c.border))
@@ -577,6 +584,16 @@ impl Desktop {
                                 .appearance(false)
                                 .bordered(false)
                                 .aria_label("Interval minutes"),
+                        )
+                        .child(
+                            label(if crate::i18n::current() == crate::i18n::UiLanguage::Ru {
+                                "мин"
+                            } else {
+                                "min"
+                            })
+                                .text_size(px(11.5))
+                                .text_color(rgb(c.muted))
+                                .flex_shrink_0(),
                         ),
                 ),
         );

@@ -1901,6 +1901,26 @@ const TEXT: &[(&str, &str)] = &[
     ("Запрос Computer Use / cua_repl", "Computer Use / cua_repl request"),
     ("Название задачи", "Task name"),
     ("Промпт по расписанию…", "Scheduled prompt…"),
+    ("Текстовый документ", "Text document"),
+    ("Таблица с разделителями", "Delimited text"),
+    ("Файл данных", "Data file"),
+    ("Веб-исходник", "Web source"),
+    ("Исходный код", "Source code"),
+    ("Изображение", "Image"),
+    ("Документ PDF", "PDF document"),
+    ("Документ", "Document"),
+    ("Презентация", "Presentation"),
+    ("Таблица", "Spreadsheet"),
+    ("Видео", "Video"),
+    ("Аудио", "Audio"),
+    ("Архив", "Archive"),
+    ("Показать в папке", "Show in folder"),
+    ("Выбрать, где открыть", "Choose where to open"),
+    ("Серверы, настроенные в Codex", "Servers configured in Codex"),
+    (
+        "Перезагрузить конфигурацию серверов MCP для этой сессии Codex? Это может переподключить настроенные инструменты.",
+        "Reload MCP server configuration for this Codex session? This can reconnect configured tools.",
+    ),
 ];
 
 #[cfg(test)]
@@ -1924,6 +1944,9 @@ mod tests {
         assert_eq!(UiLanguage::En.text("В списке CUA"), "In CUA allowlist");
         assert_eq!(UiLanguage::En.text("Название задачи"), "Task name");
         assert_eq!(UiLanguage::En.text("Промпт по расписанию…"), "Scheduled prompt…");
+        assert_eq!(UiLanguage::Ru.text("Text document"), "Текстовый документ");
+        assert_eq!(UiLanguage::Ru.text("Show in folder"), "Показать в папке");
+        assert_eq!(UiLanguage::Ru.text("Servers configured in Codex"), "Серверы, настроенные в Codex");
         assert_eq!(UiLanguage::En.text("Доступна новая версия"), "Update available");
         assert_eq!(UiLanguage::Ru.text("Daily"), "Daily");
         assert_eq!(

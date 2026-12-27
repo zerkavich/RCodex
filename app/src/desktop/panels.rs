@@ -1025,7 +1025,7 @@ impl Desktop {
                     )
                     .child(div().h(px(15.)).w(px(1.)).mx(px(2.)).bg(rgb(c.badge)))
                     .child(
-                        button("web-reload", "refresh-cw", "Reload", c, cx, |t, _, _| {
+                        button("web-reload", "refresh-cw", tr("Reload"), c, cx, |t, _, _| {
                             if let Some(v) = t.browser.view() {
                                 v.reload()
                             }
