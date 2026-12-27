@@ -397,7 +397,7 @@ impl Desktop {
     pub(super) fn parity_account_section(&self, c: Colors, cx: &mut Cx) -> Div {
         let mut out = col().w_full().gap(px(0.));
         out = out.child(category(tr("Безопасность и корпоративные функции"), c));
-        if let Some(status) = self.session.parity.last_status.as_deref()
+        if let Some(status) = self.session.parity.status_for("account")
             && !status.is_empty()
         {
             out = out.child(record(tr("Последний ответ сервера"), status.to_owned(), c));
@@ -484,7 +484,7 @@ impl Desktop {
         let oauth_detail = if self.session.parity.gateway_oauth_status.is_empty() {
             tr("Статус account/gatewayOAuth не запрашивался.").to_owned()
         } else {
-            self.session.parity.gateway_oauth_status.clone()
+            self.session.parity.gateway_oauth_status.to_owned()
         };
         out = out.child(
             record("Gateway OAuth", oauth_detail, c)
@@ -533,8 +533,8 @@ impl Desktop {
 
     pub(super) fn parity_connections_page(&self, c: Colors, cx: &mut Cx) -> Div {
         let mut out = col().w_full().flex_shrink_0().gap(px(4.));
-        if let Some(status) = &self.session.parity.last_status {
-            out = out.child(record(tr("Статус"), status.clone(), c));
+        if let Some(status) = self.session.parity.status_for("connections") {
+            out = out.child(record(tr("Статус"), status.to_owned(), c));
         }
         let current = transport::current_remote_target();
         out = out.child(category(tr("Среда выполнения app-server"), c));
@@ -762,7 +762,7 @@ impl Desktop {
                         cx.notify();
                     }
                 }))
-                .child(pill("fs-read-file", tr("Читать"), false, c, cx, |t, _, cx| {
+                .child(pill("fs-read-file", tr("Прочесть"), false, c, cx, |t, _, cx| {
                     let path = t.parity_ui.remote_fs_path.read(cx).value().trim().to_owned();
                     if !path.is_empty() {
                         t.session.parity_fs_read_file(path);
@@ -827,13 +827,13 @@ impl Desktop {
                 .ml(px(6.)),
             ),
         );
-        let last = self.session.parity.last_status.as_deref();
+        let last = self.session.parity.status_for("connections");
         if !self.session.parity.gateway_oauth_status.is_empty()
             && last != Some(self.session.parity.gateway_oauth_status.as_str())
         {
             out = out.child(record(
                 "Gateway OAuth",
-                self.session.parity.gateway_oauth_status.clone(),
+                self.session.parity.gateway_oauth_status.to_owned(),
                 c,
             ));
         }
@@ -842,7 +842,7 @@ impl Desktop {
         {
             out = out.child(record(
                 "Remote Control",
-                self.session.parity.remote_control_status.clone(),
+                self.session.parity.remote_control_status.to_owned(),
                 c,
             ));
         }
@@ -874,7 +874,7 @@ impl Desktop {
                             Input::new(&self.parity_ui.auto_interval)
                                 .appearance(false)
                                 .bordered(false)
-                                .aria_label("Interval minutes"),
+                                .aria_label(tr("Interval minutes")),
                         )
                         .child(
                             label(if crate::i18n::current() == crate::i18n::UiLanguage::Ru {
@@ -1007,8 +1007,8 @@ impl Desktop {
 
     pub(super) fn parity_plugins_section(&self, c: Colors, cx: &mut Cx) -> Div {
         let mut out = col().w_full().flex_shrink_0().gap(px(4.));
-        if let Some(status) = &self.session.parity.last_status {
-            out = out.child(record(tr("Статус"), status.clone(), c));
+        if let Some(status) = self.session.parity.status_for("plugins") {
+            out = out.child(record(tr("Статус"), status.to_owned(), c));
         }
         out = out.child(category(tr("Маркетплейсы"), c));
         out = out.child(
@@ -1276,8 +1276,8 @@ impl Desktop {
     pub(super) fn parity_mcp_section(&self, c: Colors, cx: &mut Cx) -> Div {
         let mut out = col().w_full().flex_shrink_0().gap(px(4.));
         out = out.child(category(tr("Добавить MCP-сервер"), c));
-        if let Some(status) = &self.session.parity.last_status {
-            out = out.child(record(tr("Статус"), status.clone(), c));
+        if let Some(status) = self.session.parity.status_for("mcp") {
+            out = out.child(record(tr("Статус"), status.to_owned(), c));
         }
         out = out.child(
             row()
@@ -1396,8 +1396,8 @@ impl Desktop {
     pub(super) fn parity_skills_section(&self, c: Colors, cx: &mut Cx) -> Div {
         let mut out = col().w_full().flex_shrink_0().gap(px(4.));
         out = out.child(category(tr("Дополнительные папки навыков"), c));
-        if let Some(status) = &self.session.parity.last_status {
-            out = out.child(record(tr("Статус"), status.clone(), c));
+        if let Some(status) = self.session.parity.status_for("skills") {
+            out = out.child(record(tr("Статус"), status.to_owned(), c));
         }
         out = out.child(
             row()
@@ -1480,8 +1480,8 @@ impl Desktop {
 
     pub(super) fn parity_agent_section(&self, c: Colors, cx: &mut Cx) -> Div {
         let mut out = col().w_full().flex_shrink_0().gap(px(4.));
-        if let Some(status) = &self.session.parity.last_status {
-            out = out.child(record(tr("Статус"), status.clone(), c));
+        if let Some(status) = self.session.parity.status_for("agent") {
+            out = out.child(record(tr("Статус"), status.to_owned(), c));
         }
 
         // Windows Sandbox
@@ -1714,7 +1714,7 @@ impl Desktop {
         }
 
         // Hooks
-        out = out.child(category("Hooks", c));
+        out = out.child(category(tr("Hooks"), c));
         if self.session.parity.hooks.is_empty() {
             out = out.child(
                 record(tr("Нет настроенных хуков"), "", c).child(pill(

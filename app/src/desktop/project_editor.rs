@@ -287,7 +287,7 @@ impl Desktop {
                 .text_size(px(12.))
                 .text_color(rgb(c.muted))
                 .hover(move |s| s.bg(rgb(c.hover)).text_color(rgb(c.fg)))
-                .child("Make primary"),
+                .child(tr("Make primary")),
             )
         }
         if !busy {
@@ -419,7 +419,7 @@ impl Desktop {
                             .justify_center()
                             .py(px(18.))
                             .text_color(rgb(c.muted))
-                            .child("Add folders Codex can read and edit"),
+                            .child(tr("Add folders Codex can read and edit")),
                     )
                 }
             } else {
@@ -445,13 +445,13 @@ impl Desktop {
                         .gap(px(9.))
                         .hover(move |s| s.bg(rgb(c.hover)))
                         .child(icon("plus", 16., c.subtle))
-                        .child("Add folder"),
+                        .child(tr("Add folder")),
                 )
             }
             body = body.child(
                 col()
                     .gap(px(7.))
-                    .child(label("Source folders").font_weight(FontWeight::MEDIUM))
+                    .child(label(tr("Source folders")).font_weight(FontWeight::MEDIUM))
                     .child(list),
             );
             if let Some(location) = &editor.location {
@@ -465,7 +465,7 @@ impl Desktop {
                 div()
                     .text_color(rgb(c.muted))
                     .text_size(px(12.5))
-                    .child("Changes sync with the project list in your local Codex app."),
+                    .child(tr("Changes sync with the project list in your local Codex app.")),
             );
             if !busy {
                 if editing {
@@ -482,7 +482,7 @@ impl Desktop {
                             .rounded(px(7.))
                             .text_color(rgb(c.bad))
                             .hover(move |s| s.bg(rgb(c.hover)))
-                            .child(label("Remove local project")),
+                            .child(label(tr("Remove local project"))),
                         )
                         .child(space())
                 }

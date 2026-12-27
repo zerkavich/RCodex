@@ -464,7 +464,7 @@ impl Desktop {
                             Input::new(input)
                                 .bordered(false)
                                 .appearance(false)
-                                .aria_label("Filter list")
+                                .aria_label(tr("Filter list"))
                                 .text_size(px(13.5)),
                         ),
                     )
@@ -561,7 +561,7 @@ impl Desktop {
                 row()
                     .gap(px(8.))
                     .justify_end()
-                    .child(pill("integration-no", "Cancel", false, c, cx, |t, _, _| {
+                    .child(pill("integration-no", tr("Cancel"), false, c, cx, |t, _, _| {
                         t.inspector.pending = Pending::None
                     }))
                     .child(pill(
@@ -672,7 +672,7 @@ impl Desktop {
         }
         if on && !skill.prompt.is_empty() {
             body = body
-                .child(category("Suggested prompt", c))
+                .child(category(tr("Suggested prompt"), c))
                 .child(self.starter(0, &skill.prompt, &skill.name, &skill.path, c, cx))
         }
         if safe_skill_path(Path::new(&skill.path)) {
@@ -808,7 +808,7 @@ impl Desktop {
                 move |t, w, cx| t.mention(&name, &path, "", w, cx),
             )));
         if !p.starters.is_empty() {
-            body = body.child(category("Try it out", c))
+            body = body.child(category(tr("Try it out"), c))
         }
         for (i, prompt) in p.starters.iter().enumerate() {
             body = body.child(self.starter(i, prompt, &info.name, &p.key, c, cx))

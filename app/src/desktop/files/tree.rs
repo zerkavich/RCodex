@@ -385,7 +385,7 @@ impl Desktop {
             .when(loading, |s| s.child(self.spinner(230000 + i, c.muted)))
             .when(
                 open && tree.loaded.get(&path).is_some_and(Vec::is_empty),
-                |s| s.child(label("Empty").text_size(px(11.5)).text_color(rgb(c.dim))),
+                |s| s.child(label(tr("Empty")).text_size(px(11.5)).text_color(rgb(c.dim))),
             )
             .when(dirty, |s| {
                 s.child(div().rounded_full().size(px(6.)).bg(rgb(c.good)))
@@ -417,7 +417,7 @@ impl Desktop {
         let tree = &files.tree;
         let mut out = col().flex_1().min_h_0().w_full().pb(px(10.));
         if files.loading {
-            return out.child(label("Opening…").m(px(16.)).text_color(rgb(c.muted)));
+            return out.child(label(tr("Opening…")).m(px(16.)).text_color(rgb(c.muted)));
         }
         out = out.child(
             row()
@@ -435,7 +435,7 @@ impl Desktop {
                         Input::new(&self.file_filter)
                             .appearance(false)
                             .bordered(false)
-                            .aria_label("Filter files")
+                            .aria_label(tr("Filter files"))
                             .text_size(px(13.)),
                     ),
                 )
@@ -485,7 +485,7 @@ impl Desktop {
         }
         if tree.matches.limited || tree.len() >= 20000 {
             out = out.child(
-                label("Showing a partial list. Narrow your search.")
+                label(tr("Showing a partial list. Narrow your search."))
                     .px(px(16.))
                     .py(px(5.))
                     .text_color(rgb(c.muted))

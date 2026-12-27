@@ -185,11 +185,11 @@ impl Desktop {
                                     .text_size(px(13.)),
                             )
                             .child(space())
-                            .child(pill("key-cancel", "Cancel", false, c, cx, |t, _, _| {
+                            .child(pill("key-cancel", tr("Cancel"), false, c, cx, |t, _, _| {
                                 t.key_editor.clear()
                             }))
                             .child(
-                                pill("key-apply", "Save", true, c, cx, |t, _, _| t.save_key())
+                                pill("key-apply", tr("Save"), true, c, cx, |t, _, _| t.save_key())
                                     .opacity(
                                         if editor.candidate.is_empty() || editor.error.is_some() {
                                             0.4
@@ -203,10 +203,10 @@ impl Desktop {
         }
         if matches!(editor.mode, Mode::Reset) {
             return toolbar.child(col().px(px(14.)).py(px(12.)).gap(px(7.)).rounded(px(12.)).bg(rgb(c.raised))
-                .child(label("Reset all keyboard shortcuts?").font_weight(FontWeight::SEMIBOLD))
-                .child(div().text_size(px(13.)).text_color(rgb(c.muted)).child("This restores the defaults for every shortcut, including hidden shortcuts."))
+                .child(label(tr("Reset all keyboard shortcuts?")).font_weight(FontWeight::SEMIBOLD))
+                .child(div().text_size(px(13.)).text_color(rgb(c.muted)).child(tr("This restores the defaults for every shortcut, including hidden shortcuts.")))
                 .child(row().gap(px(7.)).child(space())
-                    .child(pill("key-keep","Cancel",false,c,cx,|t,_,_|t.key_editor.clear()))
+                    .child(pill("key-keep",tr("Cancel"),false,c,cx,|t,_,_|t.key_editor.clear()))
                     .child(pill("key-reset",tr("Reset all"),true,c,cx,|t,_,_|{
                         t.session.prefs.shortcuts.clear();t.session.save();t.key_editor.clear()
                     }))));
@@ -230,14 +230,14 @@ impl Desktop {
                             Input::new(&editor.input)
                                 .bordered(false)
                                 .appearance(false)
-                                .aria_label("Search keyboard shortcuts")
+                                .aria_label(tr("Search keyboard shortcuts"))
                                 .text_size(px(13.5)),
                         ),
                     )
                 })
                 .when(listening, |s| {
                     s.child(
-                        label("Press shortcut to search")
+                        label(tr("Press shortcut to search"))
                             .text_color(rgb(c.muted))
                             .flex_1()
                             .text_size(px(13.5)),

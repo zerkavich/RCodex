@@ -259,7 +259,7 @@ impl Desktop {
                         .px(px(12.))
                         .rounded_full()
                         .hover(|s| s.opacity(0.8))
-                        .child("Save"),
+                        .child(tr("Save")),
                     )
                 }
                 State::Running => {

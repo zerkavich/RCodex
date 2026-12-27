@@ -153,7 +153,7 @@ impl Desktop {
             } else {
                 if !form.fields.is_empty() {
                     content = content.child(
-                        label("Review your answers")
+                        label(tr("Review your answers"))
                             .text_size(px(13.5))
                             .font_weight(FontWeight::MEDIUM),
                     );

@@ -32,7 +32,7 @@ pub(super) struct Tools {
 impl Tools {
     pub fn new(w: &mut Win, cx: &mut Cx) -> Self {
         Self {
-            input: cx.new(|c| InputState::new(w, c).placeholder("Find in terminal")),
+            input: cx.new(|c| InputState::new(w, c).placeholder(tr("Find in terminal"))),
             owner: None,
             case: false,
             revision: 0,
@@ -222,7 +222,7 @@ impl Desktop {
                         .rounded(px(5.))
                         .bg(rgb(0x303031))
                         .child(icon("arrow-down", 13., 0xd5d5d8))
-                        .child("Latest"),
+                        .child(tr("Latest")),
                     )
                 });
         }
@@ -249,7 +249,7 @@ impl Desktop {
                         Input::new(&self.term_tools.input)
                             .appearance(false)
                             .bordered(false)
-                            .aria_label("Find in terminal"),
+                            .aria_label(tr("Find in terminal")),
                     ),
                 )
                 .child(label(status).text_size(px(11.)).text_color(rgb(c.muted))),

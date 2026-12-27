@@ -21,7 +21,7 @@ impl Field {
             input: cx.new(|cx| {
                 TextareaState::new(w, cx)
                     .auto_grow(1, 4)
-                    .placeholder("Reply…")
+                    .placeholder(tr("Reply…"))
                     .submit_on_enter(false)
             }),
             key: None,
@@ -324,7 +324,7 @@ impl Desktop {
                                 .xsmall()
                                 .appearance(false)
                                 .bordered(false)
-                                .aria_label("Answer question")
+                                .aria_label(tr("Answer question"))
                                 .text_size(px(13.7)),
                         ),
                 )

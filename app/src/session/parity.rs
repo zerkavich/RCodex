@@ -99,6 +99,7 @@ pub struct ParityState {
     pub realtime_active: bool,
     pub config_requirements_note: String,
     pub last_status: Option<String>,
+    pub last_status_scope: &'static str,
     pub loading: bool,
 }
 
@@ -178,7 +179,25 @@ pub struct ImportItem {
     pub raw: Value,
 }
 
+impl ParityState {
+    pub fn status_for(&self, scope: &str) -> Option<&str> {
+        let s = self.last_status.as_deref()?;
+        if s.is_empty() {
+            return None;
+        }
+        if self.last_status_scope.is_empty() || self.last_status_scope == scope {
+            Some(s)
+        } else {
+            None
+        }
+    }
+}
+
 impl Session {
+    fn set_parity_status(&mut self, scope: &'static str, msg: String) {
+        self.parity.last_status_scope = scope;
+        self.parity.last_status = Some(msg);
+    }
     pub fn parity_list_plugins(&mut self, force: bool) {
         if !self.ready {
             return;
@@ -205,7 +224,7 @@ impl Session {
         if !remote.is_empty() {
             params["remoteMarketplaceName"] = json!(remote);
         }
-        self.parity.last_status = Some(format!("Installing {plugin_name}…"));
+        self.set_parity_status("plugins", format!("Installing {plugin_name}…"));
         self.ask(
             Request::Parity(ParityRequest::PluginInstall(plugin_name)),
             "plugin/install",
@@ -296,7 +315,7 @@ impl Session {
         if !self.ready || name.trim().is_empty() {
             return;
         }
-        self.parity.last_status = Some(format!("Starting OAuth for {name}…"));
+        self.set_parity_status("mcp", format!("Starting OAuth for {name}…"));
         self.ask(
             Request::Parity(ParityRequest::McpOAuthLogin(name.clone())),
             "mcpServer/oauth/login",
@@ -399,7 +418,7 @@ impl Session {
                 continue;
             }
             if !Path::new(trimmed).is_absolute() {
-                self.parity.last_status = Some(format!("Укажите абсолютный путь: {trimmed}"));
+                self.set_parity_status("skills", format!("Укажите абсолютный путь: {trimmed}"));
                 return;
             }
             if !clean.iter().any(|x: &String| x.eq_ignore_ascii_case(trimmed)) {
@@ -410,7 +429,7 @@ impl Session {
         self.prefs.extra_skill_roots = clean.clone();
         self.save();
         if !self.ready {
-            self.parity.last_status = Some("Сохранено локально (применится при подключении).".into());
+            self.set_parity_status("skills", "Сохранено локально (применится при подключении).".into());
             return;
         }
         self.ask(
@@ -545,7 +564,7 @@ impl Session {
         if !self.ready || items.is_empty() {
             return;
         }
-        self.parity.last_status = Some("Importing external agent configs…".into());
+        self.set_parity_status("agent", "Importing external agent configs…".into());
         self.ask(
             Request::Parity(ParityRequest::ExternalImport),
             "externalAgentConfig/import",
@@ -598,7 +617,7 @@ impl Session {
             match serde_json::from_str(&args_json) {
                 Ok(v) => v,
                 Err(e) => {
-                    self.parity.last_status = Some(format!("Invalid JSON args: {e}"));
+                    self.set_parity_status("mcp", format!("Invalid JSON args: {e}"));
                     return;
                 }
             }
@@ -1051,7 +1070,7 @@ impl Session {
         self.parity.cua_allowed_apps = clean.clone();
         self.prefs.cua_allowed_apps = clean;
         self.save();
-        self.parity.last_status = Some("Computer-Use allowlist saved.".into());
+        self.set_parity_status("agent", "Computer-Use allowlist saved.".into());
     }
 
     fn active_cwd_opt(&self) -> Option<String> {
@@ -1067,7 +1086,7 @@ impl Session {
         if matches!(op, ParityRequest::SandboxSetup) {
             self.parity.sandbox_busy = false;
         }
-        self.parity.last_status = Some(truncate(&err, 220));
+        self.set_parity_status("", truncate(&err, 220));
         self.banner = Some(truncate(&err, 220));
     }
 
@@ -1082,29 +1101,29 @@ impl Session {
                 self.parity.plugins_loaded = true;
             }
             ParityRequest::PluginInstall(name) => {
-                self.parity.last_status = Some(format!("Plugin installed: {name}"));
+                self.set_parity_status("plugins", format!("Plugin installed: {name}"));
                 self.plugins();
                 self.parity_list_plugins(true);
             }
             ParityRequest::PluginUninstall(id) => {
-                self.parity.last_status = Some(format!("Plugin removed: {id}"));
+                self.set_parity_status("plugins", format!("Plugin removed: {id}"));
                 self.plugins();
                 self.parity_list_plugins(true);
             }
             ParityRequest::PluginReconcile => {
-                self.parity.last_status = Some("Plugins reconciled.".into());
+                self.set_parity_status("plugins", "Plugins reconciled.".into());
                 self.plugins();
             }
             ParityRequest::MarketplaceAdd(src) => {
-                self.parity.last_status = Some(format!("Marketplace added: {src}"));
+                self.set_parity_status("plugins", format!("Marketplace added: {src}"));
                 self.parity_list_plugins(true);
             }
             ParityRequest::MarketplaceRemove(name) => {
-                self.parity.last_status = Some(format!("Marketplace removed: {name}"));
+                self.set_parity_status("plugins", format!("Marketplace removed: {name}"));
                 self.parity_list_plugins(true);
             }
             ParityRequest::MarketplaceUpgrade => {
-                self.parity.last_status = Some("Marketplaces updated.".into());
+                self.set_parity_status("plugins", "Marketplaces updated.".into());
                 self.parity_list_plugins(true);
             }
             ParityRequest::AppList => {
@@ -1122,18 +1141,18 @@ impl Session {
                     .collect();
             }
             ParityRequest::AppRead => {
-                self.parity.last_status = Some("App details loaded.".into());
+                self.set_parity_status("plugins", "App details loaded.".into());
             }
             ParityRequest::McpOAuthLogin(name) => {
                 if let Some(url) = r["authorizationUrl"].as_str().or_else(|| r["authUrl"].as_str()) {
                     self.open_url = Some(url.to_owned());
-                    self.parity.last_status = Some(format!("Opened OAuth login for {name}."));
+                    self.set_parity_status("mcp", format!("Opened OAuth login for {name}."));
                 } else {
-                    self.parity.last_status = Some(format!("OAuth login initiated for {name}."));
+                    self.set_parity_status("mcp", format!("OAuth login initiated for {name}."));
                 }
             }
             ParityRequest::ConfigWrite(note) => {
-                self.parity.last_status = Some(note);
+                self.set_parity_status("mcp", note);
                 self.reload_servers();
             }
             ParityRequest::ConfigRequirements => {
@@ -1161,11 +1180,11 @@ impl Session {
                     .collect();
             }
             ParityRequest::ProviderSetDefault(id) => {
-                self.parity.last_status = Some(format!("Default provider: {id}"));
+                self.set_parity_status("agent", format!("Default provider: {id}"));
                 self.parity_load_providers();
             }
             ParityRequest::ProviderConfigWrite => {
-                self.parity.last_status = Some("Provider settings saved.".into());
+                self.set_parity_status("agent", "Provider settings saved.".into());
                 self.parity_load_providers();
             }
             ParityRequest::ExperimentalList => {
@@ -1184,6 +1203,7 @@ impl Session {
                         f.enabled = enabled;
                     }
                 }
+                self.parity.last_status_scope = "agent";
                 self.parity.last_status = Some(format!(
                     "{name}: {}",
                     if enabled { "enabled" } else { "disabled" }
@@ -1197,7 +1217,7 @@ impl Session {
                     .collect();
             }
             ParityRequest::SkillsExtraRoots => {
-                self.parity.last_status = Some("Extra skill roots updated.".into());
+                self.set_parity_status("skills", "Extra skill roots updated.".into());
                 self.read_skills(true);
             }
             ParityRequest::SkillsExtraRootsSync => {
@@ -1219,7 +1239,7 @@ impl Session {
             }
             ParityRequest::SandboxSetup => {
                 self.parity.sandbox_busy = r["started"] == true;
-                self.parity.last_status = Some("Windows Sandbox setup started.".into());
+                self.set_parity_status("agent", "Windows Sandbox setup started.".into());
             }
             ParityRequest::HooksList => {
                 self.parity.hooks = parse_hooks_list(r);
@@ -1237,7 +1257,7 @@ impl Session {
                     .collect();
             }
             ParityRequest::ExternalImport => {
-                self.parity.last_status = Some("External config import completed.".into());
+                self.set_parity_status("agent", "External config import completed.".into());
                 self.read_skills(true);
                 self.plugins();
             }
@@ -1248,56 +1268,57 @@ impl Session {
                     .collect();
             }
             ParityRequest::FeedbackSave => {
-                self.parity.last_status = Some("Diagnostic feedback bundle saved.".into());
+                self.set_parity_status("connections", "Diagnostic feedback bundle saved.".into());
             }
             ParityRequest::FeedbackUpload => {
-                self.parity.last_status = Some("Diagnostic feedback uploaded.".into());
+                self.set_parity_status("connections", "Diagnostic feedback uploaded.".into());
             }
             ParityRequest::McpToolCall(srv, tool) => {
                 let preview = truncate(&serde_json::to_string(r).unwrap_or_default(), 320);
                 self.parity.mcp_last_output = Some(format!("{srv}.{tool}: {preview}"));
-                self.parity.last_status = Some(format!("MCP {srv}.{tool} completed."));
+                self.set_parity_status("mcp", format!("MCP {srv}.{tool} completed."));
             }
             ParityRequest::McpResourceRead(srv, uri) => {
                 let preview = truncate(&serde_json::to_string(r).unwrap_or_default(), 320);
                 self.parity.mcp_last_output = Some(format!("{srv} ({uri}): {preview}"));
-                self.parity.last_status = Some(format!("Read MCP resource {uri}."));
+                self.set_parity_status("mcp", format!("Read MCP resource {uri}."));
             }
             ParityRequest::ProviderCaps => {
                 let preview = truncate(&serde_json::to_string(r).unwrap_or_default(), 200);
                 self.parity.provider_caps_note = preview;
             }
             ParityRequest::ConfigBatchWrite(label) => {
-                self.parity.last_status = Some(format!("Config updated: {label}"));
+                self.set_parity_status("agent", format!("Config updated: {label}"));
             }
             ParityRequest::ExternalRecordHistory => {
-                self.parity.last_status = Some("Import history recorded.".into());
+                self.set_parity_status("agent", "Import history recorded.".into());
             }
             ParityRequest::PluginSkillRead => {
                 let preview = truncate(&serde_json::to_string(r).unwrap_or_default(), 240);
-                self.parity.last_status = Some(preview);
+                self.set_parity_status("agent", preview);
             }
             ParityRequest::ThreadLoadedList => {
                 self.parity.loaded_threads = list(r, "data")
                     .iter()
                     .filter_map(|v| v.as_str().map(str::to_owned))
                     .collect();
-                self.parity.last_status = Some(format!("Loaded threads: {}", self.parity.loaded_threads.len()));
+                self.set_parity_status("connections", format!("Loaded threads: {}", self.parity.loaded_threads.len()));
             }
             ParityRequest::ThreadItemsList | ParityRequest::ThreadShellCommand | ParityRequest::ThreadInjectItems => {
-                self.parity.last_status = Some(truncate(&serde_json::to_string(r).unwrap_or_default(), 220));
+                self.set_parity_status("connections", truncate(&serde_json::to_string(r).unwrap_or_default(), 220));
             }
             ParityRequest::ThreadAttachmentsList => {
-                self.parity.last_status = Some(truncate(&serde_json::to_string(r).unwrap_or_default(), 200));
+                self.set_parity_status("connections", truncate(&serde_json::to_string(r).unwrap_or_default(), 200));
             }
             ParityRequest::ThreadAttachmentMutate(action) => {
+                self.parity.last_status_scope = "connections";
                 self.parity.last_status = Some(format!(
                     "Attachment {action}: {}",
                     truncate(&serde_json::to_string(r).unwrap_or_default(), 160)
                 ));
             }
             ParityRequest::FsOp(method) => {
-                self.parity.last_status = Some(format!("{method}: {}", truncate(&serde_json::to_string(r).unwrap_or_default(), 180)));
+                self.set_parity_status("connections", format!("{method}: {}", truncate(&serde_json::to_string(r).unwrap_or_default(), 180)));
             }
             ParityRequest::CommandExec => {
                 let pid = s(r, "processId");
@@ -1319,18 +1340,20 @@ impl Session {
                 } else {
                     truncate(&serde_json::to_string(r).unwrap_or_default(), 220)
                 };
-                self.parity.last_status = Some(summary);
+                self.set_parity_status("connections", summary);
             }
             ParityRequest::PluginShare(op) => {
                 match op.as_str() {
                     "list" => {
                         self.parity.shared_plugins = parse_shared_plugins(r);
+                        self.parity.last_status_scope = "plugins";
                         self.parity.last_status = Some(format!(
                             "Shared plugins: {}",
                             self.parity.shared_plugins.len()
                         ));
                     }
                     "save" | "delete" | "checkout" | "updateTargets" => {
+                        self.parity.last_status_scope = "plugins";
                         self.parity.last_status = Some(format!(
                             "plugin/share/{op}: {}",
                             truncate(&serde_json::to_string(r).unwrap_or_default(), 180)
@@ -1338,6 +1361,7 @@ impl Session {
                         self.parity_plugin_share_list();
                     }
                     _ => {
+                        self.parity.last_status_scope = "plugins";
                         self.parity.last_status = Some(format!(
                             "{op}: {}",
                             truncate(&serde_json::to_string(r).unwrap_or_default(), 200)
@@ -1348,16 +1372,18 @@ impl Session {
             ParityRequest::AccountMeta(op) => match op.as_str() {
                 "workspaceMessages" => {
                     self.parity.workspace_messages = parse_workspace_messages(r);
+                    self.parity.last_status_scope = "account";
                     self.parity.last_status = Some(format!(
                         "Workspace messages: {}",
                         self.parity.workspace_messages.len()
                     ));
                 }
                 "dismissOrgMessage" => {
-                    self.parity.last_status = Some("dismissOrgMessage: OK".into());
+                    self.set_parity_status("account", "dismissOrgMessage: OK".into());
                     self.parity_account_workspace_messages_read();
                 }
                 _ => {
+                    self.parity.last_status_scope = "account";
                     self.parity.last_status = Some(format!(
                         "{op}: {}",
                         truncate(&serde_json::to_string(r).unwrap_or_default(), 200)
@@ -1365,6 +1391,7 @@ impl Session {
                 }
             },
             ParityRequest::AccountGatewayOAuth(op) => {
+                self.parity.last_status_scope = "account";
                 self.parity.last_status = Some(format!(
                     "{op}: {}",
                     truncate(&serde_json::to_string(r).unwrap_or_default(), 200)
@@ -1383,7 +1410,7 @@ impl Session {
                 } else {
                     format!("MCP OAuth failed ({name}): {}", s(p, "error"))
                 };
-                self.parity.last_status = Some(msg.clone());
+                self.set_parity_status("account", msg.clone());
                 self.banner = Some(msg);
                 self.server_status();
                 true
@@ -1392,7 +1419,7 @@ impl Session {
                 let name = s(p, "name");
                 let status = s(p, "status");
                 if status == "failed" {
-                    self.parity.last_status = Some(format!("MCP {name} failed: {}", s(p, "error")));
+                    self.set_parity_status("mcp", format!("MCP {name} failed: {}", s(p, "error")));
                 }
                 true
             }
@@ -1433,6 +1460,7 @@ impl Session {
             }
             "externalAgentConfig/import/progress" | "externalAgentConfig/import/completed" => {
                 let done = method.ends_with("completed");
+                self.parity.last_status_scope = "agent";
                 self.parity.last_status = Some(if done {
                     "External agent config import finished.".into()
                 } else {
@@ -1442,13 +1470,14 @@ impl Session {
             }
             "mcpServer/event/stream/notification" => {
                 let sub = s(p, "subscriptionId");
-                self.parity.last_status = Some(format!("MCP event ({sub})"));
+                self.set_parity_status("mcp", format!("MCP event ({sub})"));
                 true
             }
             "modelProvider/authRecoveryStarted" | "modelProvider/authRecoveryCompleted" => {
                 let provider = s(p, "provider");
                 let msg = s(p, "message");
                 let label = if method.ends_with("Started") { "recovering" } else { "recovered" };
+                self.parity.last_status_scope = "";
                 self.parity.last_status = Some(if msg.is_empty() {
                     format!("Provider {provider} auth {label}")
                 } else {
@@ -1458,21 +1487,21 @@ impl Session {
             }
             "command/exec/outputDelta" | "process/outputDelta" | "process/exited" => {
                 if method == "process/exited" {
-                    self.parity.last_status = Some(format!("Process exited: {}", s(p, "processId")));
+                    self.set_parity_status("connections", format!("Process exited: {}", s(p, "processId")));
                 }
                 true
             }
             "fs/changed" | "thread/attachment/updated" => true,
             "thread/environment/connected" | "thread/environment/disconnected" => {
                 let state = if method.ends_with("connected") { "connected" } else { "disconnected" };
-                self.parity.last_status = Some(format!("Environment {state}"));
+                self.set_parity_status("connections", format!("Environment {state}"));
                 true
             }
             "fuzzyFileSearch/sessionUpdated" | "fuzzyFileSearch/sessionCompleted" => true,
             "thread/sample/textDelta" | "thread/search/partial" | "turn/moderationMetadata" => true,
             "thread/realtime/started" => {
                 self.parity.realtime_active = true;
-                self.parity.last_status = Some(format!("Realtime session started ({})", s(p, "realtimeSessionId")));
+                self.set_parity_status("agent", format!("Realtime session started ({})", s(p, "realtimeSessionId")));
                 true
             }
             "thread/realtime/transcript/delta" | "thread/realtime/item/transcript/delta" => {
@@ -1493,12 +1522,12 @@ impl Session {
             | "thread/realtime/outputAudio/delta"
             | "thread/realtime/sdp" => true,
             "thread/realtime/error" => {
-                self.parity.last_status = Some(format!("Realtime error: {}", s(p, "message")));
+                self.set_parity_status("agent", format!("Realtime error: {}", s(p, "message")));
                 true
             }
             "thread/realtime/closed" => {
                 self.parity.realtime_active = false;
-                self.parity.last_status = Some(format!("Realtime closed: {}", s(p, "reason")));
+                self.set_parity_status("agent", format!("Realtime closed: {}", s(p, "reason")));
                 true
             }
             "account/gatewayOAuth/changed" => {
@@ -1506,7 +1535,7 @@ impl Session {
                 let status = s(p, "status");
                 let msg = format!("Gateway OAuth {provider}: {status}");
                 self.parity.gateway_oauth_status = msg.clone();
-                self.parity.last_status = Some(msg);
+                self.set_parity_status("agent", msg);
                 true
             }
             "remoteControl/status/changed" => {
@@ -1514,7 +1543,7 @@ impl Session {
                 let status = s(p, "status");
                 let msg = format!("Remote Control ({server}): {status}");
                 self.parity.remote_control_status = msg.clone();
-                self.parity.last_status = Some(msg);
+                self.set_parity_status("agent", msg);
                 true
             }
             _ => false,
@@ -2223,5 +2252,13 @@ mod tests {
         assert_eq!(msgs[0].scope_id, "org_42");
         assert_eq!(msgs[0].body, "Maintenance tonight");
         assert_eq!(msgs[0].kind, "NOTICE");
+
+        let mut st = super::ParityState::default();
+        st.last_status = Some("Shared plugins: 2".into());
+        st.last_status_scope = "plugins";
+        assert_eq!(st.status_for("plugins"), Some("Shared plugins: 2"));
+        assert_eq!(st.status_for("account"), None);
+        st.last_status_scope = "";
+        assert_eq!(st.status_for("account"), Some("Shared plugins: 2"));
     }
 }

@@ -56,7 +56,7 @@ impl Desktop {
             .text_color(rgb(c.subtle))
             .hover(move |s| s.bg(rgb(c.hover)))
             .child(icon("message-square", 15., c.subtle))
-            .child("Chat")
+            .child(tr("Chat"))
             .when(waiting, |s| s.child(icon("circle-alert", 13., 0xf0b063)))
             .when(!waiting && self.chat().busy(), |s| {
                 s.child(self.spinner(120000, c.subtle))

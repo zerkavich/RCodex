@@ -18,10 +18,10 @@ impl FilePane {
         if let Some(plan) = &self.operation {
             body = body.child(div().child(plan.folder.to_string_lossy().into_owned()));
             if plan.mode == Modal::CopyFile {
-                body=body.child(div().child("Saves the current text in a new file. Edits in the original tab stay as they are."))
+                body=body.child(div().child(tr("Saves the current text in a new file. Edits in the original tab stay as they are.")))
             }
             if self.writing {
-                body = body.child(label("Saving…"))
+                body = body.child(label(tr("Saving…")))
             }
             if let Some(error) = plan.error.as_ref() {
                 body = body.child(div().text_color(rgb(c.bad)).child(error.clone()))

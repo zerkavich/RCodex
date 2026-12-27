@@ -532,7 +532,7 @@ impl Desktop {
         }
         if chat.busy() && chat.requests.is_empty() {
             stream = stream.child(
-                label("Working…")
+                label(tr("Working…"))
                     .text_color(rgb(c.muted))
                     .text_size(px(13.))
                     .flex_shrink_0(),
@@ -567,7 +567,7 @@ impl Desktop {
                     .rounded(px(16.))
                     .p(px(14.))
                     .gap(px(10.))
-                    .child(label("Your input is needed"))
+                    .child(label(tr("Your input is needed")))
                     .child(pill(
                         "side-respond",
                         "Review request",

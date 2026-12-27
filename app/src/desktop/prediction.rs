@@ -67,7 +67,7 @@ impl Desktop {
                         .gap(px(5.))
                         .text_color(rgb(c.muted))
                         .text_size(px(11.5))
-                        .when(!compact, |s| s.child("Press"))
+                        .when(!compact, |s| s.child(tr("Press")))
                         .child(
                             label("Tab")
                                 .border_1()

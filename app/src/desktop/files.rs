@@ -1104,7 +1104,7 @@ impl Desktop {
                     "Preview"
                 };
                 let editor = Editor::new(state)
-                    .aria_label("Project file")
+                    .aria_label(tr("Project file"))
                     .appearance(false)
                     .bordered(false)
                     .readonly(!tab.editing || doc.read_only)

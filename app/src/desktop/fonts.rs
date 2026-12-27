@@ -111,7 +111,7 @@ pub(super) struct Picker {
 impl Picker {
     pub(super) fn new(w: &mut Win, cx: &mut Cx) -> Self {
         Self {
-            input: cx.new(|c| InputState::new(w, c).placeholder("Search installed fonts")),
+            input: cx.new(|c| InputState::new(w, c).placeholder(tr("Search installed fonts"))),
             face: None,
             selected: 0,
             offset: ScrollHandle::new(),
@@ -280,7 +280,7 @@ impl Desktop {
             .pb(px(20.));
         if picker.results.is_empty() {
             entries = entries.child(
-                label("No matching fonts")
+                label(tr("No matching fonts"))
                     .text_color(rgb(c.muted))
                     .mt(px(16.)),
             )
@@ -370,7 +370,7 @@ impl Desktop {
                             Input::new(&picker.input)
                                 .appearance(false)
                                 .bordered(false)
-                                .aria_label("Search installed fonts"),
+                                .aria_label(tr("Search installed fonts")),
                         ),
                     ),
             )

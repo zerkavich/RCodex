@@ -59,7 +59,7 @@ impl Desktop {
         let mut block = col().w_full().gap(px(13.));
         if self.session.is_new() {
             return block
-                .child(div().child("Send a first message to create a chat before adding a goal."));
+                .child(div().child(tr("Send a first message to create a chat before adding a goal.")));
         }
         if self.chat().goal_pending {
             return block.child(
@@ -164,8 +164,8 @@ impl Desktop {
                         )),
                 )
         } else {
-            block=block.child(div().text_color(rgb(c.subtle)).child("Give this chat an objective. Codex can keep working until it completes the goal, reaches a limit, or you pause it."))
-                .child(row().justify_end().child(pill("goal-new","Create a goal",true,c,cx,|t,w,cx|t.show_modal(Modal::EditGoal,w,cx))))
+            block=block.child(div().text_color(rgb(c.subtle)).child(tr("Give this chat an objective. Codex can keep working until it completes the goal, reaches a limit, or you pause it.")))
+                .child(row().justify_end().child(pill("goal-new",tr("Create a goal"),true,c,cx,|t,w,cx|t.show_modal(Modal::EditGoal,w,cx))))
         }
         block
     }

@@ -142,11 +142,11 @@ impl Desktop {
     pub(super) fn queue_dialog(&self, c: Colors, cx: &mut Cx) -> Div {
         let mut content = col().w_full().gap(px(13.));
         let Some(old) = &self.chat().queue.editing else {
-            return content.child("This queued message is unavailable.");
+            return content.child(tr("This queued message is unavailable."));
         };
         let current = self.chat().queue.find(&old.id);
         if current != Some(old) {
-            content=content.child(div().text_color(rgb(c.muted)).child("The message changed or has already been sent. Your draft edit will not be applied."))
+            content=content.child(div().text_color(rgb(c.muted)).child(tr("The message changed or has already been sent. Your draft edit will not be applied.")))
         }
         if old.editable() {
             content = content.child(
@@ -154,7 +154,7 @@ impl Desktop {
                     Textarea::new(&self.queue_field)
                         .appearance(false)
                         .bordered(false)
-                        .aria_label("Edit queued message")
+                        .aria_label(tr("Edit queued message"))
                         .text_size(px(14.))
                         .line_height(px(21.)),
                 ),
@@ -182,13 +182,13 @@ impl Desktop {
         let actions = row()
             .justify_end()
             .gap(px(8.))
-            .child(pill("cancel-queue", "Close", false, c, cx, |t, w, cx| {
+            .child(pill("cancel-queue", tr("Close"), false, c, cx, |t, w, cx| {
                 t.dismiss(w, cx)
             }))
             .when(
                 old.editable() && current == Some(old) && !self.chat().queue.pending,
                 |s| {
-                    s.child(pill("apply-queue", "Save", true, c, cx, |t, w, cx| {
+                    s.child(pill("apply-queue", tr("Save"), true, c, cx, |t, w, cx| {
                         t.commit_dialog(w, cx)
                     }))
                 },

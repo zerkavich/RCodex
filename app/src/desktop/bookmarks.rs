@@ -13,7 +13,7 @@ impl SavedPages {
         Self {
             library: Library::open(),
             url: cx.new(|c| InputState::new(w, c).placeholder("https://")),
-            folder: cx.new(|c| InputState::new(w, c).placeholder("Bookmarks bar")),
+            folder: cx.new(|c| InputState::new(w, c).placeholder(tr("Bookmarks bar"))),
             issue: None,
             return_to_manager: false,
         }
@@ -114,7 +114,7 @@ impl Desktop {
                     .gap(px(8.))
                     .when(!self.target.is_empty(), |v| {
                         v.child(
-                            pill("remove-bookmark", "Remove", false, c, cx, |t, w, cx| {
+                            pill("remove-bookmark", tr("Remove"), false, c, cx, |t, w, cx| {
                                 t.finish_bookmark(true, w, cx)
                             })
                             .text_color(rgb(c.bad)),
@@ -129,7 +129,7 @@ impl Desktop {
                         cx,
                         |t, w, cx| t.dismiss(w, cx),
                     ))
-                    .child(pill("save-bookmark", "Save", true, c, cx, |t, w, cx| {
+                    .child(pill("save-bookmark", tr("Save"), true, c, cx, |t, w, cx| {
                         t.finish_bookmark(false, w, cx)
                     })),
             )

@@ -227,13 +227,13 @@ impl Desktop {
                 .child(button("note-down","arrow-down","Include line below",c,cx,|t,_,cx|t.adjust_note(Some(false),cx))))
             .child(div().id("comment-snippet").p(px(10.)).bg(rgb(c.bg)).rounded(px(10.)).max_h(px(140.)).overflow_y_scroll().child(rows))
             .child(div().p(px(10.)).bg(rgb(c.bg)).border_1().border_color(rgb(c.border)).rounded(px(10.))
-                .child(Textarea::new(&self.queue_field).appearance(false).bordered(false).aria_label("Review comment").text_size(px(14.)).line_height(px(21.))))
-            .when(!active,|d|d.child(div().text_color(rgb(c.bad)).text_size(px(13.)).child("The chat or diff changed. Copy this comment and select the lines again.")))
+                .child(Textarea::new(&self.queue_field).appearance(false).bordered(false).aria_label(tr("Review comment")).text_size(px(14.)).line_height(px(21.))))
+            .when(!active,|d|d.child(div().text_color(rgb(c.bad)).text_size(px(13.)).child(tr("The chat or diff changed. Copy this comment and select the lines again."))))
             .child(row().w_full().gap(px(8.))
                 .child(button("copy-comment","copy","Copy comment",c,cx,|t,_,cx|if let Some(n)=&t.review.note{clipboard(n.draft(&t.queue_field.read(cx).value()),cx)}))
                 .child(space())
-                .child(pill("discard-comment","Cancel",false,c,cx,|t,w,cx|t.dismiss(w,cx)))
-                .child(pill("add-comment","Add to chat",true,c,cx,Self::add_review_note).opacity(if active{1.}else{0.4})
+                .child(pill("discard-comment",tr("Cancel"),false,c,cx,|t,w,cx|t.dismiss(w,cx)))
+                .child(pill("add-comment",tr("Add to chat"),true,c,cx,Self::add_review_note).opacity(if active{1.}else{0.4})
                     .tooltip_show_delay(Duration::from_millis(200))
                     .tooltip(move |w, cx| {
                         fast_tooltip(

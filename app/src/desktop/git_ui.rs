@@ -29,11 +29,11 @@ impl GitState {
             dir: String::new(),
             message: cx.new(|c| {
                 TextareaState::new(w, c)
-                    .placeholder("Commit message (leave blank to generate)…")
+                    .placeholder(tr("Commit message (leave blank to generate)…"))
                     .auto_grow(3, 6)
                     .submit_on_enter(false)
             }),
-            branch: cx.new(|c| InputState::new(w, c).placeholder("New branch name")),
+            branch: cx.new(|c| InputState::new(w, c).placeholder(tr("New branch name"))),
         }
     }
     pub fn dir_reset(&mut self, w: &mut Win, cx: &mut Cx) {
@@ -328,7 +328,7 @@ impl Desktop {
                     .justify_end()
                     .gap(px(8.))
                     .flex_shrink_0()
-                    .child(pill("back-git", "Back", false, c, cx, |t, w, cx| {
+                    .child(pill("back-git", tr("Back"), false, c, cx, |t, w, cx| {
                         t.git.confirming = None;
                         t.git.message.update(cx, |s, c| s.focus(w, c))
                     }))
@@ -347,7 +347,7 @@ impl Desktop {
             .h(px(30.))
             .flex_shrink_0()
             .gap(px(7.))
-            .child(label("Commit to").text_color(rgb(c.muted)))
+            .child(label(tr("Commit to")).text_color(rgb(c.muted)))
             .child(space());
         for (i, name) in [plan.branch.clone(), "New branch".into()]
             .into_iter()
@@ -400,7 +400,7 @@ impl Desktop {
                         Input::new(&git.branch)
                             .appearance(false)
                             .bordered(false)
-                            .aria_label("New branch name"),
+                            .aria_label(tr("New branch name")),
                     ),
             )
         }
@@ -420,7 +420,7 @@ impl Desktop {
                 16.,
                 if git.include { c.fg } else { c.muted },
             ))
-            .child("Include unstaged changes");
+            .child(tr("Include unstaged changes"));
         body = body.child(
             col()
                 .w_full()
@@ -436,7 +436,7 @@ impl Desktop {
                     Textarea::new(&git.message)
                         .appearance(false)
                         .bordered(false)
-                        .aria_label("Commit message"),
+                        .aria_label(tr("Commit message")),
                 )
                 .child(
                     row()

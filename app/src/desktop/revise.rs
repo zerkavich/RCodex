@@ -23,7 +23,7 @@ impl Revision {
             input: cx.new(|cx| {
                 TextareaState::new(w, cx)
                     .auto_grow(2, 9)
-                    .placeholder("Edit message")
+                    .placeholder(tr("Edit message"))
                     .submit_on_enter(false)
             }),
             active: None,
@@ -389,7 +389,7 @@ impl Desktop {
                 .opacity(if waiting { 0.45 } else { 1. }),
             )
             .child(
-                pill("send-revision", "Send", true, c, cx, move |t, _, cx| {
+                pill("send-revision", tr("Send"), true, c, cx, move |t, _, cx| {
                     if can {
                         t.send_revision(&send, cx)
                     }
@@ -438,7 +438,7 @@ impl Desktop {
                                 .appearance(false)
                                 .bordered(false)
                                 .disabled(waiting)
-                                .aria_label("Edit message")
+                                .aria_label(tr("Edit message"))
                                 .text_size(px(14.1 * self.prefs().zoom)),
                         ),
                 )

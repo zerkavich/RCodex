@@ -281,14 +281,14 @@ impl Desktop {
             } else {
                 controls = controls
                     .child(self.spinner(3000, c.muted))
-                    .child(label("Starting dictation…").flex_1())
+                    .child(label(tr("Starting dictation…")).flex_1())
             }
         } else if state.stop.is_some() {
             controls = controls
                 .child(self.spinner(3001, c.subtle))
-                .child(label("Transcribing…").flex_1().text_color(rgb(c.subtle)))
+                .child(label(tr("Transcribing…")).flex_1().text_color(rgb(c.subtle)))
         } else if state.clip.is_some() {
-            controls = controls.child(label("Voice clip").flex_1().text_color(rgb(c.muted)))
+            controls = controls.child(label(tr("Voice clip")).flex_1().text_color(rgb(c.muted)))
         } else {
             controls = controls.child(space())
         }
@@ -327,7 +327,7 @@ impl Desktop {
                     )
             } else {
                 controls = controls
-                    .child(pill("retry-audio", "Retry", true, c, cx, Self::dictate).h(px(28.)))
+                    .child(pill("retry-audio", tr("Retry"), true, c, cx, Self::dictate).h(px(28.)))
             }
         }
         root.child(controls)

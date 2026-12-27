@@ -640,7 +640,7 @@ impl Desktop {
         if state.scope == Scope::Branch {
             if state.branches.busy {
                 return view.child(
-                    label("Comparing commits…")
+                    label(tr("Comparing commits…"))
                         .p(px(16.))
                         .text_color(rgb(c.muted)),
                 );
@@ -842,7 +842,7 @@ impl Desktop {
                     .items_center()
                     .gap(px(9.))
                     .text_color(rgb(c.muted))
-                    .child(label("Generated files are hidden"))
+                    .child(label(tr("Generated files are hidden")))
                     .child(pill(
                         "show-generated",
                         "Show all files",
@@ -868,7 +868,7 @@ impl Desktop {
         }
         if plan.partial {
             view = view.child(
-                label("Only part of this diff fits in the review.")
+                label(tr("Only part of this diff fits in the review."))
                     .px(px(12.))
                     .text_size(px(12.))
                     .text_color(rgb(c.muted)),

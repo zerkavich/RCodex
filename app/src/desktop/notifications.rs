@@ -821,7 +821,7 @@ impl Desktop {
         let mut out = col()
             .flex_shrink_0()
             .w_full()
-            .child(category("Notifications", c))
+            .child(category(tr("Notifications"), c))
             .child(
                 record(
                     tr("Turn completion notifications"),
@@ -972,7 +972,7 @@ impl Desktop {
                     },
                 )),
             );
-        out = out.child(category("Sound", c));
+        out = out.child(category(tr("Sound"), c));
         switch!(
             "notify-sound",
             "Notification sound",

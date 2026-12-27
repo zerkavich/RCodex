@@ -9,7 +9,7 @@ pub(super) struct FindPage {
 impl FindPage {
     pub fn new(w: &mut Win, cx: &mut Cx) -> Self {
         Self {
-            input: cx.new(|c| InputState::new(w, c).placeholder("Find in page…")),
+            input: cx.new(|c| InputState::new(w, c).placeholder(tr("Find in page…"))),
             tab: None,
             matches: None,
             query: 0,
@@ -183,7 +183,7 @@ impl Desktop {
                                 .appearance(false)
                                 .bordered(false)
                                 .text_size(px(13.))
-                                .aria_label("Find in page"),
+                                .aria_label(tr("Find in page")),
                         ),
                     )
                     .child(

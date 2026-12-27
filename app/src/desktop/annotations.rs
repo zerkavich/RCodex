@@ -546,7 +546,7 @@ impl Desktop {
                         Textarea::new(&self.comment)
                             .appearance(false)
                             .bordered(false)
-                            .aria_label("Add a comment")
+                            .aria_label(tr("Add a comment"))
                             .text_size(px(14.))
                             .line_height(px(20.)),
                     ),
@@ -573,7 +573,7 @@ impl Desktop {
                                 .text_size(px(13.))
                                 .text_color(rgb(c.subtle))
                                 .hover(move |s| s.bg(rgb(c.raised)))
-                                .child("Cancel"),
+                                .child(tr("Cancel")),
                         )
                         .child(
                             pill(
@@ -706,7 +706,7 @@ impl Desktop {
                             .rounded(px(18.))
                             .bg(rgb(c.pop))
                             .shadow_lg()
-                            .child(label("Discard annotations?").font_weight(FontWeight::MEDIUM))
+                            .child(label(tr("Discard annotations?")).font_weight(FontWeight::MEDIUM))
                             .child(
                                 row()
                                     .justify_end()

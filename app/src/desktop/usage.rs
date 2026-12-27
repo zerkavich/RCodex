@@ -358,7 +358,7 @@ pub(super) fn chart(activity: &Activity, width: f32, c: Colors) -> Div {
         && activity.longest.is_none()
     {
         return view.child(
-            label("No activity reported")
+            label(tr("No activity reported"))
                 .text_size(px(13.))
                 .text_color(rgb(c.muted)),
         );

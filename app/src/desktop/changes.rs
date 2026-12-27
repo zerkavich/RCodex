@@ -1501,7 +1501,7 @@ impl Desktop {
         };
         let mut body = col().w_full().gap(px(10.));
         let Some(state) = &check.state else {
-            return body.child(label("Checking the working tree…").text_color(rgb(c.muted)));
+            return body.child(label(tr("Checking the working tree…")).text_color(rgb(c.muted)));
         };
         let id = check.id.clone();
         let undo = check.undo;
@@ -1571,7 +1571,7 @@ impl Desktop {
                     .child(if undo { "Check reapply" } else { "Check undo" }),
                 )
                 .child(space())
-                .child(pill("patch-cancel", "Cancel", false, c, cx, |t, w, cx| {
+                .child(pill("patch-cancel", tr("Cancel"), false, c, cx, |t, w, cx| {
                     t.dismiss(w, cx)
                 }))
                 .when(issue.is_none(), |s| {

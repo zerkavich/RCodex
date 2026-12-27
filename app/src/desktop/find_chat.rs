@@ -25,7 +25,7 @@ pub(super) struct Finder {
 impl Finder {
     pub fn new(w: &mut Win, cx: &mut Cx) -> Self {
         Self {
-            input: cx.new(|c| InputState::new(w, c).placeholder("Search chat…")),
+            input: cx.new(|c| InputState::new(w, c).placeholder(tr("Search chat…"))),
             place: None,
             revision: 0,
             last_shown: 0,

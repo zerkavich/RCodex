@@ -98,13 +98,13 @@ impl Desktop {
         col().w_full().gap(px(12.))
             .child(options)
             .child(div().p(px(9.)).rounded(px(12.)).bg(rgb(c.bg))
-                .child(Textarea::new(&self.queue_field).appearance(false).bordered(false).aria_label("Edit proposed plan")
+                .child(Textarea::new(&self.queue_field).appearance(false).bordered(false).aria_label(tr("Edit proposed plan"))
                     .text_size(px(14.)).line_height(px(21.))))
             .child(row().gap(px(7.)).text_size(px(12.5)).text_color(rgb(c.muted))
                 .child(icon("folder",14.,c.muted)).child(label(self.cwd()).flex_1()).child(label(access.title())))
-            .when(p.invalid,|s|s.child(div().text_color(rgb(c.bad)).child("The plan or chat is no longer available. Close this dialog and check the latest reply.")))
+            .when(p.invalid,|s|s.child(div().text_color(rgb(c.bad)).child(tr("The plan or chat is no longer available. Close this dialog and check the latest reply."))))
             .child(row().justify_end().gap(px(9.))
-                .child(pill("plan-back","Cancel",false,c,cx,|t,w,cx|t.dismiss(w,cx)))
-                .child(pill("implement","Yes, implement this plan",true,c,cx,|t,w,cx|t.implement(w,cx)).opacity(if empty{0.4}else{1.})))
+                .child(pill("plan-back",tr("Cancel"),false,c,cx,|t,w,cx|t.dismiss(w,cx)))
+                .child(pill("implement",tr("Yes, implement this plan"),true,c,cx,|t,w,cx|t.implement(w,cx)).opacity(if empty{0.4}else{1.})))
     }
 }
