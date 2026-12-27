@@ -268,7 +268,7 @@ impl Desktop {
                     .rounded_md()
                     .hover(move |s| s.bg(rgb(c.hover)))
                     .child(icon("blocks", 15., c.purple))
-                    .child(label(tr("Скиллы")).flex_1().text_size(px(13.)))
+                    .child(label(tr("Навыки")).flex_1().text_size(px(13.)))
                     .child(
                         label(self.session.skills.len().to_string())
                             .text_size(px(12.))

@@ -95,7 +95,7 @@ fn note(value: impl Into<String>, c: Colors) -> Div {
         .text_size(px(13.))
         .line_height(px(20.))
         .text_color(rgb(c.muted))
-        .child(value.into())
+        .child(tr(&value.into()).to_owned())
 }
 fn colored_badge(
     symbol: &'static str,

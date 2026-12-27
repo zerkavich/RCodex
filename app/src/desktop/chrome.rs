@@ -606,7 +606,7 @@ impl Desktop {
                         .rounded(px(10.))
                         .hover(move |s| s.bg(c.chrome_hover()).text_color(rgb(c.fg)))
                         .child(icon("blocks", 15., c.subtle))
-                        .child(tr("Скиллы"))
+                        .child(tr("Навыки"))
                         .child(space())
                         .when(count > 0, |s| {
                             s.child(

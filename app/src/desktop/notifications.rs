@@ -1015,16 +1015,16 @@ impl Desktop {
                 .child(pill(
                     "sound-choose",
                     if width < 500. {
-                        "Choose…"
+                        tr("Choose…")
                     } else {
-                        "Choose custom sound…"
+                        tr("Choose custom sound…")
                     },
                     false,
                     c,
                     cx,
                     |t, w, cx| t.choose_sound(w, cx),
                 ));
-            out = out.child(record(name, "Local WAV file up to 4 MB", c).child(controls));
+            out = out.child(record(name, tr("Local WAV file up to 4 MB"), c).child(controls));
             if let Some(err) = &self.alerts.warning {
                 out = out.child(
                     div()

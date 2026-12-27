@@ -38,7 +38,7 @@ impl Desktop {
             .folder
             .update(cx, |s, c| s.set_value(page.folder, w, c));
         self.query.update(cx, |s, c| {
-            s.set_placeholder("Name", w, c);
+            s.set_placeholder(tr("Name"), w, c);
             s.set_value(page.name, w, c);
             s.focus(w, c);
             s.select_all(w, c)
@@ -82,7 +82,7 @@ impl Desktop {
             col()
                 .gap(px(5.))
                 .w_full()
-                .child(label(title).text_size(px(12.5)).text_color(rgb(c.muted)))
+                .child(label(tr(title)).text_size(px(12.5)).text_color(rgb(c.muted)))
                 .child(
                     div()
                         .rounded(px(10.))
@@ -95,7 +95,7 @@ impl Desktop {
                             Input::new(state)
                                 .appearance(false)
                                 .bordered(false)
-                                .aria_label(title),
+                                .aria_label(tr(title)),
                         ),
                 )
         };

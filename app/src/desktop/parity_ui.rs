@@ -34,6 +34,9 @@ pub(super) struct ParityUi {
     pub remotes_loaded: bool,
     pub update_status: Option<String>,
     pub update_url: Option<String>,
+    pub confirm_fs_remove_path: Option<String>,
+    pub confirm_reset_credit: bool,
+    pub reset_credit_key: Option<String>,
     pub automations: automations::Store,
 }
 
@@ -65,6 +68,9 @@ impl ParityUi {
             remotes_loaded: false,
             update_status: None,
             update_url: None,
+            confirm_fs_remove_path: None,
+            confirm_reset_credit: false,
+            reset_credit_key: None,
             automations: automations::Store::load(),
         }
     }
@@ -113,7 +119,7 @@ fn input_box(entity: &Entity<InputState>, label_text: &'static str, c: Colors) -
                     .appearance(false)
                     .bordered(false)
                     .text_size(px(13.5))
-                    .aria_label(label_text),
+                    .aria_label(tr(label_text)),
             ),
         )
 }
@@ -481,6 +487,79 @@ impl Desktop {
                 },
             )),
         );
+        let mut reset_row = record(
+            tr("Сброс лимита"),
+            tr("Повторно использует доступный кредит сброса лимита."),
+            c,
+        );
+        if self.parity_ui.confirm_reset_credit {
+            reset_row = reset_row
+                .child(
+                    pill(
+                        "account-reset-credit-confirm",
+                        tr("Подтвердить"),
+                        true,
+                        c,
+                        cx,
+                        |t, _, cx| {
+                            static RESET_SEQ: std::sync::atomic::AtomicU64 =
+                                std::sync::atomic::AtomicU64::new(1);
+                            let key = t.parity_ui.reset_credit_key.take().unwrap_or_else(|| {
+                                let ns = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_nanos())
+                                    .unwrap_or(0);
+                                let seq = RESET_SEQ
+                                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                format!("rcodex-reset-{ns}-{seq}")
+                            });
+                            t.parity_ui.confirm_reset_credit = false;
+                            t.session.parity_account_consume_reset_credit(key, None);
+                            cx.notify();
+                        },
+                    ),
+                )
+                .child(
+                    pill(
+                        "account-reset-credit-cancel",
+                        tr("Отмена"),
+                        false,
+                        c,
+                        cx,
+                        |t, _, cx| {
+                            t.parity_ui.confirm_reset_credit = false;
+                            t.parity_ui.reset_credit_key = None;
+                            cx.notify();
+                        },
+                    )
+                    .ml(px(6.)),
+                );
+        } else {
+            reset_row = reset_row.child(pill(
+                "account-reset-credit",
+                tr("Сбросить лимит"),
+                false,
+                c,
+                cx,
+                |t, _, cx| {
+                    static RESET_KEY_SEQ: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(1);
+                    let ns = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_nanos())
+                        .unwrap_or(0);
+                    let seq = RESET_KEY_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    t.parity_ui.reset_credit_key = Some(format!("rcodex-reset-{ns}-{seq}"));
+                    t.parity_ui.confirm_reset_credit = true;
+                    t.session.set_parity_status(
+                        "account",
+                        tr("Потратить доступный кредит сброса лимита?").to_owned(),
+                    );
+                    cx.notify();
+                },
+            ));
+        }
+        out = out.child(reset_row);
         let oauth_detail = if self.session.parity.gateway_oauth_status.is_empty() {
             tr("Статус account/gatewayOAuth не запрашивался.").to_owned()
         } else {
@@ -544,7 +623,7 @@ impl Desktop {
                 current.label(),
                 c,
             )
-            .child(pill("remote-local", "Local", current == RemoteTarget::Local, c, cx, |t, w, cx| {
+            .child(pill("remote-local", tr("Local"), current == RemoteTarget::Local, c, cx, |t, w, cx| {
                 t.switch_remote_target(String::new(), w, cx)
             }))
             .child(
@@ -657,6 +736,7 @@ impl Desktop {
         let active_tid = self.session.active.clone();
         let active_tid_items = active_tid.clone();
         let active_tid_sh = active_tid.clone();
+        let active_tid_inj = active_tid.clone();
         out = out.child(
             record(
                 tr("Вложения текущего чата"),
@@ -681,6 +761,7 @@ impl Desktop {
         );
         let mut cmd_row = row()
             .w_full()
+            .flex_wrap()
             .flex_shrink_0()
             .gap(px(8.))
             .py(px(6.))
@@ -713,6 +794,27 @@ impl Desktop {
                     }
                 },
             ))
+            .child(pill(
+                "thread-inject-item",
+                tr("В историю"),
+                false,
+                c,
+                cx,
+                move |t, _, cx| {
+                    let text = t.parity_ui.thread_cmd.read(cx).value().trim().to_owned();
+                    if !active_tid_inj.is_empty() && !text.is_empty() {
+                        t.session.parity_inject_items(
+                            active_tid_inj.clone(),
+                            vec![serde_json::json!({
+                                "type": "message",
+                                "role": "user",
+                                "content": [{ "type": "input_text", "text": text }]
+                            })],
+                        );
+                        cx.notify();
+                    }
+                },
+            ))
             .child(pill("cmd-exec-run", "Exec", false, c, cx, |t, _, cx| {
                 let cmd = t.parity_ui.thread_cmd.read(cx).value().trim().to_owned();
                 if !cmd.is_empty() {
@@ -727,15 +829,33 @@ impl Desktop {
                 }
             }));
         if let Some(pid) = self.session.parity.last_command_process_id.clone() {
-            cmd_row = cmd_row.child(pill("cmd-exec-stop", tr("Остановить"), false, c, cx, move |t, _, cx| {
-                t.session.parity_command_terminate(pid.clone());
-                t.session.parity.last_command_process_id = None;
-                cx.notify();
-            }));
+            let pid_in = pid.clone();
+            let pid_rs = pid.clone();
+            cmd_row = cmd_row
+                .child(pill("cmd-exec-write", tr("Ввод"), false, c, cx, move |t, _, cx| {
+                    use base64::Engine;
+                    let text = t.parity_ui.thread_cmd.read(cx).value().to_string();
+                    if !text.is_empty() {
+                        let line = format!("{text}\n");
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(line.as_bytes());
+                        t.session.parity_command_write(pid_in.clone(), b64);
+                        cx.notify();
+                    }
+                }))
+                .child(pill("cmd-exec-resize", "120×40", false, c, cx, move |t, _, cx| {
+                    t.session.parity_command_resize(pid_rs.clone(), 40, 120);
+                    cx.notify();
+                }))
+                .child(pill("cmd-exec-stop", tr("Остановить"), false, c, cx, move |t, _, cx| {
+                    t.session.parity_command_terminate(pid.clone());
+                    t.session.parity.last_command_process_id = None;
+                    cx.notify();
+                }));
         }
         out = out.child(cmd_row);
         let mut fs_row = row()
             .w_full()
+            .flex_wrap()
             .flex_shrink_0()
             .gap(px(8.))
             .py(px(6.))
@@ -779,6 +899,29 @@ impl Desktop {
             fs_row = fs_row.child(pill("fs-unwatch", tr("Не следить"), false, c, cx, move |t, _, cx| {
                 t.session.parity_fs_unwatch(wid.clone());
                 cx.notify();
+            }));
+        }
+        let pending_rm = self.parity_ui.confirm_fs_remove_path.clone();
+        let current_rm = self.parity_ui.remote_fs_path.read(cx).value().trim().to_owned();
+        if !current_rm.is_empty() && pending_rm.as_deref() == Some(current_rm.as_str()) {
+            let rm_target = current_rm;
+            fs_row = fs_row
+                .child(pill("fs-remove-confirm", tr("Точно?"), true, c, cx, move |t, _, cx| {
+                    t.parity_ui.confirm_fs_remove_path = None;
+                    t.session.parity_fs_remove(rm_target.clone());
+                    cx.notify();
+                }))
+                .child(pill("fs-remove-cancel", tr("Отмена"), false, c, cx, |t, _, cx| {
+                    t.parity_ui.confirm_fs_remove_path = None;
+                    cx.notify();
+                }));
+        } else {
+            fs_row = fs_row.child(pill("fs-remove", tr("Удалить"), false, c, cx, |t, _, cx| {
+                let path = t.parity_ui.remote_fs_path.read(cx).value().trim().to_owned();
+                if !path.is_empty() {
+                    t.parity_ui.confirm_fs_remove_path = Some(path);
+                    cx.notify();
+                }
             }));
         }
         out = out.child(fs_row);

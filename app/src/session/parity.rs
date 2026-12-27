@@ -195,7 +195,7 @@ impl ParityState {
 }
 
 impl Session {
-    fn set_parity_status(&mut self, scope: &'static str, msg: String) {
+    pub(crate) fn set_parity_status(&mut self, scope: &'static str, msg: String) {
         self.parity.last_status_scope = scope;
         self.parity.last_status = Some(msg);
     }
@@ -419,7 +419,10 @@ impl Session {
                 continue;
             }
             if !Path::new(trimmed).is_absolute() {
-                self.set_parity_status("skills", format!("Укажите абсолютный путь: {trimmed}"));
+                self.set_parity_status(
+                    "skills",
+                    format!("{}: {trimmed}", crate::i18n::tr("Укажите абсолютный путь")),
+                );
                 return;
             }
             if !clean.iter().any(|x: &String| x.eq_ignore_ascii_case(trimmed)) {
@@ -430,7 +433,10 @@ impl Session {
         self.prefs.extra_skill_roots = clean.clone();
         self.save();
         if !self.ready {
-            self.set_parity_status("skills", "Сохранено локально (применится при подключении).".into());
+            self.set_parity_status(
+                "skills",
+                crate::i18n::tr("Сохранено локально (применится при подключении).").to_owned(),
+            );
             return;
         }
         self.ask(
@@ -1322,11 +1328,18 @@ impl Session {
                 self.set_parity_status("connections", truncate(&serde_json::to_string(r).unwrap_or_default(), 200));
             }
             ParityRequest::ThreadAttachmentMutate(action) => {
-                self.parity.last_status_scope = "connections";
-                self.parity.last_status = Some(format!(
-                    "Attachment {action}: {}",
-                    truncate(&serde_json::to_string(r).unwrap_or_default(), 160)
-                ));
+                let label = if action == "removed" {
+                    crate::i18n::tr("Вложение удалено")
+                } else {
+                    crate::i18n::tr("Вложение добавлено")
+                };
+                self.set_parity_status(
+                    "connections",
+                    format!(
+                        "{label}: {}",
+                        truncate(&serde_json::to_string(r).unwrap_or_default(), 160)
+                    ),
+                );
             }
             ParityRequest::FsOp(method) => {
                 self.set_parity_status("connections", format!("{method}: {}", truncate(&serde_json::to_string(r).unwrap_or_default(), 180)));
@@ -1347,7 +1360,11 @@ impl Session {
                     } else {
                         out
                     };
-                    format!("exit {code}: {}", truncate(body.trim(), 200))
+                    format!(
+                        "{} {code}: {}",
+                        crate::i18n::tr("код"),
+                        truncate(body.trim(), 200)
+                    )
                 } else {
                     truncate(&serde_json::to_string(r).unwrap_or_default(), 220)
                 };
@@ -1390,7 +1407,10 @@ impl Session {
                     ));
                 }
                 "dismissOrgMessage" => {
-                    self.set_parity_status("account", "dismissOrgMessage: OK".into());
+                    self.set_parity_status(
+                        "account",
+                        crate::i18n::tr("Сообщение скрыто.").to_owned(),
+                    );
                     self.parity_account_workspace_messages_read();
                 }
                 _ => {
@@ -1417,9 +1437,13 @@ impl Session {
                 let name = s(p, "name");
                 let ok = p["success"] == true;
                 let msg = if ok {
-                    format!("MCP OAuth connected: {name}")
+                    format!("{}: {name}", crate::i18n::tr("MCP OAuth подключён"))
                 } else {
-                    format!("MCP OAuth failed ({name}): {}", s(p, "error"))
+                    format!(
+                        "{} ({name}): {}",
+                        crate::i18n::tr("Ошибка MCP OAuth"),
+                        s(p, "error")
+                    )
                 };
                 self.set_parity_status("account", msg.clone());
                 self.banner = Some(msg);
@@ -1430,7 +1454,10 @@ impl Session {
                 let name = s(p, "name");
                 let status = s(p, "status");
                 if status == "failed" {
-                    self.set_parity_status("mcp", format!("MCP {name} failed: {}", s(p, "error")));
+                    self.set_parity_status(
+                        "mcp",
+                        format!("{} {name}: {}", crate::i18n::tr("Ошибка MCP"), s(p, "error")),
+                    );
                 }
                 true
             }
@@ -1462,38 +1489,50 @@ impl Session {
                 let ok = p["success"] == true;
                 self.parity.sandbox_ready = Some(ok);
                 self.parity.sandbox_detail = if ok {
-                    format!("Ready ({})", s(p, "mode"))
+                    format!("{} ({})", crate::i18n::tr("Готово"), s(p, "mode"))
                 } else {
-                    format!("Failed: {}", s(p, "error"))
+                    format!("{}: {}", crate::i18n::tr("Ошибка"), s(p, "error"))
                 };
                 self.banner = Some(format!("Windows Sandbox: {}", self.parity.sandbox_detail));
                 true
             }
             "externalAgentConfig/import/progress" | "externalAgentConfig/import/completed" => {
                 let done = method.ends_with("completed");
-                self.parity.last_status_scope = "agent";
-                self.parity.last_status = Some(if done {
-                    "External agent config import finished.".into()
-                } else {
-                    "Importing external agent configs…".into()
-                });
+                self.set_parity_status(
+                    "agent",
+                    crate::i18n::tr(if done {
+                        "Внешний импорт настроек завершён."
+                    } else {
+                        "Importing external agent configs…"
+                    })
+                    .to_owned(),
+                );
                 true
             }
             "mcpServer/event/stream/notification" => {
                 let sub = s(p, "subscriptionId");
-                self.set_parity_status("mcp", format!("MCP event ({sub})"));
+                self.set_parity_status(
+                    "mcp",
+                    format!("{} ({sub})", crate::i18n::tr("Событие MCP")),
+                );
                 true
             }
             "modelProvider/authRecoveryStarted" | "modelProvider/authRecoveryCompleted" => {
                 let provider = s(p, "provider");
                 let msg = s(p, "message");
-                let label = if method.ends_with("Started") { "recovering" } else { "recovered" };
-                self.parity.last_status_scope = "";
-                self.parity.last_status = Some(if msg.is_empty() {
-                    format!("Provider {provider} auth {label}")
+                let label = crate::i18n::tr(if method.ends_with("Started") {
+                    "авторизация восстанавливается"
                 } else {
-                    format!("Provider {provider}: {msg}")
+                    "авторизация восстановлена"
                 });
+                self.set_parity_status(
+                    "",
+                    if msg.is_empty() {
+                        format!("{} {provider}: {label}", crate::i18n::tr("Провайдер"))
+                    } else {
+                        format!("{} {provider}: {msg}", crate::i18n::tr("Провайдер"))
+                    },
+                );
                 true
             }
             "command/exec/outputDelta" | "process/outputDelta" | "process/exited" => {
@@ -1513,7 +1552,11 @@ impl Session {
             }
             "thread/attachment/updated" => true,
             "thread/environment/connected" | "thread/environment/disconnected" => {
-                let state = if method.ends_with("connected") { "connected" } else { "disconnected" };
+                let state = crate::i18n::tr(if method.ends_with("connected") {
+                    "подключено"
+                } else {
+                    "отключено"
+                });
                 self.set_parity_status("connections", format!("{}: {state}", crate::i18n::tr("Окружение")));
                 true
             }
@@ -1555,7 +1598,7 @@ impl Session {
                 let status = s(p, "status");
                 let msg = format!("Gateway OAuth {provider}: {status}");
                 self.parity.gateway_oauth_status = msg.clone();
-                self.set_parity_status("agent", msg);
+                self.set_parity_status("account", msg);
                 true
             }
             "remoteControl/status/changed" => {
@@ -2280,5 +2323,17 @@ mod tests {
         assert_eq!(st.status_for("account"), None);
         st.last_status_scope = "";
         assert_eq!(st.status_for("account"), Some("Shared plugins: 2"));
+
+        let (client, _rx) = crate::transport::Client::test_channel();
+        let mut session = crate::session::Session::with_client(client, Settings::default());
+        assert!(session.handle_parity_notification(
+            "account/gatewayOAuth/changed",
+            &json!({"providerId": "gw1", "status": "ok"})
+        ));
+        assert_eq!(
+            session.parity.status_for("account"),
+            Some("Gateway OAuth gw1: ok")
+        );
+        assert_eq!(session.parity.status_for("agent"), None);
     }
 }

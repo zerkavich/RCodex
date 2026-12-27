@@ -371,7 +371,6 @@ const TEXT: &[(&str, &str)] = &[
     ("Справочник сервера приложений", "App server reference"),
     ("О RCodex", "About RCodex"),
     ("Локально", "Local"),
-    ("Скиллы", "Skills"),
     ("Приложения и плагины", "Apps and plugins"),
     ("Аккаунт", "Account"),
     ("Прокси v2.2", "Proxy v2.2"),
@@ -404,7 +403,6 @@ const TEXT: &[(&str, &str)] = &[
     ("Сбросить ручной порядок", "Reset manual order"),
     ("Показывать время", "Show timestamps"),
     ("Новый чат здесь", "New chat here"),
-    ("Открыть в проводнике", "Open in Explorer"),
     ("Изменить проект…", "Edit project…"),
     ("Добавить проект в Codex…", "Add project to Codex…"),
     ("Скрыть из боковой панели", "Hide from sidebar"),
@@ -590,7 +588,6 @@ const TEXT: &[(&str, &str)] = &[
     ("Вернуть в поле ввода", "Reuse in composer"),
     ("Работайте с Codex", "Work with Codex"),
     ("Добавить файлы и инструменты", "Add files and tools"),
-    ("Интенсивность рассуждений", "Reasoning effort"),
     ("Диктовка  Ctrl+Shift+D", "Dictate  Ctrl+Shift+D"),
     ("Остановить · Esc", "Stop · Esc"),
     ("Добавить в очередь", "Add to queue"),
@@ -1291,9 +1288,7 @@ const TEXT: &[(&str, &str)] = &[
     ("Уточнить сейчас", "Steer now"),
     ("Поставить уточнение в очередь", "Queue follow-up"),
     ("Опции сортировки", "Sort options"),
-    ("План подписки", "Plan"),
     ("Ветка", "Branch"),
-    ("Использовано", "Used"),
     ("из", "of"),
     (
         "Сервер не прислал предварительный просмотр изменений.",
@@ -1604,8 +1599,6 @@ const TEXT: &[(&str, &str)] = &[
     ("Свободно", "Available"),
     ("{} начали работу", "{} started working"),
     ("Использовал интеграцию {}", "Used {} integration"),
-    ("Редактирование", "Edited"),
-    ("Редактирование", "Editing"),
     ("Добавление", "Added"),
     ("Удаление", "Deleted"),
     ("Перемещение", "Moved"),
@@ -1674,13 +1667,11 @@ const TEXT: &[(&str, &str)] = &[
     ("Управляемые", "Managed"),
     ("Использовать", "Use"),
     ("Использовать скилл", "Use skill"),
-    ("Прикрепить", "Attach"),
     ("Рисовать", "Sketch"),
     ("Нарисовать эскиз", "Draw a sketch"),
     ("Прикрепить эскиз", "Attach sketch"),
     ("Режимы", "Modes"),
     ("Папка", "Folder"),
-    ("Файл", "File"),
     ("Использовать плагин", "Use plugin"),
     ("Инструкции", "Instructions"),
     ("Загрузка инструкций…", "Loading instructions…"),
@@ -1835,8 +1826,6 @@ const TEXT: &[(&str, &str)] = &[
     ("Сколько сэкономил", "Estimated savings"),
     ("Сегодня:", "Today:"),
     ("Сессия:", "Session:"),
-    ("Запись в кэш", "Cache write"),
-    ("Модель", "Model"),
     ("Ввод $", "Input $"),
     ("Выход $", "Output $"),
     ("Чтение кэша $", "Cache read $"),
@@ -1872,7 +1861,6 @@ const TEXT: &[(&str, &str)] = &[
         "Add a window or process name to allow.",
     ),
     ("Разрешено для Computer Use", "Allowed for Computer Use"),
-    ("Активно", "Active"),
     ("Завершено", "Ended"),
     ("Доступна новая версия", "Update available"),
     ("текущая", "current"),
@@ -2056,9 +2044,6 @@ const TEXT: &[(&str, &str)] = &[
         "Статус account/gatewayOAuth не запрашивался.",
         "account/gatewayOAuth status has not been checked yet.",
     ),
-    ("Статус", "Status"),
-    ("Войти", "Sign in"),
-    ("Отмена", "Cancel"),
     (
         "Сессии и вложения app-server",
         "app-server sessions & attachments",
@@ -2200,6 +2185,49 @@ const TEXT: &[(&str, &str)] = &[
     ("Папка создана:", "Folder created at"),
     ("Завершён", "Exited"),
     ("Не удалось прикрепить изображение из браузера.", "Could not attach the browser image."),
+    ("Имя", "Name"),
+    ("для принятия", "to accept"),
+    ("Выбрать…", "Choose…"),
+    ("Выбрать свой звук…", "Choose custom sound…"),
+    ("Локальный WAV-файл до 4 МБ", "Local WAV file up to 4 MB"),
+    ("Плагин недоступен", "Plugin unavailable"),
+    ("Сузьте поиск, чтобы увидеть остальные инструменты.", "Narrow your search to see the remaining tools."),
+    ("Хост SSH", "SSH host"),
+    ("Промпт", "Prompt"),
+    ("Маркетплейс", "Marketplace"),
+    ("Имя MCP", "MCP name"),
+    ("Команда или URL", "Command or URL"),
+    ("Имя сервера", "Server name"),
+    ("Инструмент или URI", "Tool or URI"),
+    ("Аргументы JSON", "JSON args"),
+    ("Папка навыков", "Skill root"),
+    ("ID провайдера", "Provider ID"),
+    ("Базовый URL", "Base URL"),
+    ("Имя приложения", "App name"),
+    ("Ввод", "Input"),
+    ("В историю", "Inject"),
+    ("Точно?", "Sure?"),
+    ("Сбросить лимит", "Reset limit"),
+    ("Сброс лимита", "Rate limit reset"),
+    ("Повторно использует доступный кредит сброса лимита.", "Redeems an available rate-limit reset credit."),
+    ("Потратить доступный кредит сброса лимита?", "Consume an available rate-limit reset credit?"),
+    ("Подтвердить", "Confirm"),
+    ("Укажите абсолютный путь", "Provide an absolute path"),
+    ("Сохранено локально (применится при подключении).", "Saved locally (applies on connect)."),
+    ("Вложение добавлено", "Attachment added"),
+    ("Вложение удалено", "Attachment removed"),
+    ("код", "exit"),
+    ("Сообщение скрыто.", "Message dismissed."),
+    ("MCP OAuth подключён", "MCP OAuth connected"),
+    ("Ошибка MCP OAuth", "MCP OAuth failed"),
+    ("Ошибка MCP", "MCP error"),
+    ("Внешний импорт настроек завершён.", "External agent config import finished."),
+    ("Событие MCP", "MCP event"),
+    ("Провайдер", "Provider"),
+    ("авторизация восстанавливается", "auth recovering"),
+    ("авторизация восстановлена", "auth recovered"),
+    ("подключено", "connected"),
+    ("отключено", "disconnected"),
 ];
 
 #[cfg(test)]
@@ -2235,6 +2263,13 @@ mod tests {
         assert_eq!(UiLanguage::Ru.text("No changes"), "Нет изменений");
         assert_eq!(UiLanguage::Ru.text("Close side chat"), "Закрыть боковой чат");
         assert_eq!(UiLanguage::Ru.text("Copy response"), "Копировать ответ");
+        assert_eq!(UiLanguage::Ru.text("Skills"), "Навыки");
+        assert_eq!(UiLanguage::Ru.text("Reasoning effort"), "Уровень рассуждений");
+        assert_eq!(UiLanguage::Ru.text("Open in Explorer"), "Открыть в Проводнике");
+        assert_eq!(UiLanguage::Ru.text("to accept"), "для принятия");
+        assert_eq!(UiLanguage::Ru.text("Local WAV file up to 4 MB"), "Локальный WAV-файл до 4 МБ");
+        assert_eq!(UiLanguage::En.text("В историю"), "Inject");
+        assert_eq!(UiLanguage::En.text("Сбросить лимит"), "Reset limit");
         assert_eq!(UiLanguage::En.text("Доступна новая версия"), "Update available");
         assert_eq!(UiLanguage::Ru.text("Daily"), "Daily");
         assert_eq!(

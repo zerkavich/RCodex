@@ -76,7 +76,7 @@ impl Desktop {
                                 .rounded(px(5.))
                                 .px(px(4.)),
                         )
-                        .when(!compact, |s| s.child("to accept")),
+                        .when(!compact, |s| s.child(tr("to accept"))),
                 )
                 .tooltip_show_delay(std::time::Duration::from_millis(200))
                 .tooltip(move |w, cx| fast_tooltip(tip.clone(), Some(340.), c, c.bg == 0xffffff, w, cx)),
