@@ -2093,6 +2093,7 @@ impl Desktop {
         }
         if src == ChatSource::Main && is_user && self.session.editable_message(m) && !self.revision.visible() {
             let mid = m.id.clone();
+            let rev_turn = m.turn_id().map(str::to_owned);
             actions = actions.child(
                 tile(("revise-msg", id_ix), cx, move |t, w, cx| {
                     t.begin_revision(&mid, w, cx)
@@ -2103,7 +2104,22 @@ impl Desktop {
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .child(icon("pencil", 13., c.muted))
                 .tooltip(|w, cx| Tooltip::new(tr("Edit message")).build(w, cx)),
-            )
+            );
+            if let Some(turn_id) = rev_turn {
+                actions = actions.child(
+                    tile(("revert-msg", id_ix), cx, move |t, _, cx| {
+                        let active = t.session.active.clone();
+                        t.session.revert_turn(active, turn_id.clone());
+                        cx.notify();
+                    })
+                    .size(px(24.))
+                    .rounded_md()
+                    .justify_center()
+                    .hover(move |s| s.bg(rgb(c.raised)))
+                    .child(icon("rotate-ccw", 13., c.muted))
+                    .tooltip(|w, cx| Tooltip::new(tr("Откатить до этого хода")).build(w, cx)),
+                );
+            }
         } else if src == ChatSource::Main && is_user {
             actions = actions.child(
                 tile(("reuse-msg", id_ix), cx, move |t, w, cx| {

@@ -1,0 +1,835 @@
+//! Extended app-server protocol state for full parity with official Codex Desktop:
+//! plugin marketplace install/uninstall, MCP OAuth/CRUD, apps catalog, providers,
+//! experimental features, Windows Sandbox readiness/setup, hooks, external agent import,
+//! feedback saving, and local `codex_app` dynamic tool calls (`item/tool/call`).
+use super::*;
+
+#[derive(Clone, Debug)]
+pub(super) enum ParityRequest {
+    PluginList,
+    PluginInstall(String),
+    PluginUninstall(String),
+    PluginReconcile,
+    MarketplaceAdd(String),
+    MarketplaceRemove(String),
+    MarketplaceUpgrade,
+    AppList,
+    AppRead,
+    McpOAuthLogin(String),
+    ConfigWrite(String),
+    ConfigRequirements,
+    ProviderList,
+    ProviderSetDefault(String),
+    ProviderConfigWrite,
+    ExperimentalList,
+    ExperimentalToggle(String, bool),
+    PermissionProfiles,
+    SkillsExtraRoots,
+    SandboxReadiness,
+    SandboxSetup,
+    HooksList,
+    ExternalDetect,
+    ExternalImport,
+    ExternalHistories,
+    FeedbackSave,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ParityState {
+    pub catalog_plugins: Vec<CatalogPlugin>,
+    pub apps: Vec<AppEntry>,
+    pub providers: Vec<ProviderEntry>,
+    pub features: Vec<FeatureEntry>,
+    pub permission_profiles: Vec<String>,
+    pub hooks: Vec<HookEntry>,
+    pub recent_hook_runs: Vec<String>,
+    pub import_items: Vec<ImportItem>,
+    pub import_history: Vec<String>,
+    pub sandbox_ready: Option<bool>,
+    pub sandbox_detail: String,
+    pub sandbox_busy: bool,
+    pub extra_skill_roots: Vec<String>,
+    pub config_requirements_note: String,
+    pub last_status: Option<String>,
+    pub loading: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CatalogPlugin {
+    pub id: String,
+    pub name: String,
+    pub marketplace: String,
+    pub marketplace_path: String,
+    pub description: String,
+    pub installed: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AppEntry {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub installed: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ProviderEntry {
+    pub id: String,
+    pub name: String,
+    pub base_url: String,
+    pub is_default: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct FeatureEntry {
+    pub name: String,
+    pub enabled: bool,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct HookEntry {
+    pub event: String,
+    pub matcher: String,
+    pub command: String,
+    #[allow(dead_code)]
+    pub source: String,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ImportItem {
+    pub item_type: String,
+    pub description: String,
+    pub source: String,
+    pub raw: Value,
+}
+
+impl Session {
+    pub fn parity_list_plugins(&mut self, force: bool) {
+        if !self.ready {
+            return;
+        }
+        self.parity.loading = true;
+        let cwd = self.active_cwd_opt();
+        let mut params = json!({"forceRefetch": force});
+        if let Some(c) = cwd {
+            params["cwds"] = json!([c]);
+        }
+        self.ask(Request::Parity(ParityRequest::PluginList), "plugin/list", params);
+    }
+
+    pub fn parity_install_plugin(&mut self, plugin_name: String, marketplace_path: String, remote: String) {
+        if !self.ready || plugin_name.trim().is_empty() {
+            return;
+        }
+        let mut params = json!({"pluginName": plugin_name});
+        if !marketplace_path.is_empty() {
+            params["marketplacePath"] = json!(marketplace_path);
+        }
+        if !remote.is_empty() {
+            params["remoteMarketplaceName"] = json!(remote);
+        }
+        self.parity.last_status = Some(format!("Installing {plugin_name}…"));
+        self.ask(
+            Request::Parity(ParityRequest::PluginInstall(plugin_name)),
+            "plugin/install",
+            params,
+        );
+    }
+
+    pub fn parity_uninstall_plugin(&mut self, plugin_id: String) {
+        if !self.ready || plugin_id.trim().is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::PluginUninstall(plugin_id.clone())),
+            "plugin/uninstall",
+            json!({"pluginId": plugin_id}),
+        );
+    }
+
+    pub fn parity_reconcile_plugins(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::PluginReconcile),
+            "plugin/reconcile",
+            json!({"reason": "manual"}),
+        );
+    }
+
+    pub fn parity_add_marketplace(&mut self, source: String) {
+        let source = source.trim().to_owned();
+        if !self.ready || source.is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::MarketplaceAdd(source.clone())),
+            "marketplace/add",
+            json!({"source": source}),
+        );
+    }
+
+    pub fn parity_remove_marketplace(&mut self, name: String) {
+        let name = name.trim().to_owned();
+        if !self.ready || name.is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::MarketplaceRemove(name.clone())),
+            "marketplace/remove",
+            json!({"marketplaceName": name}),
+        );
+    }
+
+    pub fn parity_upgrade_marketplaces(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::MarketplaceUpgrade),
+            "marketplace/upgrade",
+            json!({}),
+        );
+    }
+
+    pub fn parity_list_apps(&mut self, force: bool) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::AppList),
+            "app/list",
+            json!({"forceRefetch": force, "limit": 100}),
+        );
+    }
+
+    pub fn parity_read_apps(&mut self, ids: Vec<String>) {
+        if !self.ready || ids.is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::AppRead),
+            "app/read",
+            json!({"appIds": ids, "includeTools": true}),
+        );
+    }
+
+    pub fn parity_mcp_oauth_login(&mut self, name: String) {
+        if !self.ready || name.trim().is_empty() {
+            return;
+        }
+        self.parity.last_status = Some(format!("Starting OAuth for {name}…"));
+        self.ask(
+            Request::Parity(ParityRequest::McpOAuthLogin(name.clone())),
+            "mcpServer/oauth/login",
+            json!({"name": name}),
+        );
+    }
+
+    pub fn parity_add_mcp_server(&mut self, name: String, command: String, url: String) {
+        let name = name.trim().to_owned();
+        let command = command.trim().to_owned();
+        let url = url.trim().to_owned();
+        if !self.ready || name.is_empty() || (command.is_empty() && url.is_empty()) {
+            return;
+        }
+        let mut server = serde_json::Map::new();
+        if !url.is_empty() {
+            server.insert("url".into(), json!(url));
+        } else {
+            let mut parts = command.split_whitespace();
+            if let Some(cmd) = parts.next() {
+                server.insert("command".into(), json!(cmd));
+                let args: Vec<&str> = parts.collect();
+                if !args.is_empty() {
+                    server.insert("args".into(), json!(args));
+                }
+            }
+        }
+        server.insert("enabled".into(), json!(true));
+        self.ask(
+            Request::Parity(ParityRequest::ConfigWrite(format!("MCP {name} added"))),
+            "config/value/write",
+            json!({
+                "keyPath": format!("mcp_servers.{name}"),
+                "mergeStrategy": "replace",
+                "value": Value::Object(server),
+            }),
+        );
+    }
+
+    pub fn parity_toggle_mcp_server(&mut self, name: String, enabled: bool) {
+        if !self.ready || name.trim().is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ConfigWrite(format!(
+                "MCP {name} {}",
+                if enabled { "enabled" } else { "disabled" }
+            ))),
+            "config/value/write",
+            json!({
+                "keyPath": format!("mcp_servers.{name}.enabled"),
+                "mergeStrategy": "replace",
+                "value": enabled,
+            }),
+        );
+    }
+
+    pub fn parity_remove_mcp_server(&mut self, name: String) {
+        if !self.ready || name.trim().is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ConfigWrite(format!("MCP {name} removed"))),
+            "config/value/write",
+            json!({
+                "keyPath": format!("mcp_servers.{name}"),
+                "mergeStrategy": "replace",
+                "value": Value::Null,
+            }),
+        );
+    }
+
+    pub fn parity_set_extra_skill_roots(&mut self, roots: Vec<String>) {
+        if !self.ready {
+            return;
+        }
+        self.parity.extra_skill_roots = roots.clone();
+        self.ask(
+            Request::Parity(ParityRequest::SkillsExtraRoots),
+            "skills/extraRoots/set",
+            json!({"extraRoots": roots}),
+        );
+    }
+
+    pub fn parity_load_providers(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(Request::Parity(ParityRequest::ProviderList), "modelProvider/list", json!({}));
+        self.ask(
+            Request::Parity(ParityRequest::ConfigRequirements),
+            "configRequirements/read",
+            json!({}),
+        );
+    }
+
+    pub fn parity_set_default_provider(&mut self, provider_id: String) {
+        if !self.ready || provider_id.trim().is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ProviderSetDefault(provider_id.clone())),
+            "modelProvider/default/set",
+            json!({"providerId": provider_id}),
+        );
+    }
+
+    pub fn parity_write_provider_url(&mut self, provider_id: String, base_url: String) {
+        if !self.ready || provider_id.trim().is_empty() || base_url.trim().is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ProviderConfigWrite),
+            "modelProvider/config/write",
+            json!({
+                "settings": {
+                    "providerId": provider_id,
+                    "baseUrl": base_url.trim(),
+                }
+            }),
+        );
+    }
+
+    pub fn parity_load_features(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ExperimentalList),
+            "experimentalFeature/list",
+            json!({"limit": 100}),
+        );
+        self.ask(
+            Request::Parity(ParityRequest::PermissionProfiles),
+            "permissionProfile/list",
+            json!({"limit": 50}),
+        );
+    }
+
+    pub fn parity_toggle_feature(&mut self, name: String, enabled: bool) {
+        if !self.ready || name.trim().is_empty() {
+            return;
+        }
+        let mut map = serde_json::Map::new();
+        map.insert(name.clone(), json!(enabled));
+        self.ask(
+            Request::Parity(ParityRequest::ExperimentalToggle(name, enabled)),
+            "experimentalFeature/enablement/set",
+            json!({"enablement": Value::Object(map)}),
+        );
+    }
+
+    pub fn parity_check_sandbox(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::SandboxReadiness),
+            "windowsSandbox/readiness",
+            json!({}),
+        );
+    }
+
+    pub fn parity_setup_sandbox(&mut self, elevated: bool) {
+        if !self.ready || self.parity.sandbox_busy {
+            return;
+        }
+        self.parity.sandbox_busy = true;
+        let cwd = self.active_cwd_opt().unwrap_or_else(|| crate::transport::DEFAULT_PROJECT.to_owned());
+        self.ask(
+            Request::Parity(ParityRequest::SandboxSetup),
+            "windowsSandbox/setupStart",
+            json!({"mode": if elevated { "elevated" } else { "unelevated" }, "cwd": cwd}),
+        );
+    }
+
+    pub fn parity_load_hooks(&mut self) {
+        if !self.ready {
+            return;
+        }
+        let cwds = self.active_cwd_opt().map(|c| vec![c]).unwrap_or_default();
+        self.ask(
+            Request::Parity(ParityRequest::HooksList),
+            "hooks/list",
+            json!({"cwds": cwds}),
+        );
+    }
+
+    pub fn parity_detect_external_configs(&mut self) {
+        if !self.ready {
+            return;
+        }
+        let cwds = self.active_cwd_opt().map(|c| vec![c]);
+        self.ask(
+            Request::Parity(ParityRequest::ExternalDetect),
+            "externalAgentConfig/detect",
+            json!({"includeHome": true, "cwds": cwds}),
+        );
+        self.ask(
+            Request::Parity(ParityRequest::ExternalHistories),
+            "externalAgentConfig/import/readHistories",
+            json!({}),
+        );
+    }
+
+    pub fn parity_import_external_items(&mut self, items: Vec<Value>) {
+        if !self.ready || items.is_empty() {
+            return;
+        }
+        self.parity.last_status = Some("Importing external agent configs…".into());
+        self.ask(
+            Request::Parity(ParityRequest::ExternalImport),
+            "externalAgentConfig/import",
+            json!({"migrationItems": items}),
+        );
+    }
+
+    pub fn parity_save_feedback(&mut self, save_path: String, reason: String) {
+        if !self.ready || save_path.trim().is_empty() {
+            return;
+        }
+        let tid = (!self.is_new()).then(|| self.active.clone());
+        self.ask(
+            Request::Parity(ParityRequest::FeedbackSave),
+            "feedback/save",
+            json!({
+                "classification": "rcodex-diagnostic",
+                "savePath": save_path,
+                "includeLogs": true,
+                "reason": reason,
+                "threadId": tid,
+            }),
+        );
+    }
+
+    fn active_cwd_opt(&self) -> Option<String> {
+        let cwd = &self.chat().info.cwd;
+        (!cwd.is_empty()).then(|| cwd.clone())
+    }
+
+    pub(super) fn parity_error(&mut self, op: ParityRequest, err: String) {
+        self.parity.loading = false;
+        if matches!(op, ParityRequest::SandboxSetup) {
+            self.parity.sandbox_busy = false;
+        }
+        self.parity.last_status = Some(truncate(&err, 220));
+        self.banner = Some(truncate(&err, 220));
+    }
+
+    pub(super) fn parity_result(&mut self, op: ParityRequest, r: &Value) {
+        self.parity.loading = false;
+        match op {
+            ParityRequest::PluginList => {
+                let mut out = Vec::new();
+                for mp in list(r, "marketplaces") {
+                    let mp_name = s(mp, "name");
+                    let mp_path = s(mp, "path");
+                    for p in list(mp, "plugins") {
+                        out.push(CatalogPlugin {
+                            id: s(p, "id").to_owned(),
+                            name: s(p, "name").to_owned(),
+                            marketplace: mp_name.to_owned(),
+                            marketplace_path: mp_path.to_owned(),
+                            description: one_line(s(p, "description"), 160),
+                            installed: p["installed"] == true,
+                        });
+                    }
+                }
+                if out.is_empty() {
+                    for p in list(r, "data") {
+                        out.push(CatalogPlugin {
+                            id: s(p, "id").to_owned(),
+                            name: s(p, "name").to_owned(),
+                            marketplace: s(p, "marketplaceName").to_owned(),
+                            marketplace_path: s(p, "marketplacePath").to_owned(),
+                            description: one_line(s(p, "description"), 160),
+                            installed: p["installed"] == true,
+                        });
+                    }
+                }
+                self.parity.catalog_plugins = out;
+            }
+            ParityRequest::PluginInstall(name) => {
+                self.parity.last_status = Some(format!("Plugin installed: {name}"));
+                self.plugins();
+                self.parity_list_plugins(true);
+            }
+            ParityRequest::PluginUninstall(id) => {
+                self.parity.last_status = Some(format!("Plugin removed: {id}"));
+                self.plugins();
+                self.parity_list_plugins(true);
+            }
+            ParityRequest::PluginReconcile => {
+                self.parity.last_status = Some("Plugins reconciled.".into());
+                self.plugins();
+            }
+            ParityRequest::MarketplaceAdd(src) => {
+                self.parity.last_status = Some(format!("Marketplace added: {src}"));
+                self.parity_list_plugins(true);
+            }
+            ParityRequest::MarketplaceRemove(name) => {
+                self.parity.last_status = Some(format!("Marketplace removed: {name}"));
+                self.parity_list_plugins(true);
+            }
+            ParityRequest::MarketplaceUpgrade => {
+                self.parity.last_status = Some("Marketplaces updated.".into());
+                self.parity_list_plugins(true);
+            }
+            ParityRequest::AppList => {
+                self.parity.apps = list(r, "data")
+                    .iter()
+                    .map(|a| AppEntry {
+                        id: s(a, "id").to_owned(),
+                        name: s(a, "name").to_owned(),
+                        description: one_line(s(a, "description"), 140),
+                        installed: a["isInstalled"] == true || a["installed"] == true,
+                    })
+                    .collect();
+            }
+            ParityRequest::AppRead => {
+                self.parity.last_status = Some("App details loaded.".into());
+            }
+            ParityRequest::McpOAuthLogin(name) => {
+                if let Some(url) = r["authorizationUrl"].as_str().or_else(|| r["authUrl"].as_str()) {
+                    self.open_url = Some(url.to_owned());
+                    self.parity.last_status = Some(format!("Opened OAuth login for {name}."));
+                } else {
+                    self.parity.last_status = Some(format!("OAuth login initiated for {name}."));
+                }
+            }
+            ParityRequest::ConfigWrite(note) => {
+                self.parity.last_status = Some(note);
+                self.reload_servers();
+            }
+            ParityRequest::ConfigRequirements => {
+                let req = r.get("requirements").unwrap_or(r);
+                self.parity.config_requirements_note = if req.is_null() {
+                    String::new()
+                } else {
+                    truncate(&req.to_string(), 160)
+                };
+            }
+            ParityRequest::ProviderList => {
+                let default_id = s(r, "defaultProviderId");
+                self.parity.providers = list(r, "providers")
+                    .iter()
+                    .chain(list(r, "data"))
+                    .map(|p| {
+                        let id = s(p, "id").to_owned();
+                        ProviderEntry {
+                            is_default: p["isDefault"] == true || (!default_id.is_empty() && id == default_id),
+                            name: if s(p, "name").is_empty() { id.clone() } else { s(p, "name").to_owned() },
+                            base_url: s(p, "baseUrl").to_owned(),
+                            id,
+                        }
+                    })
+                    .collect();
+            }
+            ParityRequest::ProviderSetDefault(id) => {
+                self.parity.last_status = Some(format!("Default provider: {id}"));
+                self.parity_load_providers();
+            }
+            ParityRequest::ProviderConfigWrite => {
+                self.parity.last_status = Some("Provider settings saved.".into());
+                self.parity_load_providers();
+            }
+            ParityRequest::ExperimentalList => {
+                self.parity.features = list(r, "data")
+                    .iter()
+                    .map(|f| FeatureEntry {
+                        name: s(f, "name").to_owned(),
+                        enabled: f["enabled"] == true,
+                        description: one_line(s(f, "description"), 120),
+                    })
+                    .collect();
+            }
+            ParityRequest::ExperimentalToggle(name, enabled) => {
+                for f in &mut self.parity.features {
+                    if f.name == name {
+                        f.enabled = enabled;
+                    }
+                }
+                self.parity.last_status = Some(format!(
+                    "{name}: {}",
+                    if enabled { "enabled" } else { "disabled" }
+                ));
+            }
+            ParityRequest::PermissionProfiles => {
+                self.parity.permission_profiles = list(r, "data")
+                    .iter()
+                    .map(|p| s(p, "name").to_owned())
+                    .filter(|n| !n.is_empty())
+                    .collect();
+            }
+            ParityRequest::SkillsExtraRoots => {
+                self.parity.last_status = Some("Extra skill roots updated.".into());
+                self.read_skills(true);
+            }
+            ParityRequest::SandboxReadiness => {
+                let status = s(r, "status");
+                let ready = r["ready"] == true
+                    || r["isReady"] == true
+                    || status.eq_ignore_ascii_case("ready");
+                self.parity.sandbox_ready = Some(ready);
+                self.parity.sandbox_detail = if !status.is_empty() {
+                    status.to_owned()
+                } else if ready {
+                    "Ready".into()
+                } else {
+                    "Not configured".into()
+                };
+            }
+            ParityRequest::SandboxSetup => {
+                self.parity.sandbox_busy = r["started"] == true;
+                self.parity.last_status = Some("Windows Sandbox setup started.".into());
+            }
+            ParityRequest::HooksList => {
+                let mut hooks = Vec::new();
+                for entry in list(r, "hooks").iter().chain(list(r, "data")) {
+                    hooks.push(HookEntry {
+                        event: s(entry, "event").to_owned(),
+                        matcher: s(entry, "matcher").to_owned(),
+                        command: one_line(s(entry, "command"), 120),
+                        source: s(entry, "source").to_owned(),
+                    });
+                }
+                self.parity.hooks = hooks;
+            }
+            ParityRequest::ExternalDetect => {
+                self.parity.import_items = list(r, "items")
+                    .iter()
+                    .chain(list(r, "migrationItems"))
+                    .map(|it| ImportItem {
+                        item_type: s(it, "itemType").to_owned(),
+                        description: one_line(s(it, "description"), 120),
+                        source: s(it, "source").to_owned(),
+                        raw: it.clone(),
+                    })
+                    .collect();
+            }
+            ParityRequest::ExternalImport => {
+                self.parity.last_status = Some("External config import completed.".into());
+                self.read_skills(true);
+                self.plugins();
+            }
+            ParityRequest::ExternalHistories => {
+                self.parity.import_history = list(r, "histories")
+                    .iter()
+                    .map(|h| format!("{} ({})", s(h, "source"), s(h, "importedAt")))
+                    .collect();
+            }
+            ParityRequest::FeedbackSave => {
+                self.parity.last_status = Some("Diagnostic feedback bundle saved.".into());
+            }
+        }
+    }
+
+    pub(super) fn handle_parity_notification(&mut self, method: &str, p: &Value) -> bool {
+        match method {
+            "mcpServer/oauthLogin/completed" => {
+                let name = s(p, "name");
+                let ok = p["success"] == true;
+                let msg = if ok {
+                    format!("MCP OAuth connected: {name}")
+                } else {
+                    format!("MCP OAuth failed ({name}): {}", s(p, "error"))
+                };
+                self.parity.last_status = Some(msg.clone());
+                self.banner = Some(msg);
+                self.server_status();
+                true
+            }
+            "mcpServer/startupStatus/updated" => {
+                let name = s(p, "name");
+                let status = s(p, "status");
+                if status == "failed" {
+                    self.parity.last_status = Some(format!("MCP {name} failed: {}", s(p, "error")));
+                }
+                true
+            }
+            "app/list/updated" => {
+                self.parity.apps = list(p, "data")
+                    .iter()
+                    .map(|a| AppEntry {
+                        id: s(a, "id").to_owned(),
+                        name: s(a, "name").to_owned(),
+                        description: one_line(s(a, "description"), 140),
+                        installed: a["isInstalled"] == true || a["installed"] == true,
+                    })
+                    .collect();
+                true
+            }
+            "hook/started" | "hook/completed" => {
+                let event = s(&p["run"], "eventName");
+                let status = s(&p["run"], "status");
+                let entry = format!("{method}: {event} ({status})");
+                self.parity.recent_hook_runs.insert(0, entry);
+                self.parity.recent_hook_runs.truncate(20);
+                true
+            }
+            "windowsSandbox/setupCompleted" => {
+                self.parity.sandbox_busy = false;
+                let ok = p["success"] == true;
+                self.parity.sandbox_ready = Some(ok);
+                self.parity.sandbox_detail = if ok {
+                    format!("Ready ({})", s(p, "mode"))
+                } else {
+                    format!("Failed: {}", s(p, "error"))
+                };
+                self.banner = Some(format!("Windows Sandbox: {}", self.parity.sandbox_detail));
+                true
+            }
+            "externalAgentConfig/import/progress" | "externalAgentConfig/import/completed" => {
+                let done = method.ends_with("completed");
+                self.parity.last_status = Some(if done {
+                    "External agent config import finished.".into()
+                } else {
+                    "Importing external agent configs…".into()
+                });
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Handles `item/tool/call` (`DynamicToolCall`) locally, acting as a native
+    /// `codex_app` bridge without needing Electron's named pipe.
+    pub(super) fn handle_dynamic_tool_call(&mut self, id: Value, params: &Value) -> bool {
+        let tool = s(params, "tool");
+        let args = &params["arguments"];
+        let result_text = match tool {
+            "list_threads" => {
+                let items: Vec<Value> = self
+                    .threads
+                    .iter()
+                    .take(30)
+                    .map(|t| json!({"id": t.id, "title": t.title, "cwd": t.cwd, "updated": t.updated}))
+                    .collect();
+                Some(serde_json::to_string(&items).unwrap_or_default())
+            }
+            "read_thread" => {
+                let tid = s(args, "thread_id");
+                if let Some(chat) = self.chats.get(tid) {
+                    let msgs: Vec<Value> = chat
+                        .messages
+                        .iter()
+                        .take(50)
+                        .map(|m| json!({"role": format!("{:?}", m.role), "text": truncate(&m.text, 500)}))
+                        .collect();
+                    Some(serde_json::to_string(&msgs).unwrap_or_default())
+                } else {
+                    self.read_thread(tid.to_owned(), false);
+                    Some(json!({"status": "requested", "thread_id": tid}).to_string())
+                }
+            }
+            "search_settings" => {
+                let q = s(args, "query").to_lowercase();
+                let pages = [
+                    "General", "Account", "Appearance", "Notifications", "Accessibility",
+                    "Keys", "Usage", "Agent", "Git", "Browser", "Plugins", "Skills",
+                    "Mcp", "Storage", "Archived", "Connections", "Automations",
+                ];
+                let matched: Vec<&str> = pages
+                    .into_iter()
+                    .filter(|p| q.is_empty() || p.to_lowercase().contains(&q))
+                    .collect();
+                Some(serde_json::to_string(&matched).unwrap_or_default())
+            }
+            "update_running_summary" => {
+                let summary = s(args, "summary");
+                if !summary.is_empty()
+                    && let Some(c) = self.chats.get_mut(s(params, "threadId"))
+                {
+                    c.live_phase = Some(one_line(summary, 96));
+                }
+                Some("ok".into())
+            }
+            "automation_update" => {
+                let name = s(args, "name");
+                let prompt = s(args, "prompt");
+                let interval = args["interval_minutes"].as_u64().unwrap_or(60).max(5);
+                if !name.is_empty() && !prompt.is_empty() {
+                    let mut store = crate::automations::Store::load();
+                    let cwd = self.active_cwd_opt().unwrap_or_else(|| crate::transport::DEFAULT_PROJECT.to_owned());
+                    let task = store.upsert(name, prompt, &cwd, interval);
+                    let _ = store.save();
+                    Some(json!({"ok": true, "id": task.id}).to_string())
+                } else {
+                    Some(json!({"ok": false, "error": "name and prompt required"}).to_string())
+                }
+            }
+            "create_thread" => {
+                let cwd = s(args, "cwd");
+                self.new_chat(cwd.to_owned());
+                Some(json!({"ok": true, "active": self.active}).to_string())
+            }
+            _ => None,
+        };
+        if let Some(text) = result_text {
+            self.client.send(json!({
+                "id": id,
+                "result": {
+                    "contentItems": [{"type": "inputText", "text": text}],
+                    "success": true
+                }
+            }));
+            true
+        } else {
+            false
+        }
+    }
+}

@@ -929,6 +929,48 @@ impl Desktop {
                             .tooltip(|w, cx| Tooltip::new("Choose file view").build(w, cx)),
                     )
                 }
+                let ext_lower = p_open
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(ext_lower.as_str(), "pdf" | "html" | "htm") {
+                    let preview_path = p_open.clone();
+                    bar = bar.child(
+                        tile("file-preview-web", cx, move |t, w, cx| {
+                            t.preview_local_file_in_browser(&preview_path, w, cx)
+                        })
+                        .h(px(27.))
+                        .flex_shrink_0()
+                        .rounded(px(7.))
+                        .px(px(8.))
+                        .gap(px(5.))
+                        .hover(move |s| s.bg(rgb(c.hover)))
+                        .text_size(px(12.2))
+                        .text_color(rgb(c.subtle))
+                        .child(icon("globe", 13.5, c.subtle))
+                        .child(label(tr("Превью")))
+                        .tooltip(|w, cx| Tooltip::new("Превью в WebView2").build(w, cx)),
+                    );
+                } else if ext_lower == "tex" {
+                    let tex_path = p_open.clone();
+                    bar = bar.child(
+                        tile("file-compile-latex", cx, move |t, w, cx| {
+                            t.compile_latex_file(tex_path.clone(), w, cx)
+                        })
+                        .h(px(27.))
+                        .flex_shrink_0()
+                        .rounded(px(7.))
+                        .px(px(8.))
+                        .gap(px(5.))
+                        .hover(move |s| s.bg(rgb(c.hover)))
+                        .text_size(px(12.2))
+                        .text_color(rgb(c.subtle))
+                        .child(icon("play", 13.5, c.subtle))
+                        .child(label("LaTeX → PDF"))
+                        .tooltip(|w, cx| Tooltip::new("Собрать через tectonic / pdflatex").build(w, cx)),
+                    );
+                }
                 bar = bar
                     .child(
                         tile("file-show-changes", cx, {

@@ -1,5 +1,6 @@
 //! In-memory voice input. The microphone is opened on a worker only in
 //! response to the Dictate action. Canceling never writes a recording.
+pub mod ducking;
 mod speech;
 use crate::transport::DATA;
 use anyhow::{Context, Result, bail, ensure};
@@ -133,6 +134,7 @@ fn microphone(shared: Buffer, stop: mpsc::Receiver<()>) -> Result<()> {
     if !matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
         return Ok(());
     }
+    let _duck = ducking::DuckGuard::acquire();
     stream.play()?;
     if let Ok(mut s) = shared.lock() {
         s.ready = true

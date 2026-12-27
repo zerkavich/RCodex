@@ -114,7 +114,53 @@ pub(super) struct LaunchConfig {
     profile: Profile,
     home: PathBuf,
     overrides: Vec<String>,
-    pub provider_path: Option<String>,
+    pub provider_target: Option<(String, String)>,
+}
+
+fn detect_provider_target(
+    base: &toml::Table,
+    overlay: &toml::Table,
+) -> Option<(String, String)> {
+    let explicit = overlay
+        .get("model_provider")
+        .or_else(|| base.get("model_provider"))
+        .and_then(toml::Value::as_str)
+        .filter(|s| !s.is_empty());
+
+    let extract_path = |table: &toml::Table, name: &str| -> Option<String> {
+        table
+            .get("model_providers")
+            .and_then(toml::Value::as_table)
+            .and_then(|p| p.get(name))
+            .and_then(toml::Value::as_table)
+            .and_then(|p| p.get("base_url"))
+            .and_then(toml::Value::as_str)
+            .and_then(|raw| url::Url::parse(raw).ok())
+            .filter(|url| matches!(url.scheme(), "http" | "https"))
+            .map(|url| url.path().trim_end_matches('/').to_owned())
+    };
+
+    if let Some(name) = explicit {
+        // Respect explicit custom-profile override of the active provider's base_url.
+        if extract_path(overlay, name).is_some() {
+            return None;
+        }
+        if let Some(path) = extract_path(base, name) {
+            return Some((name.to_owned(), path));
+        }
+    }
+
+    if let Some(providers) = base.get("model_providers").and_then(toml::Value::as_table) {
+        for (name, _) in providers {
+            if extract_path(overlay, name).is_some() {
+                continue;
+            }
+            if let Some(path) = extract_path(base, name) {
+                return Some((name.clone(), path));
+            }
+        }
+    }
+    None
 }
 
 impl LaunchConfig {
@@ -156,27 +202,13 @@ impl LaunchConfig {
                 .context("Invalid connection profile TOML")
         };
         let base = parse(base)?;
-        let mut provider_path = base
-            .get("model_providers")
-            .and_then(|p| p.get("agentrouter"))
-            .and_then(|p| p.get("base_url"))
-            .and_then(toml::Value::as_str)
-            .and_then(|raw| url::Url::parse(raw).ok())
-            .filter(|url| matches!(url.scheme(), "http" | "https"))
-            .map(|url| url.path().trim_end_matches('/').to_owned());
-
         let broke = parse(broke)?;
         let mut overlay = match profile {
             Profile::Daily | Profile::Custom(_) => parse(daily)?,
             Profile::Broke => broke.clone(),
             Profile::Work => toml::Table::new(),
         };
-        if matches!(profile, Profile::Custom(_))
-            && overlay.get("model_providers").and_then(|p| p.get("agentrouter"))
-                .and_then(|p| p.get("base_url")).is_some()
-        {
-            provider_path = None;
-        }
+        let provider_target = detect_provider_target(&base, &overlay);
         if matches!(profile, Profile::Daily | Profile::Broke) {
             let mut names: BTreeSet<String> = ["autocad", "smeta-online", "cua_repl", "node_repl"]
                 .into_iter()
@@ -239,7 +271,7 @@ impl LaunchConfig {
             profile,
             home: codex_home(),
             overrides,
-            provider_path,
+            provider_target,
         })
     }
 
@@ -339,5 +371,22 @@ mod tests {
     #[test]
     fn missing_disabled_transport_is_error() {
         assert!(LaunchConfig::from_texts(Profile::Broke, "model='x'", "", "").is_err());
+    }
+    #[test]
+    fn detects_universal_active_provider_and_respects_overlay() {
+        let base = "model_provider='myproxy'\n[model_providers.myproxy]\nbase_url='https://api.example.com/v1/responses/'\n";
+        let cfg = LaunchConfig::from_texts(Profile::Work, base, "", "").unwrap();
+        assert_eq!(
+            cfg.provider_target,
+            Some(("myproxy".into(), "/v1/responses".into()))
+        );
+        let custom = LaunchConfig::from_texts(
+            Profile::Custom("alt".into()),
+            base,
+            "[model_providers.myproxy]\nbase_url='https://override.example.com/v2'",
+            "",
+        )
+        .unwrap();
+        assert_eq!(custom.provider_target, None);
     }
 }

@@ -568,6 +568,119 @@ fn push(root: &str, dest: &Destination, source: &str, oid: &str) -> Result<()> {
     command(root, &args, None, true)?;
     Ok(())
 }
+pub fn fetch_all(root: &str) -> Result<String> {
+    let out = command(root, &["fetch", "--prune", "--no-recurse-submodules"], None, true)?;
+    let msg = out.trim();
+    Ok(if msg.is_empty() {
+        "Fetched latest refs from remote.".into()
+    } else {
+        msg.lines().next().unwrap_or("Fetched.").chars().take(180).collect()
+    })
+}
+
+pub fn pull_ff_only(root: &str) -> Result<String> {
+    let out = command(root, &["pull", "--ff-only", "--no-recurse-submodules"], None, true)?;
+    let line = out.lines().find(|l| !l.trim().is_empty()).unwrap_or("Already up to date.");
+    Ok(line.chars().take(180).collect())
+}
+
+pub fn stash_save(root: &str, message: &str) -> Result<String> {
+    let clean = message.trim();
+    let msg = if clean.is_empty() { "RCodex stash" } else { clean };
+    let out = run(root, &["stash", "push", "-u", "-m", msg])?;
+    let n = stash_count(root);
+    let head = out.lines().next().unwrap_or("Stashed changes.");
+    Ok(format!("{} (stash: {n})", head.chars().take(160).collect::<String>()))
+}
+
+pub fn stash_pop(root: &str) -> Result<String> {
+    let out = run(root, &["stash", "pop"])?;
+    let n = stash_count(root);
+    let head = out.lines().next().unwrap_or("Restored latest stash.");
+    Ok(format!("{} (remaining: {n})", head.chars().take(160).collect::<String>()))
+}
+
+pub fn stash_count(root: &str) -> usize {
+    run(root, &["stash", "list"])
+        .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PullRequestInfo {
+    pub number: u64,
+    pub title: String,
+    pub state: String,
+    pub url: String,
+}
+
+fn find_gh_cli() -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(r"C:\Program Files\GitHub CLI\gh.exe");
+    if path.is_file() {
+        return Some(path.to_path_buf());
+    }
+    if let Ok(found) = hidden("where.exe").arg("gh").output()
+        && found.status.success()
+        && let Some(line) = String::from_utf8_lossy(&found.stdout).lines().next()
+    {
+        let p = std::path::PathBuf::from(line.trim());
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn run_gh(root: &str, args: &[&str]) -> Result<String> {
+    let gh = find_gh_cli().context("GitHub CLI (gh) not found. Install gh and run `gh auth login`.")?;
+    let mut cmd = hidden(gh);
+    cmd.current_dir(root)
+        .args(args)
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = cmd.output().context("Failed to execute gh CLI")?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        let msg = err.lines().find(|l| !l.trim().is_empty()).unwrap_or("gh command failed.");
+        bail!("{}", msg.chars().take(240).collect::<String>());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub fn pr_status(root: &str) -> Result<Option<PullRequestInfo>> {
+    let out = match run_gh(root, &["pr", "view", "--json", "number,title,state,url"]) {
+        Ok(s) => s,
+        Err(e) if e.to_string().to_lowercase().contains("no pull requests found") => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let v: serde_json::Value = serde_json::from_str(&out).context("Invalid gh pr JSON")?;
+    let url = v["url"].as_str().unwrap_or("").to_owned();
+    let number = v["number"].as_u64().unwrap_or(0);
+    if number == 0 || url.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(PullRequestInfo {
+        number,
+        title: v["title"].as_str().unwrap_or("").to_owned(),
+        state: v["state"].as_str().unwrap_or("").to_owned(),
+        url,
+    }))
+}
+
+pub fn pr_create(root: &str, title: &str, body: &str, draft: bool) -> Result<String> {
+    let title = title.trim();
+    ensure!(!title.is_empty(), "Enter a pull request title.");
+    let mut args = vec!["pr", "create", "--title", title, "--body", body.trim()];
+    if draft {
+        args.push("--draft");
+    }
+    let out = run_gh(root, &args)?;
+    Ok(out.lines().last().unwrap_or("Pull request created.").trim().to_owned())
+}
+
 pub fn apply(original: &Plan, options: Options) -> Result<String> {
     let Options {
         action,

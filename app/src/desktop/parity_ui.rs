@@ -1,0 +1,936 @@
+//! UI panels for extended Codex parity features:
+//! Connections (Local/WSL/SSH, universal proxy, updater, diagnostics),
+//! Automations & Inbox, Marketplace/Plugins/Apps, MCP OAuth/CRUD,
+//! Extra Skill Roots, Providers/Features/Sandbox/Hooks/External Import,
+//! and local PDF/HTML WebView2 preview + LaTeX (tectonic) compile.
+use super::*;
+use crate::{
+    automations,
+    desktop::settings::{category, record},
+    transport::{self, RemoteTarget},
+    updater,
+};
+use std::path::{Path, PathBuf};
+
+pub(super) struct ParityUi {
+    pub mcp_name: Entity<InputState>,
+    pub mcp_target: Entity<InputState>,
+    pub marketplace_src: Entity<InputState>,
+    pub skill_root: Entity<InputState>,
+    pub provider_id: Entity<InputState>,
+    pub provider_url: Entity<InputState>,
+    pub auto_name: Entity<InputState>,
+    pub auto_prompt: Entity<InputState>,
+    pub auto_interval: Entity<InputState>,
+    pub ssh_host: Entity<InputState>,
+    pub wsl_distros: Vec<String>,
+    pub ssh_hosts: Vec<String>,
+    pub remotes_loaded: bool,
+    pub update_status: Option<String>,
+    pub update_url: Option<String>,
+    pub automations: automations::Store,
+}
+
+impl ParityUi {
+    pub(super) fn new(w: &mut Win, cx: &mut Cx) -> Self {
+        Self {
+            mcp_name: cx.new(|c| InputState::new(w, c).placeholder("server-name")),
+            mcp_target: cx.new(|c| InputState::new(w, c).placeholder("command args… OR https://…")),
+            marketplace_src: cx.new(|c| InputState::new(w, c).placeholder("owner/repo or local path")),
+            skill_root: cx.new(|c| InputState::new(w, c).placeholder(r"D:\my-skills")),
+            provider_id: cx.new(|c| InputState::new(w, c).placeholder("provider_id")),
+            provider_url: cx.new(|c| InputState::new(w, c).placeholder("https://api.example.com/v1")),
+            auto_name: cx.new(|c| InputState::new(w, c).placeholder("Название задачи")),
+            auto_prompt: cx.new(|c| InputState::new(w, c).placeholder("Промпт по расписанию…")),
+            auto_interval: cx.new(|c| {
+                let mut s = InputState::new(w, c).placeholder("60");
+                s.set_value("60", w, c);
+                s
+            }),
+            ssh_host: cx.new(|c| InputState::new(w, c).placeholder("user@host or ~/.ssh/config alias")),
+            wsl_distros: Vec::new(),
+            ssh_hosts: Vec::new(),
+            remotes_loaded: false,
+            update_status: None,
+            update_url: None,
+            automations: automations::Store::load(),
+        }
+    }
+}
+
+fn pill_id(
+    id: impl Into<ElementId>,
+    t: &str,
+    primary: bool,
+    c: Colors,
+    cx: &mut Cx,
+    f: impl Fn(&mut Desktop, &mut Win, &mut Cx) + 'static,
+) -> Tile {
+    let (bg, fg) = if primary {
+        (c.fg, c.bg)
+    } else {
+        (c.badge, c.fg)
+    };
+    tile(id, cx, f)
+        .rounded_full()
+        .justify_center()
+        .px(px(14.))
+        .h(px(32.))
+        .flex_shrink_0()
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .bg(rgb(bg))
+        .text_color(rgb(fg))
+        .hover(|s| s.opacity(0.85))
+        .child(t.to_owned())
+}
+
+fn input_box(entity: &Entity<InputState>, label_text: &'static str, c: Colors) -> Div {
+    row()
+        .flex_1()
+        .min_w(px(140.))
+        .h(px(34.))
+        .px(px(10.))
+        .rounded(px(9.))
+        .border_1()
+        .border_color(rgb(c.border))
+        .bg(rgb(c.bg))
+        .child(
+            Input::new(entity)
+                .appearance(false)
+                .bordered(false)
+                .aria_label(label_text),
+        )
+}
+
+impl Desktop {
+    pub(super) fn refresh_remote_targets(&mut self, w: &mut Win, cx: &mut Cx) {
+        if self.parity_ui.remotes_loaded {
+            return;
+        }
+        self.parity_ui.remotes_loaded = true;
+        let work = cx.background_executor().spawn(async move {
+            (
+                transport::remote::list_wsl_distros(),
+                transport::remote::list_ssh_hosts(),
+            )
+        });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let (wsl, ssh) = work.await;
+            let _ = weak.update_in(ctx, |t, _, cx| {
+                t.parity_ui.wsl_distros = wsl;
+                t.parity_ui.ssh_hosts = ssh;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn switch_remote_target(&mut self, spec: String, w: &mut Win, cx: &mut Cx) {
+        transport::set_remote_target(spec);
+        self.dismiss(w, cx);
+        self.reconnect(w, cx);
+    }
+
+    pub(super) fn check_rcodex_updates(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.parity_ui.update_status = Some(tr("Проверка обновлений…").into());
+        cx.notify();
+        let work = cx
+            .background_executor()
+            .spawn(async move { updater::check_latest_release() });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let res = work.await;
+            let _ = weak.update_in(ctx, |t, _, cx| {
+                match res {
+                    Ok(info) if info.has_update => {
+                        t.parity_ui.update_status = Some(format!(
+                            "Доступна новая версия: {} (текущая v{})",
+                            info.latest, info.current
+                        ));
+                        t.parity_ui.update_url = Some(info.url);
+                    }
+                    Ok(info) => {
+                        t.parity_ui.update_status =
+                            Some(format!("У вас последняя версия (v{}).", info.current));
+                        t.parity_ui.update_url = Some(info.url);
+                    }
+                    Err(e) => {
+                        t.parity_ui.update_status = Some(e.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn export_diagnostics(&mut self, w: &mut Win, cx: &mut Cx) {
+        let summary = format!(
+            "ready={} signed_in={} profile={} remote={} proxy={} provider={}",
+            self.session.ready,
+            self.session.signed_in,
+            self.session.profile().name(),
+            transport::current_remote_target().label(),
+            self.session.proxy_connected(),
+            self.session.proxy_provider,
+        );
+        let work = cx
+            .background_executor()
+            .spawn(async move { updater::export_diagnostic_bundle(&summary) });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let res = work.await;
+            let _ = weak.update_in(ctx, |t, _, cx| {
+                match res {
+                    Ok(path) => {
+                        t.session.parity_save_feedback(
+                            path.to_string_lossy().into_owned(),
+                            "manual diagnostic export".into(),
+                        );
+                        t.notify_success(format!("Сохранено: {}", path.display()), cx);
+                    }
+                    Err(e) => t.session.banner = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn tick_automations(&mut self, cx: &mut Cx) {
+        if !self.session.ready {
+            return;
+        }
+        let now = chrono::Utc::now().timestamp();
+        let due = self.parity_ui.automations.take_due(now);
+        if due.is_empty() {
+            return;
+        }
+        let _ = self.parity_ui.automations.save();
+        for task in due {
+            self.session.new_chat(task.cwd);
+            self.session.chat_mut().draft.text = task.prompt;
+            self.session.submit();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn run_automation_now(&mut self, id: &str, w: &mut Win, cx: &mut Cx) {
+        let found = self
+            .parity_ui
+            .automations
+            .automations
+            .iter()
+            .find(|a| a.id == id)
+            .cloned();
+        if let Some(task) = found {
+            self.dismiss(w, cx);
+            self.session.new_chat(task.cwd);
+            self.session.chat_mut().draft.text = task.prompt;
+            self.session.submit();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn preview_local_file_in_browser(
+        &mut self,
+        path: &Path,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        let Ok(file_url) = url::Url::from_file_path(path) else {
+            self.session.banner = Some("Cannot convert file path to URL.".into());
+            return;
+        };
+        if self.modal.is_some() {
+            self.dismiss(w, cx);
+        }
+        self.prefer_full_view(Panel::Browser);
+        self.motion.drawer_open = false;
+        self.menu = None;
+        self.panel = Some(Panel::Browser);
+        if self.browser.current().is_none_or(|t| !t.url.is_empty()) {
+            self.browser.add();
+        }
+        self.browser.navigate(file_url.as_str());
+        self.sync_workspace_tabs();
+        self.reveal_tab(w, cx);
+        w.focus(&self.focus, cx);
+        self.sync_url(w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn compile_latex_file(&mut self, path: PathBuf, w: &mut Win, cx: &mut Cx) {
+        self.notify_success("Компиляция LaTeX…", cx);
+        let work = cx.background_executor().spawn(async move {
+            let parent = path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let stem = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("output");
+            let pdf_path = parent.join(format!("{stem}.pdf"));
+
+            let try_cmd = |bin: &str, args: &[&str]| -> bool {
+                transport::hidden(bin)
+                    .current_dir(&parent)
+                    .args(args)
+                    .status()
+                    .is_ok_and(|s| s.success())
+            };
+
+            let path_str = path.to_string_lossy().into_owned();
+            let ok = try_cmd("tectonic.exe", &[&path_str])
+                || try_cmd("pdflatex.exe", &["-interaction=nonstopmode", &path_str]);
+            if ok && pdf_path.is_file() {
+                Ok(pdf_path)
+            } else {
+                anyhow::bail!("Не найден tectonic / pdflatex или ошибка сборки LaTeX.")
+            }
+        });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let res = work.await;
+            let _ = weak.update_in(ctx, |t, w, cx| {
+                match res {
+                    Ok(pdf) => {
+                        t.notify_success(format!("Собран PDF: {}", pdf.display()), cx);
+                        t.preview_local_file_in_browser(&pdf, w, cx);
+                    }
+                    Err(e) => t.session.banner = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn parity_connections_page(&self, c: Colors, cx: &mut Cx) -> Div {
+        let mut out = col().w_full().gap(px(4.));
+        let current = transport::current_remote_target();
+        out = out.child(category(tr("Среда выполнения app-server"), c));
+        out = out.child(
+            record(
+                tr("Текущее подключение"),
+                current.label(),
+                c,
+            )
+            .child(pill("remote-local", "Local", current == RemoteTarget::Local, c, cx, |t, w, cx| {
+                t.switch_remote_target(String::new(), w, cx)
+            }))
+            .child(
+                pill("remote-scan", tr("Найти WSL/SSH"), false, c, cx, |t, w, cx| {
+                    t.parity_ui.remotes_loaded = false;
+                    t.refresh_remote_targets(w, cx);
+                })
+                .ml(px(6.)),
+            ),
+        );
+
+        let proxy_desc = if self.session.proxy_connected() {
+            let prov = if self.session.proxy_provider.is_empty() {
+                "auto"
+            } else {
+                self.session.proxy_provider.as_str()
+            };
+            format!("Подключён ({prov})")
+        } else {
+            "Выключен (универсальный провайдер из config.toml / RCODEX_PROXY_URL)".into()
+        };
+        out = out.child(record(tr("Прокси"), proxy_desc, c));
+
+        if !self.parity_ui.wsl_distros.is_empty() {
+            out = out.child(category("WSL", c));
+            for (i, d) in self.parity_ui.wsl_distros.iter().enumerate() {
+                let spec = format!("wsl:{d}");
+                let active = current == RemoteTarget::Wsl(d.clone());
+                out = out.child(
+                    record(d.clone(), "wsl.exe -d … codex app-server", c).child(pill_id(
+                        ("wsl-conn", i),
+                        if active { tr("Активно") } else { tr("Подключить") },
+                        active,
+                        c,
+                        cx,
+                        move |t, w, cx| t.switch_remote_target(spec.clone(), w, cx),
+                    )),
+                );
+            }
+        }
+
+        out = out.child(category("SSH", c));
+        out = out.child(
+            row()
+                .w_full()
+                .gap(px(8.))
+                .py(px(6.))
+                .child(input_box(&self.parity_ui.ssh_host, "SSH host", c))
+                .child(pill(
+                    "ssh-connect",
+                    tr("Подключить SSH"),
+                    false,
+                    c,
+                    cx,
+                    |t, w, cx| {
+                        let host = t.parity_ui.ssh_host.read(cx).value().trim().to_owned();
+                        if !host.is_empty() {
+                            t.switch_remote_target(format!("ssh:{host}"), w, cx);
+                        }
+                    },
+                )),
+        );
+        for (i, h) in self.parity_ui.ssh_hosts.iter().enumerate() {
+            let spec = format!("ssh:{h}");
+            let active = current == RemoteTarget::Ssh(h.clone());
+            out = out.child(
+                record(h.clone(), "ssh … codex app-server", c).child(pill_id(
+                    ("ssh-known", i),
+                    if active { tr("Активно") } else { tr("Подключить") },
+                    active,
+                    c,
+                    cx,
+                    move |t, w, cx| t.switch_remote_target(spec.clone(), w, cx),
+                )),
+            );
+        }
+
+        out = out.child(category(tr("Обновления и диагностика"), c));
+        let upd_detail = self
+            .parity_ui
+            .update_status
+            .clone()
+            .unwrap_or_else(|| format!("v{} · GitHub Releases (zerkavich/RCodex)", env!("CARGO_PKG_VERSION")));
+        let mut upd_row = record(tr("Обновление RCodex"), upd_detail, c).child(pill(
+            "check-updates",
+            tr("Проверить"),
+            false,
+            c,
+            cx,
+            Self::check_rcodex_updates,
+        ));
+        if let Some(url) = self.parity_ui.update_url.clone() {
+            upd_row = upd_row.child(
+                pill("open-release", tr("Открыть"), false, c, cx, move |t, w, cx| {
+                    t.dismiss(w, cx);
+                    t.open_url(&url, w, cx);
+                })
+                .ml(px(6.)),
+            );
+        }
+        out = out.child(upd_row);
+        out = out.child(
+            record(
+                tr("Диагностический отчёт"),
+                tr("Сохранить сводку состояния и last-error.txt + вызвать feedback/save."),
+                c,
+            )
+            .child(pill(
+                "export-diag",
+                tr("Экспорт"),
+                false,
+                c,
+                cx,
+                Self::export_diagnostics,
+            )),
+        );
+        out
+    }
+
+    pub(super) fn parity_automations_page(&self, c: Colors, cx: &mut Cx) -> Div {
+        let mut out = col().w_full().gap(px(4.));
+        out = out.child(category(tr("Новая задача по расписанию"), c));
+        out = out.child(
+            row()
+                .w_full()
+                .gap(px(8.))
+                .py(px(6.))
+                .child(input_box(&self.parity_ui.auto_name, "Name", c))
+                .child(
+                    row()
+                        .w(px(90.))
+                        .h(px(34.))
+                        .px(px(10.))
+                        .rounded(px(9.))
+                        .border_1()
+                        .border_color(rgb(c.border))
+                        .bg(rgb(c.bg))
+                        .child(
+                            Input::new(&self.parity_ui.auto_interval)
+                                .appearance(false)
+                                .bordered(false)
+                                .aria_label("Interval minutes"),
+                        ),
+                ),
+        );
+        out = out.child(
+            row()
+                .w_full()
+                .gap(px(8.))
+                .py(px(6.))
+                .child(input_box(&self.parity_ui.auto_prompt, "Prompt", c))
+                .child(pill(
+                    "auto-add",
+                    tr("Добавить"),
+                    true,
+                    c,
+                    cx,
+                    |t, w, cx| {
+                        let name = t.parity_ui.auto_name.read(cx).value().trim().to_owned();
+                        let prompt = t.parity_ui.auto_prompt.read(cx).value().trim().to_owned();
+                        let mins = t
+                            .parity_ui
+                            .auto_interval
+                            .read(cx)
+                            .value()
+                            .trim()
+                            .parse::<u64>()
+                            .unwrap_or(60)
+                            .max(1);
+                        if !name.is_empty() && !prompt.is_empty() {
+                            let cwd = t.cwd();
+                            t.parity_ui.automations.upsert(&name, &prompt, &cwd, mins);
+                            let _ = t.parity_ui.automations.save();
+                            t.parity_ui.auto_name.update(cx, |s, c| s.set_value("", w, c));
+                            t.parity_ui.auto_prompt.update(cx, |s, c| s.set_value("", w, c));
+                            cx.notify();
+                        }
+                    },
+                )),
+        );
+
+        out = out.child(category(tr("Активные автоматизации"), c));
+        if self.parity_ui.automations.automations.is_empty() {
+            out = out.child(record(tr("Нет задач"), tr("Создай задачу выше — RCodex выполнит её автоматически, пока открыт."), c));
+        }
+        for (i, a) in self.parity_ui.automations.automations.iter().enumerate() {
+            let id_toggle = a.id.clone();
+            let id_run = a.id.clone();
+            let id_del = a.id.clone();
+            let detail = format!("Каждые {} мин · {}", a.interval_minutes, a.prompt);
+            out = out.child(
+                record(a.name.clone(), detail, c)
+                    .child(pill_id(
+                        ("auto-run", i),
+                        tr("Запустить"),
+                        false,
+                        c,
+                        cx,
+                        move |t, w, cx| t.run_automation_now(&id_run, w, cx),
+                    ))
+                    .child(
+                        pill_id(
+                            ("auto-toggle", i),
+                            if a.enabled { tr("Пауза") } else { tr("Вкл") },
+                            a.enabled,
+                            c,
+                            cx,
+                            move |t, _, cx| {
+                                t.parity_ui.automations.toggle(&id_toggle);
+                                let _ = t.parity_ui.automations.save();
+                                cx.notify();
+                            },
+                        )
+                        .ml(px(6.)),
+                    )
+                    .child(
+                        pill_id(
+                            ("auto-del", i),
+                            tr("Удалить"),
+                            false,
+                            c,
+                            cx,
+                            move |t, _, cx| {
+                                t.parity_ui.automations.remove(&id_del);
+                                let _ = t.parity_ui.automations.save();
+                                cx.notify();
+                            },
+                        )
+                        .ml(px(6.)),
+                    ),
+            );
+        }
+
+        let unread = self.parity_ui.automations.unread_count();
+        out = out.child(
+            row()
+                .w_full()
+                .items_center()
+                .child(category(&format!("Inbox ({unread})"), c))
+                .child(space())
+                .when(unread > 0, |s| {
+                    s.child(pill("inbox-read", tr("Прочитать всё"), false, c, cx, |t, _, cx| {
+                        t.parity_ui.automations.mark_all_read();
+                        let _ = t.parity_ui.automations.save();
+                        cx.notify();
+                    }))
+                }),
+        );
+        for item in self.parity_ui.automations.inbox.iter().take(12) {
+            out = out.child(record(
+                if item.read { item.title.clone() } else { format!("• {}", item.title) },
+                item.body.clone(),
+                c,
+            ));
+        }
+        out
+    }
+
+    pub(super) fn parity_plugins_section(&self, c: Colors, cx: &mut Cx) -> Div {
+        let mut out = col().w_full().gap(px(4.));
+        if let Some(status) = &self.session.parity.last_status {
+            out = out.child(record(tr("Статус"), status.clone(), c));
+        }
+        out = out.child(category(tr("Маркетплейсы"), c));
+        out = out.child(
+            row()
+                .w_full()
+                .gap(px(8.))
+                .py(px(6.))
+                .child(input_box(&self.parity_ui.marketplace_src, "Marketplace", c))
+                .child(pill("mp-add", tr("Добавить"), false, c, cx, |t, w, cx| {
+                    let src = t.parity_ui.marketplace_src.read(cx).value().trim().to_owned();
+                    t.session.parity_add_marketplace(src);
+                    t.parity_ui.marketplace_src.update(cx, |s, c| s.set_value("", w, c));
+                    cx.notify();
+                }))
+                .child(pill("mp-remove", tr("Удалить"), false, c, cx, |t, w, cx| {
+                    let name = t.parity_ui.marketplace_src.read(cx).value().trim().to_owned();
+                    t.session.parity_remove_marketplace(name);
+                    t.parity_ui.marketplace_src.update(cx, |s, c| s.set_value("", w, c));
+                    cx.notify();
+                }))
+                .child(pill("mp-upgrade", tr("Обновить все"), false, c, cx, |t, _, cx| {
+                    t.session.parity_upgrade_marketplaces();
+                    cx.notify();
+                }))
+                .child(pill("mp-reconcile", tr("Сверить"), false, c, cx, |t, _, cx| {
+                    t.session.parity_reconcile_plugins();
+                    cx.notify();
+                })),
+        );
+
+        out = out.child(category(tr("Каталог плагинов (plugin/list)"), c));
+        for (i, p) in self.session.parity.catalog_plugins.iter().take(25).enumerate() {
+            let pname = p.name.clone();
+            let mp_path = p.marketplace_path.clone();
+            let mp = p.marketplace.clone();
+            let pid = p.id.clone();
+            let installed = p.installed;
+            out = out.child(
+                record(format!("{} · {}", p.name, p.marketplace), p.description.clone(), c).child(
+                    pill_id(
+                        ("cat-plug", i),
+                        if installed { tr("Удалить") } else { tr("Установить") },
+                        !installed,
+                        c,
+                        cx,
+                        move |t, _, cx| {
+                            if installed {
+                                t.session.parity_uninstall_plugin(pid.clone());
+                            } else {
+                                t.session.parity_install_plugin(pname.clone(), mp_path.clone(), mp.clone());
+                            }
+                            cx.notify();
+                        },
+                    ),
+                ),
+            );
+        }
+
+        if !self.session.parity.apps.is_empty() {
+            out = out.child(category(tr("Приложения (app/list)"), c));
+            for (i, a) in self.session.parity.apps.iter().take(25).enumerate() {
+                let id = a.id.clone();
+                out = out.child(
+                    record(a.name.clone(), a.description.clone(), c).child(pill_id(
+                        ("app-read", i),
+                        if a.installed { tr("Подробно") } else { tr("Инфо") },
+                        a.installed,
+                        c,
+                        cx,
+                        move |t, _, cx| {
+                            t.session.parity_read_apps(vec![id.clone()]);
+                            cx.notify();
+                        },
+                    )),
+                );
+            }
+        }
+        out
+    }
+
+    pub(super) fn parity_mcp_section(&self, c: Colors, cx: &mut Cx) -> Div {
+        let mut out = col().w_full().gap(px(4.));
+        out = out.child(category(tr("Добавить MCP-сервер (config/value/write)"), c));
+        out = out.child(
+            row()
+                .w_full()
+                .gap(px(8.))
+                .py(px(6.))
+                .child(input_box(&self.parity_ui.mcp_name, "MCP name", c))
+                .child(input_box(&self.parity_ui.mcp_target, "Command or URL", c))
+                .child(pill("mcp-add", tr("Добавить"), true, c, cx, |t, w, cx| {
+                    let name = t.parity_ui.mcp_name.read(cx).value().trim().to_owned();
+                    let target = t.parity_ui.mcp_target.read(cx).value().trim().to_owned();
+                    if !name.is_empty() && !target.is_empty() {
+                        if target.starts_with("http://") || target.starts_with("https://") {
+                            t.session.parity_add_mcp_server(name, String::new(), target);
+                        } else {
+                            t.session.parity_add_mcp_server(name, target, String::new());
+                        }
+                        t.parity_ui.mcp_name.update(cx, |s, c| s.set_value("", w, c));
+                        t.parity_ui.mcp_target.update(cx, |s, c| s.set_value("", w, c));
+                        cx.notify();
+                    }
+                })),
+        );
+        for (i, srv) in self.session.extensions.servers.iter().enumerate() {
+            let name_oauth = srv.name.clone();
+            let name_on = srv.name.clone();
+            let name_del = srv.name.clone();
+            let disabled = srv.runtime == "Disabled";
+            out = out.child(
+                record(srv.name.clone(), format!("{} · {}", srv.runtime, srv.auth), c)
+                    .child(pill_id(
+                        ("mcp-oauth", i),
+                        "OAuth",
+                        false,
+                        c,
+                        cx,
+                        move |t, _, cx| {
+                            t.session.parity_mcp_oauth_login(name_oauth.clone());
+                            cx.notify();
+                        },
+                    ))
+                    .child(
+                        pill_id(
+                            ("mcp-tog", i),
+                            if disabled { tr("Вкл") } else { tr("Выкл") },
+                            disabled,
+                            c,
+                            cx,
+                            move |t, _, cx| {
+                                t.session.parity_toggle_mcp_server(name_on.clone(), disabled);
+                                cx.notify();
+                            },
+                        )
+                        .ml(px(6.)),
+                    )
+                    .child(
+                        pill_id(
+                            ("mcp-del", i),
+                            tr("Удалить"),
+                            false,
+                            c,
+                            cx,
+                            move |t, _, cx| {
+                                t.session.parity_remove_mcp_server(name_del.clone());
+                                cx.notify();
+                            },
+                        )
+                        .ml(px(6.)),
+                    ),
+            );
+        }
+        out
+    }
+
+    pub(super) fn parity_skills_section(&self, c: Colors, cx: &mut Cx) -> Div {
+        let mut out = col().w_full().gap(px(4.));
+        out = out.child(category(tr("Дополнительные папки навыков (skills/extraRoots/set)"), c));
+        out = out.child(
+            row()
+                .w_full()
+                .gap(px(8.))
+                .py(px(6.))
+                .child(input_box(&self.parity_ui.skill_root, "Skill root", c))
+                .child(pill("skill-root-add", tr("Добавить"), false, c, cx, |t, w, cx| {
+                    let root = t.parity_ui.skill_root.read(cx).value().trim().to_owned();
+                    if !root.is_empty() {
+                        let mut roots = t.session.parity.extra_skill_roots.clone();
+                        if !roots.contains(&root) {
+                            roots.push(root);
+                        }
+                        t.session.parity_set_extra_skill_roots(roots);
+                        t.parity_ui.skill_root.update(cx, |s, c| s.set_value("", w, c));
+                        cx.notify();
+                    }
+                })),
+        );
+        for (i, r) in self.session.parity.extra_skill_roots.iter().enumerate() {
+            let rm = r.clone();
+            out = out.child(
+                record(r.clone(), "", c).child(pill_id(
+                    ("skill-root-rm", i),
+                    tr("Убрать"),
+                    false,
+                    c,
+                    cx,
+                    move |t, _, cx| {
+                        let mut roots = t.session.parity.extra_skill_roots.clone();
+                        roots.retain(|x| x != &rm);
+                        t.session.parity_set_extra_skill_roots(roots);
+                        cx.notify();
+                    },
+                )),
+            );
+        }
+        out
+    }
+
+    pub(super) fn parity_agent_section(&self, c: Colors, cx: &mut Cx) -> Div {
+        let mut out = col().w_full().gap(px(4.));
+
+        // Windows Sandbox
+        out = out.child(category("Windows Sandbox", c));
+        if let Some((tid, event)) = self.session.guardian_pending.clone() {
+            out = out.child(
+                record(
+                    tr("Заблокированное действие Guardian"),
+                    tr("Разрешить выполнение действия в последнем предупреждении."),
+                    c,
+                )
+                .child(pill("guardian-approve", tr("Одобрить"), true, c, cx, move |t, _, cx| {
+                    t.session.approve_guardian_denied(tid.clone(), event.clone());
+                    cx.notify();
+                })),
+            );
+        }
+        let sb_detail = if self.session.parity.sandbox_detail.is_empty() {
+            tr("Проверка готовности песочницы Codex.").to_owned()
+        } else {
+            self.session.parity.sandbox_detail.clone()
+        };
+        out = out.child(
+            record("Windows Sandbox", sb_detail, c)
+                .child(pill("sb-check", tr("Проверить"), false, c, cx, |t, _, cx| {
+                    t.session.parity_check_sandbox();
+                    cx.notify();
+                }))
+                .child(
+                    pill("sb-setup", tr("Настроить"), self.session.parity.sandbox_ready != Some(true), c, cx, |t, _, cx| {
+                        t.session.parity_setup_sandbox(false);
+                        cx.notify();
+                    })
+                    .ml(px(6.)),
+                ),
+        );
+
+        // Providers
+        out = out.child(category(tr("Провайдеры моделей"), c));
+        out = out.child(
+            row()
+                .w_full()
+                .gap(px(8.))
+                .py(px(6.))
+                .child(input_box(&self.parity_ui.provider_id, "Provider ID", c))
+                .child(input_box(&self.parity_ui.provider_url, "Base URL", c))
+                .child(pill("prov-save", tr("Сохранить"), false, c, cx, |t, _, cx| {
+                    let id = t.parity_ui.provider_id.read(cx).value().trim().to_owned();
+                    let url = t.parity_ui.provider_url.read(cx).value().trim().to_owned();
+                    t.session.parity_write_provider_url(id, url);
+                    cx.notify();
+                })),
+        );
+        for (i, p) in self.session.parity.providers.iter().take(20).enumerate() {
+            let pid = p.id.clone();
+            out = out.child(
+                record(p.name.clone(), p.base_url.clone(), c).child(pill_id(
+                    ("prov-def", i),
+                    if p.is_default { tr("По умолчанию") } else { tr("Выбрать") },
+                    p.is_default,
+                    c,
+                    cx,
+                    move |t, _, cx| {
+                        t.session.parity_set_default_provider(pid.clone());
+                        cx.notify();
+                    },
+                )),
+            );
+        }
+
+        // Experimental features
+        if !self.session.parity.features.is_empty() {
+            out = out.child(category(tr("Экспериментальные флаги"), c));
+            for (i, f) in self.session.parity.features.iter().take(25).enumerate() {
+                let name = f.name.clone();
+                let next = !f.enabled;
+                out = out.child(
+                    record(f.name.clone(), f.description.clone(), c).child(pill_id(
+                        ("exp-feat", i),
+                        if f.enabled { tr("Вкл") } else { tr("Выкл") },
+                        f.enabled,
+                        c,
+                        cx,
+                        move |t, _, cx| {
+                            t.session.parity_toggle_feature(name.clone(), next);
+                            cx.notify();
+                        },
+                    )),
+                );
+            }
+        }
+
+        // Hooks
+        out = out.child(category("Hooks", c));
+        if self.session.parity.hooks.is_empty() {
+            out = out.child(
+                record(tr("Нет настроенных хуков"), "", c).child(pill(
+                    "hooks-reload",
+                    tr("Обновить"),
+                    false,
+                    c,
+                    cx,
+                    |t, _, cx| {
+                        t.session.parity_load_hooks();
+                        cx.notify();
+                    },
+                )),
+            );
+        } else {
+            for h in self.session.parity.hooks.iter().take(15) {
+                out = out.child(record(format!("{} · {}", h.event, h.matcher), h.command.clone(), c));
+            }
+        }
+        for run in self.session.parity.recent_hook_runs.iter().take(5) {
+            out = out.child(record(run.clone(), "", c));
+        }
+
+        // External Agent Config Import (Claude Code / Cursor)
+        out = out.child(category(tr("Импорт из Claude Code / Cursor"), c));
+        out = out.child(
+            record(
+                tr("Импорт инструкций, скиллов, плагинов и хуков"),
+                format!("Найдено элементов: {}", self.session.parity.import_items.len()),
+                c,
+            )
+            .child(pill("ext-detect", tr("Найти"), false, c, cx, |t, _, cx| {
+                t.session.parity_detect_external_configs();
+                cx.notify();
+            }))
+            .when(!self.session.parity.import_items.is_empty(), |s| {
+                s.child(
+                    pill("ext-import", tr("Импортировать всё"), true, c, cx, |t, _, cx| {
+                        let items = t
+                            .session
+                            .parity
+                            .import_items
+                            .iter()
+                            .map(|it| it.raw.clone())
+                            .collect();
+                        t.session.parity_import_external_items(items);
+                        cx.notify();
+                    })
+                    .ml(px(6.)),
+                )
+            }),
+        );
+        for it in self.session.parity.import_items.iter().take(15) {
+            out = out.child(record(
+                format!("{} · {}", it.item_type, it.source),
+                it.description.clone(),
+                c,
+            ));
+        }
+        out
+    }
+}

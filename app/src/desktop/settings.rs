@@ -16,6 +16,8 @@ pub(super) enum Page {
     Plugins,
     Skills,
     Mcp,
+    Connections,
+    Automations,
     Storage,
     Archived,
 }
@@ -38,6 +40,8 @@ const NAV: &[(Page, &str, &str, &str)] = &[
     ),
     (Page::Skills, "Навыки", "blocks", ""),
     (Page::Mcp, "MCP servers", "server", ""),
+    (Page::Connections, "Подключения", "globe", ""),
+    (Page::Automations, "Автоматизации", "clock", ""),
     (Page::Storage, "Storage", "hard-drive", "Data"),
     (Page::Archived, "Archived chats", "archive", ""),
 ];
@@ -248,8 +252,18 @@ impl Desktop {
         if self.session.ready {
             match page {
                 Page::Mcp => self.session.server_status(),
-                Page::Plugins => self.session.plugins(),
+                Page::Plugins => {
+                    self.session.plugins();
+                    self.session.parity_list_plugins(false);
+                    self.session.parity_list_apps(false);
+                }
                 Page::Skills => self.session.skills(),
+                Page::Agent => {
+                    self.session.parity_load_providers();
+                    self.session.parity_load_features();
+                    self.session.parity_check_sandbox();
+                    self.session.parity_load_hooks();
+                }
                 Page::Usage => self.session.load_activity(),
                 Page::Archived => self.session.index(true, false),
                 _ => {}
@@ -624,6 +638,17 @@ impl Desktop {
                         tr("Usage"),
                         |t, _, cx| t.select_page(Page::Usage, cx)
                     );
+                    action!(
+                        "sign-out",
+                        tr("Выход из аккаунта"),
+                        tr("Завершить текущую сессию Codex и очистить состояние окна."),
+                        tr("Выйти"),
+                        |t, _, cx| {
+                            t.login_waiting = false;
+                            t.session.logout();
+                            cx.notify();
+                        }
+                    );
                 } else {
                     action!(
                         "sign-in",
@@ -635,6 +660,19 @@ impl Desktop {
                             t.session.login()
                         }
                     );
+                    if self.login_waiting {
+                        action!(
+                            "cancel-sign-in",
+                            tr("Ожидание входа…"),
+                            tr("Отменить текущий запрос авторизации в браузере."),
+                            tr("Отменить"),
+                            |t, _, cx| {
+                                t.login_waiting = false;
+                                t.session.cancel_login();
+                                cx.notify();
+                            }
+                        );
+                    }
                 }
                 content = content.child(category(tr("Local connection"), c));
                 action!(
@@ -1427,6 +1465,7 @@ impl Desktop {
                     tr("Click any command to view its output."),
                     compact_tools
                 );
+                content = content.child(self.parity_agent_section(c, cx));
             }
             Page::Git => {
                 content = content.child(category(tr("Current project"), c));
@@ -1443,6 +1482,48 @@ impl Desktop {
                     tr("Review staged files before creating a commit."),
                     tr("Open"),
                     Self::git_dialog
+                );
+                action!(
+                    "git-fetch",
+                    tr("Fetch (получить ссылки)"),
+                    tr("Обновить информацию об удалённых ветках без слияния."),
+                    tr("Fetch"),
+                    |t, w, cx| t.run_git_utility("fetch", w, cx)
+                );
+                action!(
+                    "git-pull",
+                    tr("Pull (--ff-only)"),
+                    tr("Безопасно подтянуть изменения с удалённой ветки."),
+                    tr("Pull"),
+                    |t, w, cx| t.run_git_utility("pull", w, cx)
+                );
+                action!(
+                    "git-stash",
+                    tr("Stash (спрятать изменения)"),
+                    tr("Сохранить текущие незакоммиченные правки во временный стек."),
+                    tr("Stash"),
+                    |t, w, cx| t.run_git_utility("stash", w, cx)
+                );
+                action!(
+                    "git-stash-pop",
+                    tr("Stash Pop (вернуть)"),
+                    tr("Восстановить последнее сохранение из stash."),
+                    tr("Pop"),
+                    |t, w, cx| t.run_git_utility("stash_pop", w, cx)
+                );
+                action!(
+                    "git-pr-view",
+                    tr("Pull Request (GitHub CLI)"),
+                    tr("Открыть PR текущей ветки или проверить статус через gh."),
+                    tr("Открыть PR"),
+                    |t, w, cx| t.run_git_utility("pr", w, cx)
+                );
+                action!(
+                    "git-pr-create",
+                    tr("Создать Draft PR"),
+                    tr("Создать черновик Pull Request для текущей ветки через gh."),
+                    tr("Создать PR"),
+                    |t, w, cx| t.run_git_utility("pr_create", w, cx)
                 );
                 action!(
                     "git-files",
@@ -1571,7 +1652,18 @@ impl Desktop {
                 }
             }
             Page::Mcp | Page::Plugins | Page::Skills => {
-                content = content.child(self.integrations_view(c, cx))
+                content = content.child(self.integrations_view(c, cx));
+                content = content.child(match page {
+                    Page::Plugins => self.parity_plugins_section(c, cx),
+                    Page::Mcp => self.parity_mcp_section(c, cx),
+                    _ => self.parity_skills_section(c, cx),
+                });
+            }
+            Page::Connections => {
+                content = content.child(self.parity_connections_page(c, cx));
+            }
+            Page::Automations => {
+                content = content.child(self.parity_automations_page(c, cx));
             }
             Page::Storage => {
                 content = content.child(category(tr("On this PC"), c));
@@ -1648,17 +1740,42 @@ impl Desktop {
                 }
                 for (i, chat) in self.session.archived.iter().enumerate() {
                     let key = chat.id.clone();
+                    let del_key = chat.id.clone();
+                    let armed = self.session.confirm_delete.as_deref() == Some(del_key.as_str());
                     content = content.child(
-                        record(chat.title.clone(), short_time(chat.updated), c).child(
-                            tile(("restore", i), cx, move |t, _, cx| {
-                                t.archive_thread(key.clone(), false, cx)
-                            })
-                            .rounded_full()
-                            .py(px(5.))
-                            .px(px(12.))
-                            .bg(rgb(c.badge))
-                            .child(tr("Restore")),
-                        ),
+                        record(chat.title.clone(), short_time(chat.updated), c)
+                            .child(
+                                tile(("restore", i), cx, move |t, _, cx| {
+                                    t.archive_thread(key.clone(), false, cx)
+                                })
+                                .rounded_full()
+                                .py(px(5.))
+                                .px(px(12.))
+                                .bg(rgb(c.badge))
+                                .child(tr("Restore")),
+                            )
+                            .child(
+                                tile(("delete-archived", i), cx, move |t, _, cx| {
+                                    if t.session.confirm_delete.as_deref() == Some(del_key.as_str())
+                                    {
+                                        t.session.delete_thread(del_key.clone());
+                                    } else {
+                                        t.session.confirm_delete = Some(del_key.clone());
+                                    }
+                                    cx.notify();
+                                })
+                                .ml(px(6.))
+                                .rounded_full()
+                                .py(px(5.))
+                                .px(px(12.))
+                                .bg(rgb(if armed { c.bad } else { c.badge }))
+                                .text_color(rgb(if armed { 0xffffff } else { c.bad }))
+                                .child(if armed {
+                                    tr("Точно удалить?")
+                                } else {
+                                    tr("Удалить")
+                                }),
+                            ),
                     )
                 }
                 if self.session.arch_more.is_some() {

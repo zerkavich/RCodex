@@ -27,11 +27,33 @@ use windows::Win32::{
 mod discovery;
 mod profiles;
 mod proxy;
+pub mod remote;
 mod routing;
 pub use discovery::find_codex;
 pub use profiles::{Profile, codex_home};
 pub use proxy::proxy_json;
+pub use remote::RemoteTarget;
 use routing::Hub;
+
+static REMOTE_TARGET: Mutex<Option<String>> = Mutex::new(None);
+
+pub fn set_remote_target(spec: String) {
+    if let Ok(mut g) = REMOTE_TARGET.lock() {
+        *g = if spec.trim().is_empty() { None } else { Some(spec) };
+    }
+}
+
+pub fn current_remote_target() -> RemoteTarget {
+    if let Ok(g) = REMOTE_TARGET.lock()
+        && let Some(spec) = g.as_deref()
+    {
+        return RemoteTarget::parse_spec(spec);
+    }
+    env::var("RCODEX_REMOTE_TARGET")
+        .ok()
+        .map(|s| RemoteTarget::parse_spec(&s))
+        .unwrap_or(RemoteTarget::Local)
+}
 
 const HIDDEN: u32 = 0x08000000;
 
@@ -260,32 +282,41 @@ fn run(
     profile: Profile,
     use_proxy: bool,
 ) -> Result<()> {
-    let exe = find_codex()?;
-    let config = profiles::LaunchConfig::load(profile)?;
-    let proxy = config
-        .provider_path
-        .as_deref()
-        .filter(|_| use_proxy)
-        .and_then(proxy::live_base_url);
-    let mut command = hidden(&exe);
-    config.configure(&mut command);
-    if let Some(base_url) = &proxy {
-        command.args([
-            "-c",
-            &format!("model_providers.agentrouter.base_url={base_url:?}"),
-        ]);
-    }
+    let remote = current_remote_target();
+    let (mut command, proxy) = if let Some(remote_cmd) = remote.command_for() {
+        (remote_cmd, None)
+    } else {
+        let exe = find_codex()?;
+        let config = profiles::LaunchConfig::load(profile)?;
+        let proxy = config
+            .provider_target
+            .as_ref()
+            .filter(|_| use_proxy)
+            .and_then(|(provider, path)| {
+                proxy::live_base_url(path).map(|base_url| (provider.clone(), base_url))
+            });
+        let mut command = hidden(&exe);
+        config.configure(&mut command);
+        if let Some((provider, base_url)) = &proxy {
+            command.args([
+                "-c",
+                &format!("model_providers.{provider}.base_url={base_url:?}"),
+            ]);
+        }
+        command
+            .args(["app-server", "--listen", "stdio://"])
+            .current_dir(DEFAULT_PROJECT);
+        (command, proxy)
+    };
     if job.lock().unwrap_or_else(|err| err.into_inner()).stopped {
         return Ok(());
     }
     let mut child = command
-        .args(["app-server", "--listen", "stdio://"])
-        .current_dir(DEFAULT_PROJECT)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .context("Starting the local Codex app server")?;
+        .with_context(|| format!("Starting Codex app server ({})", remote.label()))?;
     let handle = match contain(&child) {
         Ok(handle) => handle,
         Err(err) => {
@@ -303,8 +334,13 @@ fn run(
     }
     state.handle = Some(handle);
     drop(state);
-    inbound
-        .deliver(json!({"method":"local/proxyConnected","params":{"connected":proxy.is_some()}}));
+    inbound.deliver(json!({
+        "method": "local/proxyConnected",
+        "params": {
+            "connected": proxy.is_some(),
+            "provider": proxy.as_ref().map(|(name, _)| name.as_str()).unwrap_or("")
+        }
+    }));
     let mut writer = child.stdin.take().context("No stdio writer")?;
     let source = child.stdout.take().context("No stdio reader")?;
     let tx = inbound.clone();

@@ -62,6 +62,7 @@ mod notifications;
 mod ordering;
 mod palette;
 mod panels;
+mod parity_ui;
 mod plan;
 mod prediction;
 mod project_editor;
@@ -730,6 +731,7 @@ pub struct Desktop {
     appshot: Option<appshot::AppshotTarget>,
     attached_appshots: std::collections::HashMap<String, (String, Option<std::sync::Arc<RenderImage>>)>,
     sketch: sketch::SketchPad,
+    parity_ui: parity_ui::ParityUi,
 }
 impl Desktop {
     pub fn new(window: &mut Win, cx: &mut Cx, profile: crate::transport::Profile) -> Self {
@@ -880,6 +882,7 @@ impl Desktop {
             appshot: None,
             attached_appshots: Default::default(),
             sketch: Default::default(),
+            parity_ui: parity_ui::ParityUi::new(window, cx),
             files: Default::default(),
             project_editor: Default::default(),
             reveal: Default::default(),
@@ -1110,6 +1113,9 @@ impl Desktop {
                         this.project_events(window, cx);
                         this.arm_notifications(window, cx);
                         this.sync_taskbar_and_tray(window, cx);
+                        if this.timestamp % 1800 == 0 {
+                            this.tick_automations(cx);
+                        }
                         let chat = this.session.chat();
                         if (at_end || count == 0)
                             && chat.auto_scroll

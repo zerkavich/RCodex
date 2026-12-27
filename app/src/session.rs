@@ -7,6 +7,7 @@ mod branches;
 mod catalog;
 pub mod extensions;
 mod opening;
+mod parity;
 mod prediction;
 mod refresh;
 pub use prediction::Suggestion;
@@ -40,8 +41,15 @@ enum Request {
     Prediction(String, String),
     Usage(usage::Read),
     Login,
+    Logout,
+    CancelLogin,
+    Delete(String),
+    Revert(String),
+    ApproveGuardian,
+    ReadThread(String),
     Workers(agents::Read),
     Extension(extensions::Operation),
+    Parity(parity::ParityRequest),
     Plugins,
     Catalog(CatalogRequest),
     Feature(FeatureRequest),
@@ -111,11 +119,16 @@ pub struct Session {
     refresh_active_after_reconnect: bool,
     pub signed_in: bool,
     pub account_loaded: bool,
+    pub login_id: Option<String>,
+    pub proxy_provider: String,
+    pub confirm_delete: Option<String>,
+    pub guardian_pending: Option<(String, Value)>,
     pub account: String,
     pub plan: String,
     pub alerts: alerts::Events,
     pub workers: agents::Board,
     pub extensions: extensions::Inventory,
+    pub parity: parity::ParityState,
     pub models: Vec<Model>,
     pub skills: Vec<Skill>,
     pub plugins: Vec<Mention>,
@@ -198,11 +211,16 @@ impl Session {
             refresh_active_after_reconnect: false,
             signed_in: false,
             account_loaded: false,
+            login_id: None,
+            proxy_provider: String::new(),
+            confirm_delete: None,
+            guardian_pending: None,
             account: String::new(),
             plan: String::new(),
             alerts: Default::default(),
             workers: Default::default(),
             extensions: Default::default(),
+            parity: Default::default(),
             models: vec![],
             skills: vec![],
             plugins: vec![],
@@ -547,6 +565,59 @@ impl Session {
             "account/login/start",
             json!({"type":"chatgpt"}),
         )
+    }
+    pub fn cancel_login(&mut self) {
+        if let Some(id) = self.login_id.take() {
+            self.ask(
+                Request::CancelLogin,
+                "account/login/cancel",
+                json!({"loginId": id}),
+            );
+        }
+    }
+    pub fn logout(&mut self) {
+        self.ask(Request::Logout, "account/logout", json!({}));
+    }
+    pub fn delete_thread(&mut self, key: String) {
+        if !self.ready || key.starts_with('@') {
+            return;
+        }
+        self.confirm_delete = None;
+        self.ask(
+            Request::Delete(key.clone()),
+            "thread/delete",
+            json!({"threadId": key}),
+        );
+    }
+    pub fn revert_turn(&mut self, key: String, before_turn_id: String) {
+        if !self.ready || key.starts_with('@') || before_turn_id.is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Revert(key.clone()),
+            "thread/revert",
+            json!({"threadId": key, "beforeTurnId": before_turn_id}),
+        );
+    }
+    pub fn approve_guardian_denied(&mut self, key: String, event: Value) {
+        if !self.ready || key.starts_with('@') {
+            return;
+        }
+        self.ask(
+            Request::ApproveGuardian,
+            "thread/approveGuardianDeniedAction",
+            json!({"threadId": key, "event": event}),
+        );
+    }
+    pub fn read_thread(&mut self, key: String, include_turns: bool) {
+        if !self.ready || key.starts_with('@') {
+            return;
+        }
+        self.ask(
+            Request::ReadThread(key.clone()),
+            "thread/read",
+            json!({"threadId": key, "includeTurns": include_turns}),
+        );
     }
     pub fn rename(&mut self, key: String, title: String) {
         if title.trim().is_empty()
@@ -1201,6 +1272,7 @@ impl Session {
                 }
                 Request::Workers(op) => self.worker_result(op, None),
                 Request::Extension(op) => self.extension_error(op),
+                Request::Parity(op) => self.parity_error(op, err),
                 Request::Plugins => {
                     self.catalog.loading_plugins = false;
                     self.banner = Some(err)
@@ -1307,8 +1379,41 @@ impl Session {
                 }
             }
             Request::Login => {
+                self.login_id = r["loginId"].as_str().map(str::to_owned);
                 if let Some(url) = r["authUrl"].as_str() {
                     self.open_url = Some(url.into())
+                }
+            }
+            Request::CancelLogin => {
+                self.login_id = None;
+            }
+            Request::Logout => {
+                self.login_id = None;
+                self.signed_in = false;
+                self.account.clear();
+                self.plan.clear();
+                self.identity = None;
+                self.reset_identity();
+                self.new_chat(String::new());
+            }
+            Request::Delete(key) => {
+                self.forget(&key);
+            }
+            Request::Revert(key) => {
+                if self.active == key {
+                    self.history(false);
+                }
+            }
+            Request::ApproveGuardian => {
+                self.guardian_pending = None;
+                self.banner = Some(crate::i18n::tr("Действие одобрено.").into());
+            }
+            Request::ReadThread(key) => {
+                if let Some(thread) = r.get("thread") {
+                    let parsed = Thread::parse(thread);
+                    if !parsed.title.is_empty() {
+                        self.title(&key, &parsed.title);
+                    }
                 }
             }
             Request::Usage(read) => self.usage.response(read, Some(&r)),
@@ -1343,6 +1448,7 @@ impl Session {
             }
             Request::Workers(op) => self.worker_result(op, Some(&r)),
             Request::Extension(op) => self.extension_result(op, &r),
+            Request::Parity(op) => self.parity_result(op, &r),
             Request::Plugins => self.parse_plugins(&r),
             Request::Catalog(req) => self.catalog_result(req, &r),
             Request::Project(req) => self.project_result(req, &r),
@@ -1732,9 +1838,15 @@ impl Session {
             });
             return;
         }
+        if method == "item/tool/call" && self.handle_dynamic_tool_call(id.clone(), &params) {
+            return;
+        }
         self.client.send(json!({"id":id,"error":{"code":-32601,"message":"This client cannot fulfill this request."}}))
     }
     fn notification(&mut self, method: &str, p: Value) {
+        if self.handle_parity_notification(method, &p) {
+            return;
+        }
         if self.workers.parent == self.active {
             self.workers.observe(method, &p)
         }
@@ -1768,6 +1880,7 @@ impl Session {
             }
             "local/proxyConnected" => {
                 self.proxy_connected = p["connected"] == true;
+                self.proxy_provider = s(&p, "provider").to_owned();
                 return;
             }
             "skills/changed" => {
@@ -1836,6 +1949,67 @@ impl Session {
             }
             "thread/deleted" => {
                 self.forget(key);
+                return;
+            }
+            "thread/unarchived" => {
+                self.archived.retain(|t| t.id != key);
+                if let Some(c) = self.chats.get_mut(key) {
+                    c.info.archived = false;
+                }
+                self.index(false, false);
+                return;
+            }
+            "thread/started" => {
+                if let Some(t) = p.get("thread").map(Thread::parse).filter(|t| !t.id.is_empty())
+                    && !self.threads.iter().any(|x| x.id == t.id)
+                {
+                    self.threads.insert(0, t);
+                }
+                return;
+            }
+            "thread/reverted" => {
+                if self.active == key {
+                    self.history(false);
+                }
+                return;
+            }
+            "thread/compacted" => {
+                self.banner = Some(crate::i18n::tr("Контекст сжат.").into());
+                return;
+            }
+            "configWarning" | "deprecationNotice" => {
+                let summary = s(&p, "summary");
+                let details = s(&p, "details");
+                if !summary.is_empty() {
+                    let msg = if details.is_empty() {
+                        summary.to_owned()
+                    } else {
+                        format!("{summary}: {details}")
+                    };
+                    self.banner = Some(truncate(&msg, 240));
+                }
+                return;
+            }
+            "warning" | "guardianWarning" => {
+                let msg = s(&p, "message");
+                if method == "guardianWarning" && !p["event"].is_null() && !key.is_empty() {
+                    self.guardian_pending = Some((key.to_owned(), p["event"].clone()));
+                }
+                if !msg.is_empty() {
+                    if let Some(c) = self.chats.get_mut(key) {
+                        c.notice = Some(truncate(msg, 320));
+                    } else {
+                        self.banner = Some(truncate(msg, 240));
+                    }
+                }
+                return;
+            }
+            "windows/worldWritableWarning" => {
+                let count = p["samplePaths"].as_array().map(Vec::len).unwrap_or(0)
+                    + p["extraCount"].as_u64().unwrap_or(0) as usize;
+                if count > 0 {
+                    self.banner = Some(format!("Sandbox: {count} world-writable path(s) detected."));
+                }
                 return;
             }
             "thread/archived" => {
@@ -2062,7 +2236,7 @@ impl Session {
             }
             "item/agentMessage/delta" => c.delta(item, Role::Agent, s(&p, "delta")),
             "item/plan/delta" => c.delta(item, Role::Plan, s(&p, "delta")),
-            "item/reasoning/summaryTextDelta" => {
+            "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
                 c.delta(item, Role::Reasoning, s(&p, "delta"));
                 if let Some(phase) = c
                     .messages
@@ -2074,6 +2248,28 @@ impl Session {
                     c.live_phase = Some(phase);
                 }
             }
+            "item/reasoning/summaryPartAdded" => {
+                c.delta(item, Role::Reasoning, "\n\n");
+            }
+            "item/commandExecution/terminalInteraction" => {
+                let stdin = s(&p, "stdin");
+                if !stdin.is_empty() {
+                    c.delta(item, Role::Tool, &format!("\n> {stdin}"));
+                }
+            }
+            "item/autoApprovalReview/started" => {
+                c.live_phase = Some(crate::i18n::tr("Проверка безопасности…").into());
+            }
+            "item/autoApprovalReview/completed" => {
+                let source = s(&p, "decisionSource");
+                if !source.is_empty() {
+                    c.live_phase = Some(format!("Review: {source}"));
+                }
+            }
+            "autoApprovalReview/strictReviewRequired" => {
+                c.notice = Some(crate::i18n::tr("Требуется строгая проверка безопасности действия.").into());
+            }
+            "model/safetyBuffering/updated" | "model/verification" => {}
             "item/mcpToolCall/progress" => {
                 let message = s(&p, "message");
                 if !message.is_empty() {

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod assets;
+mod automations;
 mod browser;
 mod desktop;
 mod home_motion;
@@ -17,6 +18,7 @@ mod startup;
 #[cfg(test)]
 mod tests;
 mod transport;
+mod updater;
 mod voice;
 mod workspace;
 

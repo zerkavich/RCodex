@@ -487,4 +487,52 @@ impl Desktop {
         }
         body.child(buttons)
     }
+    pub(super) fn run_git_utility(
+        &mut self,
+        op: &'static str,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        if self.git.busy {
+            self.notify_success("Waiting for Git…", cx);
+            return;
+        }
+        let dir = self.cwd();
+        if dir.is_empty() {
+            return;
+        }
+        self.git.busy = true;
+        let account = self.session.account_epoch;
+        let work = cx.background_executor().spawn(async move {
+            match op {
+                "fetch" => git::fetch_all(&dir),
+                "pull" => git::pull_ff_only(&dir),
+                "stash" => git::stash_save(&dir, ""),
+                "stash_pop" => git::stash_pop(&dir),
+                "pr" => match git::pr_status(&dir)? {
+                    Some(pr) => Ok(format!("PR #{}: {} [{}]\n{}", pr.number, pr.title, pr.state, pr.url)),
+                    None => Ok("Нет открытого PR для текущей ветки.".into()),
+                },
+                "pr_create" => {
+                    let branch_name = crate::workspace::git::checkout::current(&dir)
+                        .unwrap_or_else(|| "PR".into());
+                    git::pr_create(&dir, &branch_name, "", true)
+                }
+                _ => anyhow::bail!("Unknown Git action"),
+            }
+        });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let result = work.await;
+            let _ = weak.update_in(ctx, |t, w, cx| {
+                if let Ok(ref msg) = result
+                    && (op == "pr" || op == "pr_create")
+                    && let Some(url) = msg.lines().find(|l| l.starts_with("https://"))
+                {
+                    t.open_url(url, w, cx);
+                }
+                t.git_finished(result, &t.cwd().clone(), account, false, w, cx);
+            });
+        })
+        .detach();
+    }
 }
