@@ -713,6 +713,7 @@ impl Desktop {
                         t.reconnect(w, cx)
                     }
                 );
+                content = content.child(self.parity_account_section(c, cx));
             }
             Page::Appearance if self.fonts.face.is_some() => {}
             Page::Appearance => {

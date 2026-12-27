@@ -388,6 +388,100 @@ impl Desktop {
         .detach();
     }
 
+    pub(super) fn parity_account_section(&self, c: Colors, cx: &mut Cx) -> Div {
+        let mut out = col().w_full().gap(px(0.));
+        out = out.child(category(tr("Безопасность и корпоративные функции"), c));
+        if let Some(status) = self.session.parity.last_status.as_deref()
+            && !status.is_empty()
+        {
+            out = out.child(record(tr("Последний ответ сервера"), status.to_owned(), c));
+        }
+        out = out.child(
+            record(
+                tr("Настройки безопасности"),
+                tr("Проверить состояние account/securitySetup/read."),
+                c,
+            )
+            .child(pill(
+                "account-security-check",
+                tr("Проверить"),
+                false,
+                c,
+                cx,
+                |t, _, cx| {
+                    t.session.parity_account_security_setup_read();
+                    cx.notify();
+                },
+            )),
+        );
+        out = out.child(
+            record(
+                tr("Сообщения рабочего пространства"),
+                tr("Запросить уведомления организации (account/workspaceMessages/read)."),
+                c,
+            )
+            .child(pill(
+                "account-workspace-msgs",
+                tr("Обновить"),
+                false,
+                c,
+                cx,
+                |t, _, cx| {
+                    t.session.parity_account_workspace_messages_read();
+                    cx.notify();
+                },
+            )),
+        );
+        let oauth_detail = if self.session.parity.gateway_oauth_status.is_empty() {
+            tr("Статус account/gatewayOAuth не запрашивался.").to_owned()
+        } else {
+            self.session.parity.gateway_oauth_status.clone()
+        };
+        out = out.child(
+            record("Gateway OAuth", oauth_detail, c)
+                .child(pill(
+                    "gw-oauth-read",
+                    tr("Статус"),
+                    false,
+                    c,
+                    cx,
+                    |t, _, cx| {
+                        t.session.parity_gateway_oauth_read(None);
+                        cx.notify();
+                    },
+                ))
+                .child(
+                    pill(
+                        "gw-oauth-login",
+                        tr("Войти"),
+                        true,
+                        c,
+                        cx,
+                        |t, _, cx| {
+                            t.session.parity_gateway_oauth_login(None);
+                            cx.notify();
+                        },
+                    )
+                    .ml(px(6.)),
+                )
+                .child(
+                    pill(
+                        "gw-oauth-cancel",
+                        tr("Отмена"),
+                        false,
+                        c,
+                        cx,
+                        |t, _, cx| {
+                            t.session.parity_gateway_oauth_cancel();
+                            cx.notify();
+                        },
+                    )
+                    .ml(px(6.)),
+                ),
+        );
+        out
+    }
+
     pub(super) fn parity_connections_page(&self, c: Colors, cx: &mut Cx) -> Div {
         let mut out = col().w_full().flex_shrink_0().gap(px(4.));
         if let Some(status) = &self.session.parity.last_status {
@@ -479,6 +573,61 @@ impl Desktop {
                 )),
             );
         }
+
+        out = out.child(category(tr("Сессии и вложения app-server"), c));
+        let loaded_detail = if self.session.parity.loaded_threads.is_empty() {
+            tr("Нажмите «Обновить», чтобы запросить активные сессии в памяти.").to_owned()
+        } else {
+            let preview: Vec<&str> = self
+                .session
+                .parity
+                .loaded_threads
+                .iter()
+                .take(3)
+                .map(String::as_str)
+                .collect();
+            format!(
+                "{}: {}",
+                self.session.parity.loaded_threads.len(),
+                preview.join(", ")
+            )
+        };
+        out = out.child(
+            record(tr("Загруженные сессии"), loaded_detail, c).child(pill(
+                "loaded-threads-refresh",
+                tr("Обновить"),
+                false,
+                c,
+                cx,
+                |t, _, cx| {
+                    t.session.parity_list_loaded_threads();
+                    cx.notify();
+                },
+            )),
+        );
+        let active_tid = self.session.active.clone();
+        out = out.child(
+            record(
+                tr("Вложения текущего чата"),
+                tr("Запросить постоянные вложения через thread/attachment/list."),
+                c,
+            )
+            .child(pill(
+                "thread-attachments-refresh",
+                tr("Проверить"),
+                false,
+                c,
+                cx,
+                move |t, _, cx| {
+                    if !active_tid.is_empty() {
+                        t.session.parity_list_attachments(active_tid.clone());
+                    } else {
+                        t.session.parity_list_attachment_owners();
+                    }
+                    cx.notify();
+                },
+            )),
+        );
 
         out = out.child(category(tr("Обновления и диагностика"), c));
         let upd_detail = self
@@ -842,6 +991,26 @@ impl Desktop {
                 ),
             );
         }
+
+        out = out.child(category(tr("Общие плагины"), c));
+        out = out.child(
+            record(
+                tr("Поделиться плагинами"),
+                tr("Запросить список опубликованных/общих плагинов (plugin/share/list)."),
+                c,
+            )
+            .child(pill(
+                "plugin-share-list",
+                tr("Обновить"),
+                false,
+                c,
+                cx,
+                |t, _, cx| {
+                    t.session.parity_plugin_share_list();
+                    cx.notify();
+                },
+            )),
+        );
 
         if !self.session.parity.apps.is_empty() {
             out = out.child(category(tr("Приложения"), c));

@@ -2034,6 +2034,51 @@ const TEXT: &[(&str, &str)] = &[
         "Стандартные папки (проект, CODEX_HOME/skills, ~/.agents/skills и плагины) подключаются автоматически.",
         "Standard roots (project, CODEX_HOME/skills, ~/.agents/skills, and plugins) load automatically.",
     ),
+    (
+        "Безопасность и корпоративные функции",
+        "Security & workspace features",
+    ),
+    ("Последний ответ сервера", "Latest server response"),
+    ("Настройки безопасности", "Security setup"),
+    (
+        "Проверить состояние account/securitySetup/read.",
+        "Check account/securitySetup/read status.",
+    ),
+    (
+        "Сообщения рабочего пространства",
+        "Workspace messages",
+    ),
+    (
+        "Запросить уведомления организации (account/workspaceMessages/read).",
+        "Fetch organization notices (account/workspaceMessages/read).",
+    ),
+    (
+        "Статус account/gatewayOAuth не запрашивался.",
+        "account/gatewayOAuth status has not been checked yet.",
+    ),
+    ("Статус", "Status"),
+    ("Войти", "Sign in"),
+    ("Отмена", "Cancel"),
+    (
+        "Сессии и вложения app-server",
+        "app-server sessions & attachments",
+    ),
+    ("Загруженные сессии", "Loaded sessions"),
+    (
+        "Нажмите «Обновить», чтобы запросить активные сессии в памяти.",
+        "Click Refresh to query active sessions in memory.",
+    ),
+    ("Вложения текущего чата", "Current chat attachments"),
+    (
+        "Запросить постоянные вложения через thread/attachment/list.",
+        "Query persistent attachments via thread/attachment/list.",
+    ),
+    ("Общие плагины", "Shared plugins"),
+    ("Поделиться плагинами", "Plugin sharing"),
+    (
+        "Запросить список опубликованных/общих плагинов (plugin/share/list).",
+        "List published/shared plugins (plugin/share/list).",
+    ),
 ];
 
 #[cfg(test)]

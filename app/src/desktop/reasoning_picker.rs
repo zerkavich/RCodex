@@ -997,9 +997,14 @@ impl Desktop {
                                 let inf_center_y = f32::from(bounds.center().y);
                                 let thumb_cx = f32::from(end);
                                 let lens_gap = (inf_center_x - thumb_cx).max(0.);
-                                let mut metaball_fused = false;
+                                let thumb_vis = if has_persistent {
+                                    (1. - persist_t).clamp(0., 1.)
+                                } else {
+                                    1.
+                                };
                                 let metaball_active = has_persistent
                                     && persist_t < 0.99
+                                    && thumb_vis > 0.02
                                     && (hold_active || join_t > 0.12)
                                     && lens_gap > 0.5
                                     && lens_gap < 48.;
@@ -1015,7 +1020,6 @@ impl Desktop {
                                     let bridge_l = 8.0_f32.min(lens_gap - (r1 - r2).abs());
                                     let sep = lens_gap - r1 - r2;
                                     if bridge_l > 0.0 && sep < bridge_l {
-                                        metaball_fused = true;
                                         let sample = |u: f32| -> (f32, f32) {
                                             let r = r1 + bridge_l * u * u;
                                             let rn = r2 + bridge_l * (1. - u) * (1. - u);
@@ -1082,7 +1086,8 @@ impl Desktop {
                                             }
                                         }
                                         if let Ok(path) = pb.build() {
-                                            w.paint_path(path, rgb(0xffffff));
+                                            let bridge_a = ((thumb_vis * 255.) as u32) & 0xff;
+                                            w.paint_path(path, rgba(0xffffff00 | bridge_a));
                                         }
                                     }
                                 }
@@ -1250,12 +1255,9 @@ impl Desktop {
                                     }
                                 }
 
-                                let thumb_vis = if has_persistent {
-                                    (1. - persist_t).clamp(0., 1.)
-                                } else {
-                                    1.
-                                };
-                                if thumb_vis > 0.02 && !metaball_fused {
+                                // Always paint the draggable white thumb so it never vanishes
+                                // during the split>0 metaball neck phase on hold/click start.
+                                if thumb_vis > 0.02 {
                                     let thumb_d = THUMB_REST * thumb_scale;
                                     let thumb_r = thumb_d / 2.;
                                     let thumb_bounds = Bounds::new(
