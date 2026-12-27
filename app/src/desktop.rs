@@ -1475,6 +1475,10 @@ impl Desktop {
                                     this.accept_page_image(id, &token, result, w, cx)
                                 }
                             }
+                            WebEvent::PageText(_id, raw) => {
+                                let decoded = serde_json::from_str::<String>(&raw).unwrap_or(raw);
+                                this.session.parity.active_browser_text = decoded;
+                            }
                             WebEvent::Selection(id, token, data) => {
                                 this.accept_web_element(id, &token, &data, w, cx)
                             }

@@ -1150,7 +1150,9 @@ impl Desktop {
                             .map(|r| r.path.as_str())
                             .unwrap_or("");
                         card = card.child(div().child(format!(
-                            "Локальные изменения в «{name}» будут отменены через git restore. Это действие нельзя отменить."
+                            "{} «{name}» — {}",
+                            tr("Отменить локальные изменения в"),
+                            tr("через git restore. Это действие нельзя отменить.")
                         )))
                     }
                     if matches!(m, Modal::WorktreeMerge | Modal::WorktreeRemove) {

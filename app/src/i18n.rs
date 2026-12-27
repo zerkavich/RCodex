@@ -1874,6 +1874,31 @@ const TEXT: &[(&str, &str)] = &[
     ("Разрешено для Computer Use", "Allowed for Computer Use"),
     ("Активно", "Active"),
     ("Завершено", "Ended"),
+    ("Доступна новая версия", "Update available"),
+    ("текущая", "current"),
+    ("У вас последняя версия", "You are up to date"),
+    ("Сохранено", "Saved"),
+    ("Компиляция LaTeX…", "Compiling LaTeX…"),
+    (
+        "Не найден tectonic / pdflatex или ошибка сборки LaTeX.",
+        "tectonic / pdflatex not found or LaTeX build failed.",
+    ),
+    ("Собран PDF", "Built PDF"),
+    ("Подключён", "Connected"),
+    (
+        "Выключен (универсальный провайдер из config.toml / RCODEX_PROXY_URL)",
+        "Off (universal provider from config.toml / RCODEX_PROXY_URL)",
+    ),
+    ("Каждые", "Every"),
+    ("плагинов", "plugins"),
+    ("Найдено элементов", "Items found"),
+    ("Отменить локальные изменения в", "Discard local changes in"),
+    (
+        "через git restore. Это действие нельзя отменить.",
+        "via git restore. This action cannot be undone.",
+    ),
+    ("В списке CUA", "In CUA allowlist"),
+    ("Запрос Computer Use / cua_repl", "Computer Use / cua_repl request"),
 ];
 
 #[cfg(test)]
@@ -1894,6 +1919,8 @@ mod tests {
         assert_eq!(UiLanguage::En.text("Прайсинг моделей HUD"), "HUD model pricing");
         assert_eq!(UiLanguage::En.text("Шаблон артефакта:"), "Artifact template:");
         assert_eq!(UiLanguage::En.text("Вызов инструмента / чтение ресурса MCP"), "Call MCP tool / read resource");
+        assert_eq!(UiLanguage::En.text("В списке CUA"), "In CUA allowlist");
+        assert_eq!(UiLanguage::En.text("Доступна новая версия"), "Update available");
         assert_eq!(UiLanguage::Ru.text("Daily"), "Daily");
         assert_eq!(
             UiLanguage::En.diagnostic("Показаны последние журналы · 4096"),

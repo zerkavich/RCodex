@@ -1852,6 +1852,15 @@ impl Session {
         if method == "item/tool/call" && self.handle_dynamic_tool_call(id.clone(), &params) {
             return;
         }
+        if matches!(
+            method.as_str(),
+            "account/chatgptAuthTokens/refresh" | "attestation/generate"
+        ) {
+            let msg = format!("OpenAI-internal request `{method}` is not supported by an external client.");
+            self.parity.last_status = Some(msg.clone());
+            self.client.send(json!({"id": id, "error": {"code": -32601, "message": msg}}));
+            return;
+        }
         self.client.send(json!({"id":id,"error":{"code":-32601,"message":"This client cannot fulfill this request."}}))
     }
     fn notification(&mut self, method: &str, p: Value) {

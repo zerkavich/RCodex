@@ -49,6 +49,12 @@ pub(super) enum ParityRequest {
     ThreadInjectItems,
     FsOp(String),
     CommandExec,
+    #[allow(dead_code)]
+    PluginShare(String),
+    #[allow(dead_code)]
+    AccountGatewayOAuth(String),
+    #[allow(dead_code)]
+    AccountMeta(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,6 +62,7 @@ pub enum BrowserAction {
     OpenUrl(String),
     Navigate(String),
     SelectTab(usize),
+    ReadPage,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -78,7 +85,10 @@ pub struct ParityState {
     pub extra_skill_roots: Vec<String>,
     pub cua_allowed_apps: Vec<String>,
     pub open_browser_tabs: Vec<(usize, String, String)>,
+    pub active_browser_text: String,
     pub pending_browser_actions: Vec<BrowserAction>,
+    pub gateway_oauth_status: String,
+    pub remote_control_status: String,
     pub mcp_last_output: Option<String>,
     pub provider_caps_note: String,
     pub loaded_threads: Vec<String>,
@@ -843,6 +853,174 @@ impl Session {
         );
     }
 
+    #[allow(dead_code)]
+    pub fn parity_gateway_oauth_read(&mut self, params: Option<Value>) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::AccountGatewayOAuth("read".into())),
+            "account/gatewayOAuth/read",
+            params.unwrap_or(Value::Null),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_gateway_oauth_login(&mut self, params: Option<Value>) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::AccountGatewayOAuth("login".into())),
+            "account/gatewayOAuth/login",
+            params.unwrap_or(Value::Null),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_gateway_oauth_cancel(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::AccountGatewayOAuth("cancel".into())),
+            "account/gatewayOAuth/cancel",
+            Value::Null,
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_account_security_setup_read(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::AccountMeta("securitySetup".into())),
+            "account/securitySetup/read",
+            Value::Null,
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_account_workspace_messages_read(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::AccountMeta("workspaceMessages".into())),
+            "account/workspaceMessages/read",
+            Value::Null,
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_account_dismiss_org_message(&mut self, message_id: String, scope_id: String) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::AccountMeta("dismissOrgMessage".into())),
+            "account/organizationMessages/dismiss",
+            json!({ "messageId": message_id, "scopeId": scope_id }),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_account_consume_reset_credit(
+        &mut self,
+        idempotency_key: String,
+        credit_id: Option<String>,
+    ) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::AccountMeta("resetCredit".into())),
+            "account/rateLimitResetCredit/consume",
+            json!({ "idempotencyKey": idempotency_key, "creditId": credit_id }),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_account_send_credits_nudge(&mut self, credit_type: String) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::AccountMeta("creditsNudge".into())),
+            "account/sendAddCreditsNudgeEmail",
+            json!({ "creditType": credit_type }),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_plugin_share_list(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::PluginShare("list".into())),
+            "plugin/share/list",
+            json!({}),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_plugin_share_checkout(&mut self, remote_plugin_id: String) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::PluginShare("checkout".into())),
+            "plugin/share/checkout",
+            json!({ "remotePluginId": remote_plugin_id }),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_plugin_share_delete(&mut self, remote_plugin_id: String) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::PluginShare("delete".into())),
+            "plugin/share/delete",
+            json!({ "remotePluginId": remote_plugin_id }),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_plugin_share_save(
+        &mut self,
+        plugin_path: String,
+        discoverability: Option<String>,
+        share_targets: Option<Value>,
+        remote_plugin_id: Option<String>,
+    ) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::PluginShare("save".into())),
+            "plugin/share/save",
+            json!({
+                "pluginPath": plugin_path,
+                "discoverability": discoverability,
+                "shareTargets": share_targets,
+                "remotePluginId": remote_plugin_id,
+            }),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_plugin_share_update_targets(
+        &mut self,
+        remote_plugin_id: String,
+        discoverability: Value,
+        share_targets: Value,
+    ) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::PluginShare("updateTargets".into())),
+            "plugin/share/updateTargets",
+            json!({
+                "remotePluginId": remote_plugin_id,
+                "discoverability": discoverability,
+                "shareTargets": share_targets,
+            }),
+        );
+    }
+
     pub fn parity_set_cua_allowed_apps(&mut self, apps: Vec<String>) {
         let mut clean = Vec::new();
         for raw in apps {
@@ -1105,6 +1283,14 @@ impl Session {
             ParityRequest::CommandExec => {
                 self.parity.last_status = Some(truncate(&serde_json::to_string(r).unwrap_or_default(), 220));
             }
+            ParityRequest::PluginShare(op)
+            | ParityRequest::AccountGatewayOAuth(op)
+            | ParityRequest::AccountMeta(op) => {
+                self.parity.last_status = Some(format!(
+                    "{op}: {}",
+                    truncate(&serde_json::to_string(r).unwrap_or_default(), 200)
+                ));
+            }
         }
     }
 
@@ -1234,6 +1420,22 @@ impl Session {
             "thread/realtime/closed" => {
                 self.parity.realtime_active = false;
                 self.parity.last_status = Some(format!("Realtime closed: {}", s(p, "reason")));
+                true
+            }
+            "account/gatewayOAuth/changed" => {
+                let provider = s(p, "providerId");
+                let status = s(p, "status");
+                let msg = format!("Gateway OAuth {provider}: {status}");
+                self.parity.gateway_oauth_status = msg.clone();
+                self.parity.last_status = Some(msg);
+                true
+            }
+            "remoteControl/status/changed" => {
+                let server = s(p, "serverName");
+                let status = s(p, "status");
+                let msg = format!("Remote Control ({server}): {status}");
+                self.parity.remote_control_status = msg.clone();
+                self.parity.last_status = Some(msg);
                 true
             }
             _ => false,
@@ -1402,6 +1604,17 @@ impl Session {
                 let idx = args["index"].as_u64().unwrap_or(0) as usize;
                 self.parity.pending_browser_actions.push(BrowserAction::SelectTab(idx));
                 Some(json!({"ok": true, "index": idx}).to_string())
+            }
+            "browser_read_page" => {
+                self.parity.pending_browser_actions.push(BrowserAction::ReadPage);
+                Some(
+                    json!({
+                        "ok": true,
+                        "text": self.parity.active_browser_text,
+                        "note": "Queued refresh from active WebView2 tab."
+                    })
+                    .to_string(),
+                )
             }
             "list_cua_allowed_apps" => {
                 Some(serde_json::to_string(&self.parity.cua_allowed_apps).unwrap_or_default())
@@ -1666,5 +1879,20 @@ mod tests {
             &json!({"reason": "done"})
         ));
         assert!(!session.parity.realtime_active);
+        assert!(session.handle_parity_notification(
+            "account/gatewayOAuth/changed",
+            &json!({"providerId": "gw", "status": "connected"})
+        ));
+        assert!(session.parity.gateway_oauth_status.contains("connected"));
+        assert!(session.handle_parity_notification(
+            "remoteControl/status/changed",
+            &json!({"serverName": "rc", "status": "offline", "installationId": "i1"})
+        ));
+        assert!(session.parity.remote_control_status.contains("offline"));
+        assert!(session.handle_dynamic_tool_call(
+            json!(3),
+            &json!({"tool": "browser_read_page", "arguments": {}})
+        ));
+        assert!(session.parity.pending_browser_actions.contains(&BrowserAction::ReadPage));
     }
 }

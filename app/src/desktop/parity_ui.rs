@@ -153,14 +153,17 @@ impl Desktop {
                 match res {
                     Ok(info) if info.has_update => {
                         t.parity_ui.update_status = Some(format!(
-                            "Доступна новая версия: {} (текущая v{})",
-                            info.latest, info.current
+                            "{}: {} ({} v{})",
+                            tr("Доступна новая версия"),
+                            info.latest,
+                            tr("текущая"),
+                            info.current
                         ));
                         t.parity_ui.update_url = Some(info.url);
                     }
                     Ok(info) => {
                         t.parity_ui.update_status =
-                            Some(format!("У вас последняя версия (v{}).", info.current));
+                            Some(format!("{} (v{}).", tr("У вас последняя версия"), info.current));
                         t.parity_ui.update_url = Some(info.url);
                     }
                     Err(e) => {
@@ -195,7 +198,7 @@ impl Desktop {
                             path.to_string_lossy().into_owned(),
                             "manual diagnostic export".into(),
                         );
-                        t.notify_success(format!("Сохранено: {}", path.display()), cx);
+                        t.notify_success(format!("{}: {}", tr("Сохранено"), path.display()), cx);
                     }
                     Err(e) => t.session.banner = Some(e.to_string()),
                 }
@@ -329,13 +332,18 @@ impl Desktop {
                         self.sync_url(w, cx);
                     }
                 }
+                crate::session::parity::BrowserAction::ReadPage => {
+                    if let Some(page) = self.browser.view() {
+                        page.read_text();
+                    }
+                }
             }
         }
         cx.notify();
     }
 
     pub(super) fn compile_latex_file(&mut self, path: PathBuf, w: &mut Win, cx: &mut Cx) {
-        self.notify_success("Компиляция LaTeX…", cx);
+        self.notify_success(tr("Компиляция LaTeX…"), cx);
         let work = cx.background_executor().spawn(async move {
             let parent = path
                 .parent()
@@ -361,7 +369,7 @@ impl Desktop {
             if ok && pdf_path.is_file() {
                 Ok(pdf_path)
             } else {
-                anyhow::bail!("Не найден tectonic / pdflatex или ошибка сборки LaTeX.")
+                anyhow::bail!("{}", tr("Не найден tectonic / pdflatex или ошибка сборки LaTeX."))
             }
         });
         cx.spawn_in(w, async move |weak, ctx| {
@@ -369,7 +377,7 @@ impl Desktop {
             let _ = weak.update_in(ctx, |t, w, cx| {
                 match res {
                     Ok(pdf) => {
-                        t.notify_success(format!("Собран PDF: {}", pdf.display()), cx);
+                        t.notify_success(format!("{}: {}", tr("Собран PDF"), pdf.display()), cx);
                         t.preview_local_file_in_browser(&pdf, w, cx);
                     }
                     Err(e) => t.session.banner = Some(e.to_string()),
@@ -411,9 +419,9 @@ impl Desktop {
             } else {
                 self.session.proxy_provider.as_str()
             };
-            format!("Подключён ({prov})")
+            format!("{} ({prov})", tr("Подключён"))
         } else {
-            "Выключен (универсальный провайдер из config.toml / RCODEX_PROXY_URL)".into()
+            tr("Выключен (универсальный провайдер из config.toml / RCODEX_PROXY_URL)").to_owned()
         };
         out = out.child(record(tr("Прокси"), proxy_desc, c));
 
@@ -603,7 +611,7 @@ impl Desktop {
             let id_toggle = a.id.clone();
             let id_run = a.id.clone();
             let id_del = a.id.clone();
-            let detail = format!("Каждые {} мин · {}", a.interval_minutes, a.prompt);
+            let detail = format!("{} {} {} · {}", tr("Каждые"), a.interval_minutes, tr("мин"), a.prompt);
             out = out.child(
                 record(a.name.clone(), detail, c)
                     .child(pill_id(
@@ -741,7 +749,7 @@ impl Desktop {
                 } else {
                     mp.path.clone()
                 };
-                let detail = format!("{} · {} плагинов · {}", mp.name, mp.plugin_count, loc);
+                let detail = format!("{} · {} {} · {}", mp.name, mp.plugin_count, tr("плагинов"), loc);
                 out = out.child(record(title, detail, c).child(pill_id(
                     ("mp-rm", i),
                     tr("Удалить"),
@@ -1296,7 +1304,7 @@ impl Desktop {
         out = out.child(
             record(
                 tr("Импорт инструкций, скиллов, плагинов и хуков"),
-                format!("Найдено элементов: {}", self.session.parity.import_items.len()),
+                format!("{}: {}", tr("Найдено элементов"), self.session.parity.import_items.len()),
                 c,
             )
             .child(pill("ext-detect", tr("Найти"), false, c, cx, |t, _, cx| {

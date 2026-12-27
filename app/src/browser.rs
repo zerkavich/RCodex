@@ -54,6 +54,7 @@ pub enum WebEvent {
     Shortcut(u64, BrowserKey),
     Favicon(u64, String, Vec<u8>),
     PageImage(u64, String, Result<Vec<u8>, String>),
+    PageText(u64, String),
     Selection(u64, String, String),
     Source(u64, String),
 }
@@ -428,6 +429,7 @@ enum Op {
     Deselect(String),
     SelectionResult(String),
     Capture(String),
+    ReadText,
 }
 pub struct Page {
     tx: mpsc::Sender<Op>,
@@ -459,6 +461,9 @@ impl Page {
     }
     pub fn reload(&self) {
         self.command(Op::Reload)
+    }
+    pub fn read_text(&self) {
+        self.command(Op::ReadText)
     }
     fn command(&self, op: Op) {
         if self.tx.send(op).is_ok() {
@@ -637,6 +642,15 @@ impl Page {
                                 ));
                             }
                             Ok(())
+                        }
+                        Op::ReadText => {
+                            let tx = events.clone();
+                            web.evaluate_script_with_callback(
+                                "(function(){try{return (document.body&&document.body.innerText||'').slice(0,16000)}catch(e){return ''}})()",
+                                move |data| {
+                                    let _ = tx.try_send(WebEvent::PageText(id, data));
+                                },
+                            )
                         }
                         Op::Reload => web.reload(),
                         Op::FocusParent => web.focus_parent(),

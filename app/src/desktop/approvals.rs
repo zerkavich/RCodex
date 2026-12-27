@@ -31,6 +31,24 @@ impl Desktop {
         let key = (self.session.active.clone(), q.id.clone(), q.index);
         let c = self.colors();
         let info = q.approval(self.chat());
+        let cua_haystack = format!(
+            "{} {} {}",
+            info.title,
+            info.reason,
+            info.code.as_deref().unwrap_or("")
+        )
+        .to_ascii_lowercase();
+        let is_cua = cua_haystack.contains("cua_repl") || cua_haystack.contains("computer-use");
+        let cua_match = is_cua
+            .then(|| {
+                self.session
+                    .parity
+                    .cua_allowed_apps
+                    .iter()
+                    .find(|app| cua_haystack.contains(&app.to_ascii_lowercase()))
+                    .cloned()
+            })
+            .flatten();
         let confirming = self.prompt.session && q.session_scope().is_some();
         let limit = ((self.last_bounds.1 * 0.40).clamp(130., 435.)
             - if confirming { 64. } else { 0. })
@@ -136,6 +154,21 @@ impl Desktop {
                             .child(gpui_base::SelectableText::new(("approval-scope", i), value)),
                     ),
             )
+        }
+        if is_cua {
+            let note = if let Some(app) = &cua_match {
+                format!("{}: {app}", tr("В списке CUA"))
+            } else {
+                tr("Запрос Computer Use / cua_repl").to_owned()
+            };
+            content = content.child(
+                row()
+                    .flex_shrink_0()
+                    .gap(px(8.))
+                    .text_size(px(12.))
+                    .text_color(rgb(if cua_match.is_some() { c.good } else { c.muted }))
+                    .child(label(note)),
+            );
         }
         let deny = key.clone();
         let ask = key.clone();
