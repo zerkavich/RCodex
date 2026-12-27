@@ -310,6 +310,9 @@ impl Desktop {
 
     pub(super) fn parity_connections_page(&self, c: Colors, cx: &mut Cx) -> Div {
         let mut out = col().w_full().flex_shrink_0().gap(px(4.));
+        if let Some(status) = &self.session.parity.last_status {
+            out = out.child(record(tr("Статус"), status.clone(), c));
+        }
         let current = transport::current_remote_target();
         out = out.child(category(tr("Среда выполнения app-server"), c));
         out = out.child(
@@ -570,6 +573,9 @@ impl Desktop {
                     }))
                 }),
         );
+        if self.parity_ui.automations.inbox.is_empty() {
+            out = out.child(record(tr("Нет сообщений"), tr("Результаты запущенных задач появятся здесь."), c));
+        }
         for item in self.parity_ui.automations.inbox.iter().take(12) {
             out = out.child(record(
                 if item.read { item.title.clone() } else { format!("• {}", item.title) },
@@ -710,7 +716,7 @@ impl Desktop {
         }
 
         if !self.session.parity.apps.is_empty() {
-            out = out.child(category(tr("Приложения (app/list)"), c));
+            out = out.child(category(tr("Приложения"), c));
             for (i, a) in self.session.parity.apps.iter().take(25).enumerate() {
                 let id = a.id.clone();
                 out = out.child(
@@ -733,15 +739,17 @@ impl Desktop {
 
     pub(super) fn parity_mcp_section(&self, c: Colors, cx: &mut Cx) -> Div {
         let mut out = col().w_full().flex_shrink_0().gap(px(4.));
-        out = out.child(category(tr("Добавить MCP-сервер (config/value/write)"), c));
+        out = out.child(category(tr("Добавить MCP-сервер"), c));
+        if let Some(status) = &self.session.parity.last_status {
+            out = out.child(record(tr("Статус"), status.clone(), c));
+        }
         out = out.child(
             row()
                 .w_full()
                 .flex_shrink_0()
                 .gap(px(8.))
-                .py(px(6.))
+                .pt(px(6.))
                 .child(input_box(&self.parity_ui.mcp_name, "MCP name", c))
-                .child(input_box(&self.parity_ui.mcp_target, "Command or URL", c))
                 .child(pill("mcp-add", tr("Добавить"), true, c, cx, |t, w, cx| {
                     let name = t.parity_ui.mcp_name.read(cx).value().trim().to_owned();
                     let target = t.parity_ui.mcp_target.read(cx).value().trim().to_owned();
@@ -756,6 +764,13 @@ impl Desktop {
                         cx.notify();
                     }
                 })),
+        );
+        out = out.child(
+            row()
+                .w_full()
+                .flex_shrink_0()
+                .pb(px(6.))
+                .child(input_box(&self.parity_ui.mcp_target, "Command or URL", c)),
         );
         for (i, srv) in self.session.extensions.servers.iter().enumerate() {
             let name_oauth = srv.name.clone();
@@ -878,8 +893,16 @@ impl Desktop {
         active_roots.sort();
         if !active_roots.is_empty() {
             out = out.child(category(tr("Подключённые сейчас папки навыков"), c));
-            for r in active_roots.iter().take(8) {
-                out = out.child(record(r.clone(), "", c));
+            for (i, r) in active_roots.iter().take(8).enumerate() {
+                let open_dir = r.clone();
+                out = out.child(record(r.clone(), "", c).child(pill_id(
+                    ("skill-root-open", i),
+                    tr("Открыть"),
+                    false,
+                    c,
+                    cx,
+                    move |_, _, cx| cx.open_with_system(Path::new(&open_dir)),
+                )));
             }
         }
         out
@@ -887,6 +910,9 @@ impl Desktop {
 
     pub(super) fn parity_agent_section(&self, c: Colors, cx: &mut Cx) -> Div {
         let mut out = col().w_full().flex_shrink_0().gap(px(4.));
+        if let Some(status) = &self.session.parity.last_status {
+            out = out.child(record(tr("Статус"), status.clone(), c));
+        }
 
         // Windows Sandbox
         out = out.child(category("Windows Sandbox", c));
@@ -930,16 +956,29 @@ impl Desktop {
                 .w_full()
                 .flex_shrink_0()
                 .gap(px(8.))
-                .py(px(6.))
+                .pt(px(6.))
                 .child(input_box(&self.parity_ui.provider_id, "Provider ID", c))
-                .child(input_box(&self.parity_ui.provider_url, "Base URL", c))
-                .child(pill("prov-save", tr("Сохранить"), false, c, cx, |t, _, cx| {
+                .child(pill("prov-save", tr("Сохранить"), true, c, cx, |t, _, cx| {
                     let id = t.parity_ui.provider_id.read(cx).value().trim().to_owned();
                     let url = t.parity_ui.provider_url.read(cx).value().trim().to_owned();
                     t.session.parity_write_provider_url(id, url);
                     cx.notify();
+                }))
+                .child(pill("prov-reload", tr("Обновить"), false, c, cx, |t, _, cx| {
+                    t.session.parity_load_providers();
+                    cx.notify();
                 })),
         );
+        out = out.child(
+            row()
+                .w_full()
+                .flex_shrink_0()
+                .pb(px(6.))
+                .child(input_box(&self.parity_ui.provider_url, "Base URL", c)),
+        );
+        if self.session.parity.providers.is_empty() {
+            out = out.child(record(tr("Нет сохранённых провайдеров"), "", c));
+        }
         for (i, p) in self.session.parity.providers.iter().take(20).enumerate() {
             let pid = p.id.clone();
             out = out.child(
@@ -958,8 +997,22 @@ impl Desktop {
         }
 
         // Experimental features
-        if !self.session.parity.features.is_empty() {
-            out = out.child(category(tr("Экспериментальные флаги"), c));
+        out = out.child(category(tr("Экспериментальные флаги"), c));
+        if self.session.parity.features.is_empty() {
+            out = out.child(
+                record(tr("Нет экспериментальных флагов"), "", c).child(pill(
+                    "feat-reload",
+                    tr("Обновить"),
+                    false,
+                    c,
+                    cx,
+                    |t, _, cx| {
+                        t.session.parity_load_features();
+                        cx.notify();
+                    },
+                )),
+            );
+        } else {
             for (i, f) in self.session.parity.features.iter().take(25).enumerate() {
                 let name = f.name.clone();
                 let next = !f.enabled;
@@ -1039,6 +1092,12 @@ impl Desktop {
                 it.description.clone(),
                 c,
             ));
+        }
+        if !self.session.parity.import_history.is_empty() {
+            out = out.child(category(tr("История импорта"), c));
+            for h in self.session.parity.import_history.iter().take(10) {
+                out = out.child(record(h.clone(), "", c));
+            }
         }
         out
     }

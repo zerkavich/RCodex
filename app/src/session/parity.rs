@@ -852,6 +852,70 @@ impl Session {
                 self.new_chat(cwd.to_owned());
                 Some(json!({"ok": true, "active": self.active}).to_string())
             }
+            "search_mcp" => {
+                let q = s(args, "query").to_lowercase();
+                let hits: Vec<Value> = self
+                    .extensions
+                    .servers
+                    .iter()
+                    .filter(|srv| {
+                        q.is_empty()
+                            || srv.name.to_lowercase().contains(&q)
+                            || srv.plugin.to_lowercase().contains(&q)
+                            || srv.tools.iter().any(|(n, d)| {
+                                n.to_lowercase().contains(&q) || d.to_lowercase().contains(&q)
+                            })
+                    })
+                    .take(25)
+                    .map(|srv| {
+                        json!({
+                            "name": srv.name,
+                            "plugin": srv.plugin,
+                            "runtime": srv.runtime,
+                            "auth": srv.auth,
+                            "tool_count": srv.tools.len(),
+                        })
+                    })
+                    .collect();
+                Some(serde_json::to_string(&hits).unwrap_or_default())
+            }
+            "list_automations" => {
+                let store = crate::automations::Store::load();
+                let items: Vec<Value> = store
+                    .automations
+                    .iter()
+                    .map(|a| {
+                        json!({
+                            "id": a.id,
+                            "name": a.name,
+                            "interval_minutes": a.interval_minutes,
+                            "enabled": a.enabled,
+                            "cwd": a.cwd,
+                        })
+                    })
+                    .collect();
+                Some(serde_json::to_string(&items).unwrap_or_default())
+            }
+            "handoff_thread" => {
+                let cwd = {
+                    let arg = s(args, "cwd");
+                    if arg.is_empty() {
+                        self.active_cwd_opt().unwrap_or_default()
+                    } else {
+                        arg.to_owned()
+                    }
+                };
+                let draft = {
+                    let p = s(args, "prompt");
+                    if !p.is_empty() { p } else { s(args, "summary") }
+                }
+                .to_owned();
+                self.new_chat(cwd);
+                if !draft.is_empty() {
+                    self.chat_mut().draft.text = draft;
+                }
+                Some(json!({"ok": true, "active": self.active}).to_string())
+            }
             _ => None,
         };
         if let Some(text) = result_text {

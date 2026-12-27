@@ -950,7 +950,7 @@ impl Desktop {
                         .text_color(rgb(c.subtle))
                         .child(icon("globe", 13.5, c.subtle))
                         .child(label(tr("Превью")))
-                        .tooltip(|w, cx| Tooltip::new("Превью в WebView2").build(w, cx)),
+                        .tooltip(|w, cx| Tooltip::new(tr("Превью в WebView2")).build(w, cx)),
                     );
                 } else if ext_lower == "tex" {
                     let tex_path = p_open.clone();
@@ -968,7 +968,7 @@ impl Desktop {
                         .text_color(rgb(c.subtle))
                         .child(icon("play", 13.5, c.subtle))
                         .child(label("LaTeX → PDF"))
-                        .tooltip(|w, cx| Tooltip::new("Собрать через tectonic / pdflatex").build(w, cx)),
+                        .tooltip(|w, cx| Tooltip::new(tr("Собрать через tectonic / pdflatex")).build(w, cx)),
                     );
                 }
                 bar = bar
