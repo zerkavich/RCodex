@@ -7,7 +7,7 @@ mod branches;
 mod catalog;
 pub mod extensions;
 mod opening;
-mod parity;
+pub mod parity;
 mod prediction;
 mod refresh;
 pub use prediction::Suggestion;
@@ -196,7 +196,9 @@ impl Session {
         }
     }
     pub fn with_client(client: Client, prefs: Settings) -> Self {
+        crate::transport::set_allow_local_repl_in_daily(prefs.allow_local_repl_in_daily);
         let extra_skill_roots = prefs.extra_skill_roots.clone();
+        let cua_allowed_apps = prefs.cua_allowed_apps.clone();
         let mut session = Self {
             archive_outcomes: Default::default(),
             config_speed: String::new(),
@@ -227,6 +229,7 @@ impl Session {
             extensions: Default::default(),
             parity: parity::ParityState {
                 extra_skill_roots,
+                cua_allowed_apps,
                 ..Default::default()
             },
             models: vec![],

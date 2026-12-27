@@ -1095,7 +1095,46 @@ impl Desktop {
                         )))
                     }
                     if matches!(m, Modal::NewFile | Modal::NewFolder | Modal::CopyFile) {
-                        card = card.child(self.files.operation_note(c))
+                        card = card.child(self.files.operation_note(c));
+                        if m == Modal::NewFile {
+                            let mut tpl_row = row()
+                                .w_full()
+                                .flex_wrap()
+                                .gap(px(6.))
+                                .pt(px(4.))
+                                .child(
+                                    label(tr("Шаблон артефакта:"))
+                                        .text_size(px(12.))
+                                        .text_color(rgb(c.muted)),
+                                );
+                            for (i, (kind, text)) in [
+                                ("html", "HTML"),
+                                ("tex", "LaTeX"),
+                                ("svg", "SVG"),
+                                ("md", "Markdown"),
+                                ("docx", "DOCX"),
+                                ("xlsx", "XLSX"),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            {
+                                tpl_row = tpl_row.child(
+                                    tile(("artifact-tpl", i), cx, move |t, w, cx| {
+                                        t.create_artifact_from_template(kind, w, cx)
+                                    })
+                                    .h(px(26.))
+                                    .px(px(10.))
+                                    .rounded_full()
+                                    .justify_center()
+                                    .bg(rgb(c.badge))
+                                    .text_size(px(12.))
+                                    .text_color(rgb(c.fg))
+                                    .hover(|s| s.opacity(0.85))
+                                    .child(text),
+                                );
+                            }
+                            card = card.child(tpl_row);
+                        }
                     }
                     if m == Modal::DiscardFile {
                         card = card.child(div().child(format!(

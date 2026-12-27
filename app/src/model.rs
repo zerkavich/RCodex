@@ -217,6 +217,10 @@ pub struct Settings {
     pub show_work: bool,
     #[serde(default)]
     pub extra_skill_roots: Vec<String>,
+    #[serde(default)]
+    pub allow_local_repl_in_daily: bool,
+    #[serde(default)]
+    pub cua_allowed_apps: Vec<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -286,6 +290,8 @@ impl Default for Settings {
             newest_first: true,
             show_work: true,
             extra_skill_roots: Vec::new(),
+            allow_local_repl_in_daily: false,
+            cua_allowed_apps: Vec::new(),
         }
     }
 }

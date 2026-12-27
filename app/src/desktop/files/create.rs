@@ -172,4 +172,89 @@ impl Desktop {
         .detach();
         cx.notify()
     }
+    pub(in crate::desktop) fn create_artifact_from_template(
+        &mut self,
+        kind: &'static str,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        let Some(plan) = self.files.operation.clone() else {
+            return;
+        };
+        if self.files.writing || plan.mode != Modal::NewFile || plan.root != Path::new(&self.cwd()) {
+            return;
+        }
+        let default_name = match kind {
+            "docx" => "document.docx",
+            "xlsx" => "spreadsheet.xlsx",
+            _ => crate::workspace::artifact_preview::artifact_template(kind).0,
+        };
+        let typed = self.query.read(cx).value().trim().to_owned();
+        let name = if typed.is_empty() {
+            default_name.to_owned()
+        } else if typed.contains('.') {
+            typed
+        } else {
+            format!("{typed}.{kind}")
+        };
+        if let Err(e) = document::new_name(&name) {
+            if let Some(p) = self.files.operation.as_mut() {
+                p.error = Some(e.to_string())
+            }
+            cx.notify();
+            return;
+        }
+        self.files.writing = true;
+        let epoch = self.session.account_epoch;
+        let ticket = self.files.request;
+        let work = cx.background_executor().spawn(async move {
+            let res = if matches!(kind, "docx" | "xlsx") {
+                let target = plan.folder.join(&name);
+                if target.exists() {
+                    Err(anyhow::anyhow!("File already exists: {name}"))
+                } else {
+                    crate::workspace::artifact_preview::write_office_template(&target, kind)
+                        .map(|()| target)
+                }
+            } else {
+                let (_, body) = crate::workspace::artifact_preview::artifact_template(kind);
+                document::create(&plan.root, &plan.folder, &name, Some(body.as_bytes().to_vec()))
+            };
+            (plan, res)
+        });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let (plan, result) = work.await;
+            let _ = weak.update_in(ctx, |t, w, cx| {
+                if epoch != t.session.account_epoch {
+                    return;
+                }
+                t.files.writing = false;
+                let active = t.files.request == ticket
+                    && t.modal == Some(Modal::NewFile)
+                    && t.files.root == plan.root;
+                match result {
+                    Ok(path) if active => {
+                        t.dismiss(w, cx);
+                        t.files.operation = None;
+                        if !matches!(kind, "docx" | "xlsx") {
+                            t.files.edit_after_open = Some(path.clone());
+                        }
+                        t.open_files(Some(path), w, cx);
+                    }
+                    Ok(path) => t.session.banner = Some(format!("Created {}", path.display())),
+                    Err(e) if active => {
+                        if let Some(op) = t.files.operation.as_mut() {
+                            op.error = Some(e.to_string())
+                        }
+                    }
+                    Err(e) => {
+                        t.session.banner = Some(format!("Could not create artifact. {e}"))
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
 }

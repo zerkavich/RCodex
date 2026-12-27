@@ -1,4 +1,5 @@
 use crate::transport::{DATA, DEFAULT_PROJECT, hidden};
+pub mod artifact_preview;
 pub mod diff_layout;
 pub mod git;
 pub mod resources;

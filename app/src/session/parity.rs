@@ -32,7 +32,30 @@ pub(super) enum ParityRequest {
     ExternalDetect,
     ExternalImport,
     ExternalHistories,
+    ExternalRecordHistory,
     FeedbackSave,
+    FeedbackUpload,
+    McpToolCall(String, String),
+    McpResourceRead(String, String),
+    ProviderCaps,
+    ConfigBatchWrite(String),
+    PluginSkillRead,
+    #[allow(dead_code)]
+    ThreadLoadedList,
+    ThreadItemsList,
+    ThreadShellCommand,
+    ThreadAttachmentsList,
+    ThreadAttachmentMutate(String),
+    ThreadInjectItems,
+    FsOp(String),
+    CommandExec,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BrowserAction {
+    OpenUrl(String),
+    Navigate(String),
+    SelectTab(usize),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -53,6 +76,14 @@ pub struct ParityState {
     pub sandbox_detail: String,
     pub sandbox_busy: bool,
     pub extra_skill_roots: Vec<String>,
+    pub cua_allowed_apps: Vec<String>,
+    pub open_browser_tabs: Vec<(usize, String, String)>,
+    pub pending_browser_actions: Vec<BrowserAction>,
+    pub mcp_last_output: Option<String>,
+    pub provider_caps_note: String,
+    pub loaded_threads: Vec<String>,
+    pub realtime_transcript: Vec<String>,
+    pub realtime_active: bool,
     pub config_requirements_note: String,
     pub last_status: Option<String>,
     pub loading: bool,
@@ -511,6 +542,321 @@ impl Session {
         );
     }
 
+    pub fn parity_upload_feedback(&mut self, classification: String, reason: String) {
+        if !self.ready {
+            return;
+        }
+        let tid = (!self.is_new()).then(|| self.active.clone());
+        self.ask(
+            Request::Parity(ParityRequest::FeedbackUpload),
+            "feedback/upload",
+            json!({
+                "classification": if classification.trim().is_empty() { "rcodex-feedback" } else { classification.trim() },
+                "includeLogs": true,
+                "reason": reason,
+                "threadId": tid,
+            }),
+        );
+    }
+
+    pub fn parity_call_mcp_tool(&mut self, server: String, tool: String, args_json: String) {
+        if !self.ready || server.trim().is_empty() || tool.trim().is_empty() {
+            return;
+        }
+        let arguments: Value = if args_json.trim().is_empty() {
+            json!({})
+        } else {
+            match serde_json::from_str(&args_json) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.parity.last_status = Some(format!("Invalid JSON args: {e}"));
+                    return;
+                }
+            }
+        };
+        let tid = self.active.clone();
+        self.ask(
+            Request::Parity(ParityRequest::McpToolCall(server.clone(), tool.clone())),
+            "mcpServer/tool/call",
+            json!({
+                "server": server,
+                "tool": tool,
+                "threadId": tid,
+                "arguments": arguments,
+            }),
+        );
+    }
+
+    pub fn parity_read_mcp_resource(&mut self, server: String, uri: String) {
+        if !self.ready || server.trim().is_empty() || uri.trim().is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::McpResourceRead(server.clone(), uri.clone())),
+            "mcpServer/resource/read",
+            json!({
+                "server": server,
+                "uri": uri,
+                "threadId": (!self.is_new()).then(|| self.active.clone()),
+            }),
+        );
+    }
+
+    pub fn parity_read_provider_caps(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ProviderCaps),
+            "modelProvider/capabilities/read",
+            Value::Null,
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_config_batch_write(&mut self, edits: Vec<Value>, label: String) {
+        if !self.ready || edits.is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ConfigBatchWrite(label)),
+            "config/batchWrite",
+            json!({ "edits": edits, "reloadUserConfig": true }),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_record_import_history(&mut self, provider_id: String, results: Vec<Value>) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ExternalRecordHistory),
+            "externalAgentConfig/import/recordHistory",
+            json!({ "providerId": provider_id, "itemTypeResults": results }),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_read_plugin_skill(&mut self, marketplace: String, plugin_id: String, skill: String) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::PluginSkillRead),
+            "plugin/skill/read",
+            json!({
+                "remoteMarketplaceName": marketplace,
+                "remotePluginId": plugin_id,
+                "skillName": skill,
+            }),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_list_loaded_threads(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ThreadLoadedList),
+            "thread/loaded/list",
+            json!({ "limit": 50 }),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_list_thread_items(&mut self, thread_id: String, turn_id: Option<String>) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ThreadItemsList),
+            "thread/items/list",
+            json!({ "threadId": thread_id, "turnId": turn_id, "limit": 100 }),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_thread_shell_command(&mut self, thread_id: String, command: String) {
+        if !self.ready || command.trim().is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ThreadShellCommand),
+            "thread/shellCommand",
+            json!({ "threadId": thread_id, "command": command }),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_list_attachments(&mut self, thread_id: String) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ThreadAttachmentsList),
+            "thread/attachment/list",
+            json!({ "threadId": thread_id, "limit": 50 }),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_list_attachment_owners(&mut self) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ThreadAttachmentsList),
+            "thread/attachmentOwner/list",
+            json!({}),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_add_attachment(&mut self, thread_id: String, kind: String, key: String, payload: Value) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ThreadAttachmentMutate("added".into())),
+            "thread/attachment/add",
+            json!({ "threadId": thread_id, "attachmentType": kind, "identityKey": key, "payload": payload }),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_remove_attachment(&mut self, thread_id: String, kind: String, key: String) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ThreadAttachmentMutate("removed".into())),
+            "thread/attachment/remove",
+            json!({ "threadId": thread_id, "attachmentType": kind, "identityKey": key }),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_inject_items(&mut self, thread_id: String, items: Vec<Value>) {
+        if !self.ready || items.is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::ThreadInjectItems),
+            "thread/inject_items",
+            json!({ "threadId": thread_id, "items": items }),
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_fs_op(&mut self, method: &'static str, params: Value) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::FsOp(method.to_owned())),
+            method,
+            params,
+        );
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_fs_read_dir(&mut self, path: String) {
+        self.parity_fs_op("fs/readDirectory", json!({ "path": path }));
+    }
+    #[allow(dead_code)]
+    pub fn parity_fs_metadata(&mut self, path: String) {
+        self.parity_fs_op("fs/getMetadata", json!({ "path": path }));
+    }
+    #[allow(dead_code)]
+    pub fn parity_fs_read_file(&mut self, path: String) {
+        self.parity_fs_op("fs/readFile", json!({ "path": path }));
+    }
+    #[allow(dead_code)]
+    pub fn parity_fs_write_file(&mut self, path: String, data_base64: String) {
+        self.parity_fs_op("fs/writeFile", json!({ "path": path, "dataBase64": data_base64 }));
+    }
+    #[allow(dead_code)]
+    pub fn parity_fs_mkdir(&mut self, path: String) {
+        self.parity_fs_op("fs/createDirectory", json!({ "path": path }));
+    }
+    #[allow(dead_code)]
+    pub fn parity_fs_copy(&mut self, from: String, to: String) {
+        self.parity_fs_op("fs/copy", json!({ "sourcePath": from, "destinationPath": to }));
+    }
+    #[allow(dead_code)]
+    pub fn parity_fs_remove(&mut self, path: String) {
+        self.parity_fs_op("fs/remove", json!({ "path": path }));
+    }
+    #[allow(dead_code)]
+    pub fn parity_fs_watch(&mut self, path: String) {
+        self.parity_fs_op("fs/watch", json!({ "path": path }));
+    }
+    #[allow(dead_code)]
+    pub fn parity_fs_unwatch(&mut self, watch_id: String) {
+        self.parity_fs_op("fs/unwatch", json!({ "watchId": watch_id }));
+    }
+
+    #[allow(dead_code)]
+    pub fn parity_command_exec(&mut self, command: Vec<String>, cwd: Option<String>) {
+        if !self.ready || command.is_empty() {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::CommandExec),
+            "command/exec",
+            json!({ "command": command, "cwd": cwd }),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_command_write(&mut self, process_id: String, data_base64: String) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::CommandExec),
+            "command/exec/write",
+            json!({ "processId": process_id, "deltaBase64": data_base64 }),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_command_resize(&mut self, process_id: String, rows: u16, cols: u16) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::CommandExec),
+            "command/exec/resize",
+            json!({ "processId": process_id, "size": { "rows": rows, "cols": cols } }),
+        );
+    }
+    #[allow(dead_code)]
+    pub fn parity_command_terminate(&mut self, process_id: String) {
+        if !self.ready {
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::CommandExec),
+            "command/exec/terminate",
+            json!({ "processId": process_id }),
+        );
+    }
+
+    pub fn parity_set_cua_allowed_apps(&mut self, apps: Vec<String>) {
+        let mut clean = Vec::new();
+        for raw in apps {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !clean.iter().any(|x: &String| x.eq_ignore_ascii_case(trimmed)) {
+                clean.push(trimmed.to_owned());
+            }
+        }
+        self.parity.cua_allowed_apps = clean.clone();
+        self.prefs.cua_allowed_apps = clean;
+        self.save();
+        self.parity.last_status = Some("Computer-Use allowlist saved.".into());
+    }
+
     fn active_cwd_opt(&self) -> Option<String> {
         let cwd = &self.chat().info.cwd;
         (!cwd.is_empty()).then(|| cwd.clone())
@@ -707,6 +1053,58 @@ impl Session {
             ParityRequest::FeedbackSave => {
                 self.parity.last_status = Some("Diagnostic feedback bundle saved.".into());
             }
+            ParityRequest::FeedbackUpload => {
+                self.parity.last_status = Some("Diagnostic feedback uploaded.".into());
+            }
+            ParityRequest::McpToolCall(srv, tool) => {
+                let preview = truncate(&serde_json::to_string(r).unwrap_or_default(), 320);
+                self.parity.mcp_last_output = Some(format!("{srv}.{tool}: {preview}"));
+                self.parity.last_status = Some(format!("MCP {srv}.{tool} completed."));
+            }
+            ParityRequest::McpResourceRead(srv, uri) => {
+                let preview = truncate(&serde_json::to_string(r).unwrap_or_default(), 320);
+                self.parity.mcp_last_output = Some(format!("{srv} ({uri}): {preview}"));
+                self.parity.last_status = Some(format!("Read MCP resource {uri}."));
+            }
+            ParityRequest::ProviderCaps => {
+                let preview = truncate(&serde_json::to_string(r).unwrap_or_default(), 200);
+                self.parity.provider_caps_note = preview;
+            }
+            ParityRequest::ConfigBatchWrite(label) => {
+                self.parity.last_status = Some(format!("Config updated: {label}"));
+            }
+            ParityRequest::ExternalRecordHistory => {
+                self.parity.last_status = Some("Import history recorded.".into());
+            }
+            ParityRequest::PluginSkillRead => {
+                let preview = truncate(&serde_json::to_string(r).unwrap_or_default(), 240);
+                self.parity.last_status = Some(preview);
+            }
+            ParityRequest::ThreadLoadedList => {
+                self.parity.loaded_threads = list(r, "data")
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect();
+                self.parity.last_status = Some(format!("Loaded threads: {}", self.parity.loaded_threads.len()));
+            }
+            ParityRequest::ThreadItemsList | ParityRequest::ThreadShellCommand | ParityRequest::ThreadInjectItems => {
+                self.parity.last_status = Some(truncate(&serde_json::to_string(r).unwrap_or_default(), 220));
+            }
+            ParityRequest::ThreadAttachmentsList => {
+                self.parity.last_status = Some(truncate(&serde_json::to_string(r).unwrap_or_default(), 200));
+            }
+            ParityRequest::ThreadAttachmentMutate(action) => {
+                self.parity.last_status = Some(format!(
+                    "Attachment {action}: {}",
+                    truncate(&serde_json::to_string(r).unwrap_or_default(), 160)
+                ));
+            }
+            ParityRequest::FsOp(method) => {
+                self.parity.last_status = Some(format!("{method}: {}", truncate(&serde_json::to_string(r).unwrap_or_default(), 180)));
+            }
+            ParityRequest::CommandExec => {
+                self.parity.last_status = Some(truncate(&serde_json::to_string(r).unwrap_or_default(), 220));
+            }
         }
     }
 
@@ -775,6 +1173,67 @@ impl Session {
                 } else {
                     "Importing external agent configs…".into()
                 });
+                true
+            }
+            "mcpServer/event/stream/notification" => {
+                let sub = s(p, "subscriptionId");
+                self.parity.last_status = Some(format!("MCP event ({sub})"));
+                true
+            }
+            "modelProvider/authRecoveryStarted" | "modelProvider/authRecoveryCompleted" => {
+                let provider = s(p, "provider");
+                let msg = s(p, "message");
+                let label = if method.ends_with("Started") { "recovering" } else { "recovered" };
+                self.parity.last_status = Some(if msg.is_empty() {
+                    format!("Provider {provider} auth {label}")
+                } else {
+                    format!("Provider {provider}: {msg}")
+                });
+                true
+            }
+            "command/exec/outputDelta" | "process/outputDelta" | "process/exited" => {
+                if method == "process/exited" {
+                    self.parity.last_status = Some(format!("Process exited: {}", s(p, "processId")));
+                }
+                true
+            }
+            "fs/changed" | "thread/attachment/updated" => true,
+            "thread/environment/connected" | "thread/environment/disconnected" => {
+                let state = if method.ends_with("connected") { "connected" } else { "disconnected" };
+                self.parity.last_status = Some(format!("Environment {state}"));
+                true
+            }
+            "fuzzyFileSearch/sessionUpdated" | "fuzzyFileSearch/sessionCompleted" => true,
+            "thread/sample/textDelta" | "thread/search/partial" | "turn/moderationMetadata" => true,
+            "thread/realtime/started" => {
+                self.parity.realtime_active = true;
+                self.parity.last_status = Some(format!("Realtime session started ({})", s(p, "realtimeSessionId")));
+                true
+            }
+            "thread/realtime/transcript/delta" | "thread/realtime/item/transcript/delta" => {
+                let delta = s(p, "delta");
+                if !delta.is_empty() {
+                    self.parity.realtime_transcript.push(one_line(delta, 160));
+                    if self.parity.realtime_transcript.len() > 60 {
+                        let extra = self.parity.realtime_transcript.len() - 60;
+                        self.parity.realtime_transcript.drain(..extra);
+                    }
+                }
+                true
+            }
+            "thread/realtime/transcript/done"
+            | "thread/realtime/itemAdded"
+            | "thread/realtime/item/started"
+            | "thread/realtime/item/completed"
+            | "thread/realtime/outputAudio/delta"
+            | "thread/realtime/sdp" => true,
+            "thread/realtime/error" => {
+                self.parity.last_status = Some(format!("Realtime error: {}", s(p, "message")));
+                true
+            }
+            "thread/realtime/closed" => {
+                self.parity.realtime_active = false;
+                self.parity.last_status = Some(format!("Realtime closed: {}", s(p, "reason")));
                 true
             }
             _ => false,
@@ -915,6 +1374,37 @@ impl Session {
                     self.chat_mut().draft.text = draft;
                 }
                 Some(json!({"ok": true, "active": self.active}).to_string())
+            }
+            "browser_list_tabs" => {
+                let tabs: Vec<Value> = self
+                    .parity
+                    .open_browser_tabs
+                    .iter()
+                    .map(|(idx, title, url)| json!({"index": idx, "title": title, "url": url}))
+                    .collect();
+                Some(serde_json::to_string(&tabs).unwrap_or_default())
+            }
+            "browser_open_url" | "browser_navigate" => {
+                let url = s(args, "url");
+                if crate::browser::allowed(url) {
+                    let act = if tool == "browser_open_url" {
+                        BrowserAction::OpenUrl(url.to_owned())
+                    } else {
+                        BrowserAction::Navigate(url.to_owned())
+                    };
+                    self.parity.pending_browser_actions.push(act);
+                    Some(json!({"ok": true, "url": url}).to_string())
+                } else {
+                    Some(json!({"ok": false, "error": "Only HTTP/HTTPS URLs are allowed"}).to_string())
+                }
+            }
+            "browser_select_tab" => {
+                let idx = args["index"].as_u64().unwrap_or(0) as usize;
+                self.parity.pending_browser_actions.push(BrowserAction::SelectTab(idx));
+                Some(json!({"ok": true, "index": idx}).to_string())
+            }
+            "list_cua_allowed_apps" => {
+                Some(serde_json::to_string(&self.parity.cua_allowed_apps).unwrap_or_default())
             }
             _ => None,
         };
@@ -1126,5 +1616,55 @@ mod tests {
     fn settings_json_defaults_extra_skill_roots() {
         let parsed: crate::model::Settings = serde_json::from_str(r#"{"ui_language":"ru"}"#).unwrap();
         assert!(parsed.extra_skill_roots.is_empty());
+        assert!(!parsed.allow_local_repl_in_daily);
+        assert!(parsed.cua_allowed_apps.is_empty());
+    }
+
+    #[test]
+    fn browser_bridge_queues_http_urls_and_rejects_unsafe_schemes() {
+        let (client, _rx) = crate::transport::Client::test_channel();
+        let mut session = crate::session::Session::with_client(client, Settings::default());
+        assert!(session.handle_dynamic_tool_call(
+            json!(1),
+            &json!({"tool": "browser_open_url", "arguments": {"url": "https://example.com"}})
+        ));
+        assert!(session.handle_dynamic_tool_call(
+            json!(2),
+            &json!({"tool": "browser_navigate", "arguments": {"url": "file:///C:/Windows/win.ini"}})
+        ));
+        assert_eq!(session.parity.pending_browser_actions.len(), 1);
+        assert_eq!(
+            session.parity.pending_browser_actions[0],
+            BrowserAction::OpenUrl("https://example.com".into())
+        );
+    }
+
+    #[test]
+    fn handles_realtime_auth_recovery_and_mcp_event_notifications() {
+        let (client, _rx) = crate::transport::Client::test_channel();
+        let mut session = crate::session::Session::with_client(client, Settings::default());
+        assert!(session.handle_parity_notification(
+            "modelProvider/authRecoveryStarted",
+            &json!({"provider": "openai", "message": "refreshing"})
+        ));
+        assert!(session.handle_parity_notification(
+            "mcpServer/event/stream/notification",
+            &json!({"subscriptionId": "sub-1"})
+        ));
+        assert!(session.handle_parity_notification(
+            "thread/realtime/started",
+            &json!({"realtimeSessionId": "rt-42"})
+        ));
+        assert!(session.parity.realtime_active);
+        assert!(session.handle_parity_notification(
+            "thread/realtime/transcript/delta",
+            &json!({"delta": "hello"})
+        ));
+        assert_eq!(session.parity.realtime_transcript, vec!["hello"]);
+        assert!(session.handle_parity_notification(
+            "thread/realtime/closed",
+            &json!({"reason": "done"})
+        ));
+        assert!(!session.parity.realtime_active);
     }
 }

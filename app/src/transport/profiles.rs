@@ -164,10 +164,18 @@ fn detect_provider_target(
 }
 
 impl LaunchConfig {
+    #[allow(dead_code)]
     pub fn load(profile: Profile) -> Result<Self> {
-        Self::load_at(profile, &codex_home())
+        Self::load_at_with_opts(profile, &codex_home(), false)
     }
+    pub fn load_with_opts(profile: Profile, allow_local_repl: bool) -> Result<Self> {
+        Self::load_at_with_opts(profile, &codex_home(), allow_local_repl)
+    }
+    #[allow(dead_code)]
     pub fn load_at(profile: Profile, home: &Path) -> Result<Self> {
+        Self::load_at_with_opts(profile, home, false)
+    }
+    pub fn load_at_with_opts(profile: Profile, home: &Path, allow_local_repl: bool) -> Result<Self> {
         let read = |name: &str| {
             fs::read_to_string(home.join(name))
                 .with_context(|| format!("Cannot read profile configuration {name}"))
@@ -190,12 +198,24 @@ impl LaunchConfig {
         } else {
             String::new()
         };
-        let mut result = Self::from_texts(profile, &base, &daily, &broke)?;
+        let mut result =
+            Self::from_texts_with_opts(profile, &base, &daily, &broke, allow_local_repl)?;
         result.home = home.to_path_buf();
         Ok(result)
     }
 
+    #[allow(dead_code)]
     pub fn from_texts(profile: Profile, base: &str, daily: &str, broke: &str) -> Result<Self> {
+        Self::from_texts_with_opts(profile, base, daily, broke, false)
+    }
+
+    pub fn from_texts_with_opts(
+        profile: Profile,
+        base: &str,
+        daily: &str,
+        broke: &str,
+        allow_local_repl: bool,
+    ) -> Result<Self> {
         let parse = |s: &str| {
             s.trim_start_matches('\u{feff}')
                 .parse::<toml::Table>()
@@ -223,6 +243,10 @@ impl LaunchConfig {
                 names.insert("context-mode".into());
             } else {
                 names.remove("context-mode");
+                if allow_local_repl {
+                    names.remove("cua_repl");
+                    names.remove("node_repl");
+                }
             }
             let mut disabled = Vec::new();
             for name in names {
@@ -371,6 +395,16 @@ mod tests {
     #[test]
     fn missing_disabled_transport_is_error() {
         assert!(LaunchConfig::from_texts(Profile::Broke, "model='x'", "", "").is_err());
+    }
+    #[test]
+    fn allow_local_repl_keeps_cua_and_node_repl_enabled_in_daily() {
+        let base = "model='x'\n[mcp_servers.autocad]\ncommand='cad.exe'\n[mcp_servers.smeta-online]\ncommand='smeta.exe'\n[mcp_servers.cua_repl]\ncommand='node.exe'\n[mcp_servers.node_repl]\ncommand='node.exe'\n";
+        let cfg = LaunchConfig::from_texts_with_opts(Profile::Daily, base, "", "", true).unwrap();
+        let joined = cfg.overrides.join("\n");
+        assert!(joined.contains("mcp_servers.autocad.enabled=false"));
+        assert!(joined.contains("mcp_servers.smeta-online.enabled=false"));
+        assert!(!joined.contains("mcp_servers.cua_repl.enabled=false"));
+        assert!(!joined.contains("mcp_servers.node_repl.enabled=false"));
     }
     #[test]
     fn detects_universal_active_provider_and_respects_overlay() {

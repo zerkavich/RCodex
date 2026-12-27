@@ -43,6 +43,7 @@ pub enum WebEvent {
     Title(u64, String),
     Location(u64, String, bool),
     New(String),
+    PreviewUrl(String),
     Popup(u64, String),
     Failed(u64, String),
     Audio(u64, bool, bool),

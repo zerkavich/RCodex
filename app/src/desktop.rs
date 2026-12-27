@@ -1116,6 +1116,7 @@ impl Desktop {
                         if this.timestamp % 1800 == 0 {
                             this.tick_automations(cx);
                         }
+                        this.drain_browser_actions(window, cx);
                         let chat = this.session.chat();
                         if (at_end || count == 0)
                             && chat.auto_scroll
@@ -1517,6 +1518,9 @@ impl Desktop {
                                 } else if browser::allowed(&url) {
                                     cx.open_url(&url)
                                 }
+                            }
+                            WebEvent::PreviewUrl(url) => {
+                                this.open_preview_url(&url, w, cx)
                             }
                             WebEvent::Popup(id, url) => {
                                 if this

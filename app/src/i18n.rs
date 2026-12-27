@@ -1829,6 +1829,51 @@ const TEXT: &[(&str, &str)] = &[
     ("предпросмотр", "preview"),
     ("Пустой файл", "Empty file"),
     ("Перетащите файлы или изображения", "Drop files or images"),
+    ("Прайсинг моделей HUD", "HUD model pricing"),
+    ("Официальные цены", "Official rates"),
+    ("Пользовательские цены", "Custom rates"),
+    ("Сколько сэкономил", "Estimated savings"),
+    ("Сегодня:", "Today:"),
+    ("Сессия:", "Session:"),
+    ("Запись в кэш", "Cache write"),
+    ("Модель", "Model"),
+    ("Ввод $", "Input $"),
+    ("Выход $", "Output $"),
+    ("Чтение кэша $", "Cache read $"),
+    ("Запись в кэш $", "Cache write $"),
+    ("Шаблон артефакта:", "Artifact template:"),
+    ("Подготовка предпросмотра Office…", "Preparing Office preview…"),
+    ("Загрузить", "Upload"),
+    ("Вызов инструмента / чтение ресурса MCP", "Call MCP tool / read resource"),
+    ("Вызвать", "Call"),
+    ("Ресурс", "Resource"),
+    ("Последний ответ MCP", "Last MCP output"),
+    ("Возможности провайдера", "Provider capabilities"),
+    ("Профиль Daily и Computer Use", "Daily profile & Computer Use"),
+    ("Разрешить cua_repl / node_repl в Daily", "Allow cua_repl / node_repl in Daily"),
+    (
+        "Применяется после переподключения профиля.",
+        "Takes effect after reconnecting the profile.",
+    ),
+    (
+        "cua_repl и node_repl разрешены в Daily (перезапустите профиль)",
+        "cua_repl and node_repl allowed in Daily (reconnect profile)",
+    ),
+    (
+        "cua_repl и node_repl отключены в Daily (перезапустите профиль)",
+        "cua_repl and node_repl disabled in Daily (reconnect profile)",
+    ),
+    (
+        "Нет разрешённых приложений Computer Use",
+        "No allowed Computer Use apps",
+    ),
+    (
+        "Добавьте имя окна или процесса для автодопуска.",
+        "Add a window or process name to allow.",
+    ),
+    ("Разрешено для Computer Use", "Allowed for Computer Use"),
+    ("Активно", "Active"),
+    ("Завершено", "Ended"),
 ];
 
 #[cfg(test)]
@@ -1846,6 +1891,9 @@ mod tests {
         assert_eq!(UiLanguage::En.text("Маркетплейсы"), "Marketplaces");
         assert_eq!(UiLanguage::En.text("Дополнительные папки навыков"), "Extra skill roots");
         assert_eq!(UiLanguage::En.text("Откатить до этого хода"), "Revert to this turn");
+        assert_eq!(UiLanguage::En.text("Прайсинг моделей HUD"), "HUD model pricing");
+        assert_eq!(UiLanguage::En.text("Шаблон артефакта:"), "Artifact template:");
+        assert_eq!(UiLanguage::En.text("Вызов инструмента / чтение ресурса MCP"), "Call MCP tool / read resource");
         assert_eq!(UiLanguage::Ru.text("Daily"), "Daily");
         assert_eq!(
             UiLanguage::En.diagnostic("Показаны последние журналы · 4096"),

@@ -35,7 +35,18 @@ pub use proxy::proxy_json;
 pub use remote::RemoteTarget;
 use routing::Hub;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 static REMOTE_TARGET: Mutex<Option<String>> = Mutex::new(None);
+static ALLOW_LOCAL_REPL_DAILY: AtomicBool = AtomicBool::new(false);
+
+pub fn set_allow_local_repl_in_daily(allow: bool) {
+    ALLOW_LOCAL_REPL_DAILY.store(allow, Ordering::Relaxed);
+}
+
+pub fn allow_local_repl_in_daily() -> bool {
+    ALLOW_LOCAL_REPL_DAILY.load(Ordering::Relaxed)
+}
 
 pub fn set_remote_target(spec: String) {
     if let Ok(mut g) = REMOTE_TARGET.lock() {
@@ -287,7 +298,7 @@ fn run(
         (remote_cmd, None)
     } else {
         let exe = find_codex()?;
-        let config = profiles::LaunchConfig::load(profile)?;
+        let config = profiles::LaunchConfig::load_with_opts(profile, allow_local_repl_in_daily())?;
         let proxy = config
             .provider_target
             .as_ref()

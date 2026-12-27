@@ -1696,21 +1696,54 @@ impl Desktop {
                     z,
                     self.prefs().light,
                 )
-                .code_block_actions(move |block, _, _| {
-                    let text = block.code();
-                    row()
-                        .id(("copy-code", id_ix))
-                        .cursor_pointer()
-                        .size(px(26.))
-                        .rounded_md()
-                        .justify_center()
-                        .hover(move |s| s.bg(rgb(c.badge)))
-                        .child(icon("copy", 14., c.subtle))
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            clipboard(text.to_string(), cx)
-                        })
-                        .tooltip(|w, cx| Tooltip::new(tr("Copy code")).build(w, cx))
+                .code_block_actions({
+                    let tx_vis = tx.clone();
+                    move |block, _, _| {
+                        let text = block.code();
+                        let lang = block
+                            .lang()
+                            .map(|l| l.trim().to_ascii_lowercase())
+                            .unwrap_or_default();
+                        let is_visual = matches!(lang.as_str(), "html" | "htm" | "svg")
+                            || text.trim_start().starts_with("<svg");
+                        let text_vis = text.clone();
+                        let tx_btn = tx_vis.clone();
+                        row()
+                            .gap(px(2.))
+                            .when(is_visual, |r| {
+                                r.child(
+                                    row()
+                                        .id(("preview-code", id_ix))
+                                        .cursor_pointer()
+                                        .size(px(26.))
+                                        .rounded_md()
+                                        .justify_center()
+                                        .hover(move |s| s.bg(rgb(c.badge)))
+                                        .child(icon("eye", 14., c.subtle))
+                                        .on_click(move |_, _, _| {
+                                            if let Ok(url) = crate::workspace::artifact_preview::register_visual_snippet(&lang, &text_vis) {
+                                                let _ = tx_btn.try_send(WebEvent::PreviewUrl(url));
+                                            }
+                                        })
+                                        .tooltip(|w, cx| Tooltip::new(tr("Превью в WebView2")).build(w, cx)),
+                                )
+                            })
+                            .child(
+                                row()
+                                    .id(("copy-code", id_ix))
+                                    .cursor_pointer()
+                                    .size(px(26.))
+                                    .rounded_md()
+                                    .justify_center()
+                                    .hover(move |s| s.bg(rgb(c.badge)))
+                                    .child(icon("copy", 14., c.subtle))
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        clipboard(text.to_string(), cx)
+                                    })
+                                    .tooltip(|w, cx| Tooltip::new(tr("Copy code")).build(w, cx)),
+                            )
+                    }
                 })
                 .when(!self.motion.reduced, |v| {
                     v.motion(

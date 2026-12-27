@@ -934,11 +934,19 @@ impl Desktop {
                     .and_then(|e| e.to_str())
                     .unwrap_or("")
                     .to_ascii_lowercase();
-                if matches!(ext_lower.as_str(), "pdf" | "html" | "htm") {
+                if matches!(
+                    ext_lower.as_str(),
+                    "pdf" | "html" | "htm" | "svg" | "docx" | "xlsx" | "pptx"
+                ) {
                     let preview_path = p_open.clone();
+                    let is_office = matches!(ext_lower.as_str(), "docx" | "xlsx" | "pptx");
                     bar = bar.child(
                         tile("file-preview-web", cx, move |t, w, cx| {
-                            t.preview_local_file_in_browser(&preview_path, w, cx)
+                            if is_office {
+                                t.preview_office_file_in_browser(preview_path.clone(), w, cx)
+                            } else {
+                                t.preview_local_file_in_browser(&preview_path, w, cx)
+                            }
                         })
                         .h(px(27.))
                         .flex_shrink_0()

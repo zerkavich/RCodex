@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 pub(super) struct ParityUi {
     pub mcp_name: Entity<InputState>,
     pub mcp_target: Entity<InputState>,
+    pub mcp_tool: Entity<InputState>,
+    pub mcp_args: Entity<InputState>,
+    pub cua_app: Entity<InputState>,
     pub marketplace_src: Entity<InputState>,
     pub skill_root: Entity<InputState>,
     pub provider_id: Entity<InputState>,
@@ -36,6 +39,9 @@ impl ParityUi {
         Self {
             mcp_name: cx.new(|c| InputState::new(w, c).placeholder("server-name")),
             mcp_target: cx.new(|c| InputState::new(w, c).placeholder("command args… OR https://…")),
+            mcp_tool: cx.new(|c| InputState::new(w, c).placeholder("tool_name OR resource://uri")),
+            mcp_args: cx.new(|c| InputState::new(w, c).placeholder(r#"{"key":"value"}"#)),
+            cua_app: cx.new(|c| InputState::new(w, c).placeholder("Excel, Notepad, Chrome…")),
             marketplace_src: cx.new(|c| InputState::new(w, c).placeholder("owner/repo or local path")),
             skill_root: cx.new(|c| InputState::new(w, c).placeholder(r"D:\my-skills")),
             provider_id: cx.new(|c| InputState::new(w, c).placeholder("provider_id")),
@@ -234,16 +240,7 @@ impl Desktop {
         }
     }
 
-    pub(super) fn preview_local_file_in_browser(
-        &mut self,
-        path: &Path,
-        w: &mut Win,
-        cx: &mut Cx,
-    ) {
-        let Ok(file_url) = url::Url::from_file_path(path) else {
-            self.session.banner = Some("Cannot convert file path to URL.".into());
-            return;
-        };
+    pub(super) fn open_preview_url(&mut self, url: &str, w: &mut Win, cx: &mut Cx) {
         if self.modal.is_some() {
             self.dismiss(w, cx);
         }
@@ -254,11 +251,86 @@ impl Desktop {
         if self.browser.current().is_none_or(|t| !t.url.is_empty()) {
             self.browser.add();
         }
-        self.browser.navigate(file_url.as_str());
+        self.browser.navigate(url);
         self.sync_workspace_tabs();
         self.reveal_tab(w, cx);
         w.focus(&self.focus, cx);
         self.sync_url(w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn preview_local_file_in_browser(
+        &mut self,
+        path: &Path,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        match crate::workspace::artifact_preview::register_file(path) {
+            Ok(url) => self.open_preview_url(&url, w, cx),
+            Err(e) => self.session.banner = Some(format!("Cannot preview file: {e}")),
+        }
+    }
+
+    pub(super) fn preview_office_file_in_browser(
+        &mut self,
+        path: PathBuf,
+        w: &mut Win,
+        cx: &mut Cx,
+    ) {
+        self.notify_success(tr("Подготовка предпросмотра Office…"), cx);
+        let work = cx
+            .background_executor()
+            .spawn(async move { crate::workspace::artifact_preview::register_office_preview(&path) });
+        cx.spawn_in(w, async move |weak, ctx| {
+            let res = work.await;
+            let _ = weak.update_in(ctx, |t, w, cx| {
+                match res {
+                    Ok(url) => t.open_preview_url(&url, w, cx),
+                    Err(e) => t.session.banner = Some(e.to_string()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn drain_browser_actions(&mut self, w: &mut Win, cx: &mut Cx) {
+        self.session.parity.open_browser_tabs = self
+            .browser
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (i, t.label(), t.url.clone()))
+            .collect();
+        if self.session.parity.pending_browser_actions.is_empty() {
+            return;
+        }
+        let actions: Vec<_> = self.session.parity.pending_browser_actions.drain(..).collect();
+        for act in actions {
+            match act {
+                crate::session::parity::BrowserAction::OpenUrl(url) => {
+                    self.open_preview_url(&url, w, cx);
+                }
+                crate::session::parity::BrowserAction::Navigate(url) => {
+                    self.prefer_full_view(Panel::Browser);
+                    self.panel = Some(Panel::Browser);
+                    if self.browser.tabs.is_empty() {
+                        self.browser.add();
+                    }
+                    self.browser.navigate(&url);
+                    self.sync_url(w, cx);
+                }
+                crate::session::parity::BrowserAction::SelectTab(idx) => {
+                    if idx < self.browser.tabs.len() {
+                        self.prefer_full_view(Panel::Browser);
+                        self.panel = Some(Panel::Browser);
+                        self.browser.select(idx);
+                        self.sync_workspace_tabs();
+                        self.sync_url(w, cx);
+                    }
+                }
+            }
+        }
         cx.notify();
     }
 
@@ -437,7 +509,24 @@ impl Desktop {
                 c,
                 cx,
                 Self::export_diagnostics,
-            )),
+            ))
+            .child(
+                pill(
+                    "upload-feedback",
+                    tr("Загрузить"),
+                    false,
+                    c,
+                    cx,
+                    |t, _, cx| {
+                        t.session.parity_upload_feedback(
+                            "rcodex-feedback".into(),
+                            "Uploaded from RCodex Settings".into(),
+                        );
+                        cx.notify();
+                    },
+                )
+                .ml(px(6.)),
+            ),
         );
         out
     }
@@ -820,6 +909,40 @@ impl Desktop {
                     ),
             );
         }
+        out = out.child(category(tr("Вызов инструмента / чтение ресурса MCP"), c));
+        out = out.child(
+            row()
+                .w_full()
+                .flex_shrink_0()
+                .gap(px(8.))
+                .pt(px(6.))
+                .child(input_box(&self.parity_ui.mcp_name, "Server name", c))
+                .child(pill("mcp-call-tool", tr("Вызвать"), true, c, cx, |t, _, cx| {
+                    let srv = t.parity_ui.mcp_name.read(cx).value().trim().to_owned();
+                    let tool = t.parity_ui.mcp_tool.read(cx).value().trim().to_owned();
+                    let args = t.parity_ui.mcp_args.read(cx).value().trim().to_owned();
+                    t.session.parity_call_mcp_tool(srv, tool, args);
+                    cx.notify();
+                }))
+                .child(pill("mcp-read-res", tr("Ресурс"), false, c, cx, |t, _, cx| {
+                    let srv = t.parity_ui.mcp_name.read(cx).value().trim().to_owned();
+                    let uri = t.parity_ui.mcp_tool.read(cx).value().trim().to_owned();
+                    t.session.parity_read_mcp_resource(srv, uri);
+                    cx.notify();
+                })),
+        );
+        out = out.child(
+            row()
+                .w_full()
+                .flex_shrink_0()
+                .gap(px(8.))
+                .pb(px(6.))
+                .child(input_box(&self.parity_ui.mcp_tool, "Tool or URI", c))
+                .child(input_box(&self.parity_ui.mcp_args, "JSON args", c)),
+        );
+        if let Some(output) = &self.session.parity.mcp_last_output {
+            out = out.child(record(tr("Последний ответ MCP"), output.clone(), c));
+        }
         out
     }
 
@@ -966,9 +1089,17 @@ impl Desktop {
                 }))
                 .child(pill("prov-reload", tr("Обновить"), false, c, cx, |t, _, cx| {
                     t.session.parity_load_providers();
+                    t.session.parity_read_provider_caps();
                     cx.notify();
                 })),
         );
+        if !self.session.parity.provider_caps_note.is_empty() {
+            out = out.child(record(
+                tr("Возможности провайдера"),
+                self.session.parity.provider_caps_note.clone(),
+                c,
+            ));
+        }
         out = out.child(
             row()
                 .w_full()
@@ -1030,6 +1161,109 @@ impl Desktop {
                     )),
                 );
             }
+        }
+
+        // Daily REPL toggle & Computer-Use per-app allowlist
+        out = out.child(category(tr("Профиль Daily и Computer Use"), c));
+        let repl_on = self.prefs().allow_local_repl_in_daily;
+        out = out.child(
+            record(
+                tr("Разрешить cua_repl / node_repl в Daily"),
+                tr("Применяется после переподключения профиля."),
+                c,
+            )
+            .child(pill(
+                "daily-repl-toggle",
+                if repl_on { tr("Вкл") } else { tr("Выкл") },
+                repl_on,
+                c,
+                cx,
+                |t, _, cx| {
+                    let next = !t.prefs().allow_local_repl_in_daily;
+                    t.session.prefs.allow_local_repl_in_daily = next;
+                    transport::set_allow_local_repl_in_daily(next);
+                    t.session.save();
+                    t.notify_success(
+                        if next {
+                            tr("cua_repl и node_repl разрешены в Daily (перезапустите профиль)")
+                        } else {
+                            tr("cua_repl и node_repl отключены в Daily (перезапустите профиль)")
+                        },
+                        cx,
+                    );
+                    cx.notify();
+                },
+            )),
+        );
+        out = out.child(
+            row()
+                .w_full()
+                .flex_shrink_0()
+                .gap(px(8.))
+                .py(px(6.))
+                .child(input_box(&self.parity_ui.cua_app, "App name", c))
+                .child(pill("cua-app-add", tr("Добавить"), true, c, cx, |t, w, cx| {
+                    let name = t.parity_ui.cua_app.read(cx).value().trim().to_owned();
+                    if !name.is_empty() {
+                        let mut apps = t.session.parity.cua_allowed_apps.clone();
+                        apps.push(name);
+                        t.session.parity_set_cua_allowed_apps(apps);
+                        t.parity_ui.cua_app.update(cx, |s, c| s.set_value("", w, c));
+                        cx.notify();
+                    }
+                })),
+        );
+        if self.session.parity.cua_allowed_apps.is_empty() {
+            out = out.child(record(
+                tr("Нет разрешённых приложений Computer Use"),
+                tr("Добавьте имя окна или процесса для автодопуска."),
+                c,
+            ));
+        } else {
+            for (i, app) in self.session.parity.cua_allowed_apps.iter().enumerate() {
+                let target = app.clone();
+                out = out.child(
+                    record(app.clone(), tr("Разрешено для Computer Use"), c).child(pill_id(
+                        ("cua-app-del", i),
+                        tr("Удалить"),
+                        false,
+                        c,
+                        cx,
+                        move |t, _, cx| {
+                            let apps: Vec<String> = t
+                                .session
+                                .parity
+                                .cua_allowed_apps
+                                .iter()
+                                .filter(|a| !a.eq_ignore_ascii_case(&target))
+                                .cloned()
+                                .collect();
+                            t.session.parity_set_cua_allowed_apps(apps);
+                            cx.notify();
+                        },
+                    )),
+                );
+            }
+        }
+        if self.session.parity.realtime_active || !self.session.parity.realtime_transcript.is_empty() {
+            out = out.child(category("Realtime", c));
+            out = out.child(record(
+                if self.session.parity.realtime_active {
+                    tr("Активно")
+                } else {
+                    tr("Завершено")
+                },
+                self.session
+                    .parity
+                    .realtime_transcript
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+                c,
+            ));
         }
 
         // Hooks
