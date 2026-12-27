@@ -1653,11 +1653,13 @@ impl Desktop {
             }
             Page::Mcp | Page::Plugins | Page::Skills => {
                 content = content.child(self.integrations_view(c, cx));
-                content = content.child(match page {
-                    Page::Plugins => self.parity_plugins_section(c, cx),
-                    Page::Mcp => self.parity_mcp_section(c, cx),
-                    _ => self.parity_skills_section(c, cx),
-                });
+                if self.inspector.selection.is_none() {
+                    content = content.child(match page {
+                        Page::Plugins => self.parity_plugins_section(c, cx),
+                        Page::Mcp => self.parity_mcp_section(c, cx),
+                        _ => self.parity_skills_section(c, cx),
+                    });
+                }
             }
             Page::Connections => {
                 content = content.child(self.parity_connections_page(c, cx));

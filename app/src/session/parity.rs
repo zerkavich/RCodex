@@ -25,6 +25,7 @@ pub(super) enum ParityRequest {
     ExperimentalToggle(String, bool),
     PermissionProfiles,
     SkillsExtraRoots,
+    SkillsExtraRootsSync,
     SandboxReadiness,
     SandboxSetup,
     HooksList,
@@ -36,7 +37,10 @@ pub(super) enum ParityRequest {
 
 #[derive(Clone, Debug, Default)]
 pub struct ParityState {
+    pub marketplaces: Vec<MarketplaceEntry>,
+    pub marketplace_errors: Vec<String>,
     pub catalog_plugins: Vec<CatalogPlugin>,
+    pub plugins_loaded: bool,
     pub apps: Vec<AppEntry>,
     pub providers: Vec<ProviderEntry>,
     pub features: Vec<FeatureEntry>,
@@ -54,14 +58,24 @@ pub struct ParityState {
     pub loading: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MarketplaceEntry {
+    pub name: String,
+    pub display_name: String,
+    pub path: String,
+    pub plugin_count: usize,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CatalogPlugin {
     pub id: String,
     pub name: String,
+    pub display_name: String,
     pub marketplace: String,
     pub marketplace_path: String,
     pub description: String,
     pub installed: bool,
+    pub enabled: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -112,7 +126,9 @@ impl Session {
         self.parity.loading = true;
         let cwd = self.active_cwd_opt();
         let mut params = json!({"forceRefetch": force});
-        if let Some(c) = cwd {
+        if let Some(c) = cwd
+            && Path::new(&c).is_absolute()
+        {
             params["cwds"] = json!([c]);
         }
         self.ask(Request::Parity(ParityRequest::PluginList), "plugin/list", params);
@@ -293,15 +309,54 @@ impl Session {
         );
     }
 
-    pub fn parity_set_extra_skill_roots(&mut self, roots: Vec<String>) {
-        if !self.ready {
+    pub(super) fn sync_extra_skill_roots_silent(&mut self) {
+        if !self.ready || self.prefs.extra_skill_roots.is_empty() {
+            return;
+        }
+        let roots: Vec<String> = self
+            .prefs
+            .extra_skill_roots
+            .iter()
+            .filter(|r| Path::new(r.as_str()).is_absolute())
+            .cloned()
+            .collect();
+        if roots.is_empty() {
             return;
         }
         self.parity.extra_skill_roots = roots.clone();
         self.ask(
-            Request::Parity(ParityRequest::SkillsExtraRoots),
+            Request::Parity(ParityRequest::SkillsExtraRootsSync),
             "skills/extraRoots/set",
             json!({"extraRoots": roots}),
+        );
+    }
+
+    pub fn parity_set_extra_skill_roots(&mut self, roots: Vec<String>) {
+        let mut clean = Vec::new();
+        for raw in roots {
+            let trimmed = raw.trim().trim_matches('"').trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !Path::new(trimmed).is_absolute() {
+                self.parity.last_status = Some(format!("Укажите абсолютный путь: {trimmed}"));
+                return;
+            }
+            if !clean.iter().any(|x: &String| x.eq_ignore_ascii_case(trimmed)) {
+                clean.push(trimmed.to_owned());
+            }
+        }
+        self.parity.extra_skill_roots = clean.clone();
+        self.prefs.extra_skill_roots = clean.clone();
+        self.save();
+        if !self.ready {
+            self.parity.last_status = Some("Сохранено локально (применится при подключении).".into());
+            return;
+        }
+        self.ask(
+            Request::Parity(ParityRequest::SkillsExtraRoots),
+            "skills/extraRoots/set",
+            json!({"extraRoots": clean}),
         );
     }
 
@@ -463,6 +518,9 @@ impl Session {
 
     pub(super) fn parity_error(&mut self, op: ParityRequest, err: String) {
         self.parity.loading = false;
+        if matches!(op, ParityRequest::PluginList) {
+            self.parity.plugins_loaded = true;
+        }
         if matches!(op, ParityRequest::SandboxSetup) {
             self.parity.sandbox_busy = false;
         }
@@ -474,34 +532,11 @@ impl Session {
         self.parity.loading = false;
         match op {
             ParityRequest::PluginList => {
-                let mut out = Vec::new();
-                for mp in list(r, "marketplaces") {
-                    let mp_name = s(mp, "name");
-                    let mp_path = s(mp, "path");
-                    for p in list(mp, "plugins") {
-                        out.push(CatalogPlugin {
-                            id: s(p, "id").to_owned(),
-                            name: s(p, "name").to_owned(),
-                            marketplace: mp_name.to_owned(),
-                            marketplace_path: mp_path.to_owned(),
-                            description: one_line(s(p, "description"), 160),
-                            installed: p["installed"] == true,
-                        });
-                    }
-                }
-                if out.is_empty() {
-                    for p in list(r, "data") {
-                        out.push(CatalogPlugin {
-                            id: s(p, "id").to_owned(),
-                            name: s(p, "name").to_owned(),
-                            marketplace: s(p, "marketplaceName").to_owned(),
-                            marketplace_path: s(p, "marketplacePath").to_owned(),
-                            description: one_line(s(p, "description"), 160),
-                            installed: p["installed"] == true,
-                        });
-                    }
-                }
-                self.parity.catalog_plugins = out;
+                let (marketplaces, plugins, errors) = parse_plugin_list(r);
+                self.parity.marketplaces = marketplaces;
+                self.parity.catalog_plugins = plugins;
+                self.parity.marketplace_errors = errors;
+                self.parity.plugins_loaded = true;
             }
             ParityRequest::PluginInstall(name) => {
                 self.parity.last_status = Some(format!("Plugin installed: {name}"));
@@ -536,7 +571,10 @@ impl Session {
                         id: s(a, "id").to_owned(),
                         name: s(a, "name").to_owned(),
                         description: one_line(s(a, "description"), 140),
-                        installed: a["isInstalled"] == true || a["installed"] == true,
+                        installed: a["isInstalled"] == true
+                            || a["installed"] == true
+                            || a["isAccessible"] == true
+                            || a["isEnabled"] == true,
                     })
                     .collect();
             }
@@ -619,6 +657,9 @@ impl Session {
                 self.parity.last_status = Some("Extra skill roots updated.".into());
                 self.read_skills(true);
             }
+            ParityRequest::SkillsExtraRootsSync => {
+                self.read_skills(true);
+            }
             ParityRequest::SandboxReadiness => {
                 let status = s(r, "status");
                 let ready = r["ready"] == true
@@ -638,16 +679,7 @@ impl Session {
                 self.parity.last_status = Some("Windows Sandbox setup started.".into());
             }
             ParityRequest::HooksList => {
-                let mut hooks = Vec::new();
-                for entry in list(r, "hooks").iter().chain(list(r, "data")) {
-                    hooks.push(HookEntry {
-                        event: s(entry, "event").to_owned(),
-                        matcher: s(entry, "matcher").to_owned(),
-                        command: one_line(s(entry, "command"), 120),
-                        source: s(entry, "source").to_owned(),
-                    });
-                }
-                self.parity.hooks = hooks;
+                self.parity.hooks = parse_hooks_list(r);
             }
             ParityRequest::ExternalDetect => {
                 self.parity.import_items = list(r, "items")
@@ -708,7 +740,10 @@ impl Session {
                         id: s(a, "id").to_owned(),
                         name: s(a, "name").to_owned(),
                         description: one_line(s(a, "description"), 140),
-                        installed: a["isInstalled"] == true || a["installed"] == true,
+                        installed: a["isInstalled"] == true
+                            || a["installed"] == true
+                            || a["isAccessible"] == true
+                            || a["isEnabled"] == true,
                     })
                     .collect();
                 true
@@ -831,5 +866,201 @@ impl Session {
         } else {
             false
         }
+    }
+}
+
+pub(super) fn parse_plugin_list(r: &Value) -> (Vec<MarketplaceEntry>, Vec<CatalogPlugin>, Vec<String>) {
+    let mut marketplaces = Vec::new();
+    let mut out = Vec::new();
+    for mp in list(r, "marketplaces") {
+        let mp_name = s(mp, "name");
+        let mp_display = mp
+            .get("interface")
+            .map(|iface| s(iface, "displayName"))
+            .filter(|v| !v.is_empty())
+            .unwrap_or(mp_name);
+        let mp_path = s(mp, "path");
+        let plugins = list(mp, "plugins");
+        marketplaces.push(MarketplaceEntry {
+            name: mp_name.to_owned(),
+            display_name: mp_display.to_owned(),
+            path: mp_path.to_owned(),
+            plugin_count: plugins.len(),
+        });
+        for p in plugins {
+            let name = s(p, "name");
+            let iface = p.get("interface");
+            let display_name = iface
+                .map(|i| s(i, "displayName"))
+                .filter(|v| !v.is_empty())
+                .unwrap_or(name);
+            let desc_raw = iface
+                .map(|i| s(i, "shortDescription"))
+                .filter(|v| !v.is_empty())
+                .or_else(|| iface.map(|i| s(i, "longDescription")).filter(|v| !v.is_empty()))
+                .unwrap_or_else(|| s(p, "description"));
+            out.push(CatalogPlugin {
+                id: s(p, "id").to_owned(),
+                name: name.to_owned(),
+                display_name: display_name.to_owned(),
+                marketplace: mp_name.to_owned(),
+                marketplace_path: mp_path.to_owned(),
+                description: one_line(desc_raw, 160),
+                installed: p["installed"] == true,
+                enabled: p["enabled"] == true,
+            });
+        }
+    }
+    if marketplaces.is_empty() {
+        for p in list(r, "data") {
+            let name = s(p, "name");
+            out.push(CatalogPlugin {
+                id: s(p, "id").to_owned(),
+                name: name.to_owned(),
+                display_name: name.to_owned(),
+                marketplace: s(p, "marketplaceName").to_owned(),
+                marketplace_path: s(p, "marketplacePath").to_owned(),
+                description: one_line(s(p, "description"), 160),
+                installed: p["installed"] == true,
+                enabled: p["enabled"] == true,
+            });
+        }
+    }
+    let errors = list(r, "marketplaceLoadErrors")
+        .iter()
+        .filter_map(|e| {
+            let msg = s(e, "message").trim();
+            if msg.is_empty() {
+                return None;
+            }
+            let path = s(e, "marketplacePath").trim();
+            Some(if path.is_empty() {
+                msg.to_owned()
+            } else {
+                format!("{path}: {msg}")
+            })
+        })
+        .collect();
+    (marketplaces, out, errors)
+}
+
+pub(super) fn parse_hooks_list(r: &Value) -> Vec<HookEntry> {
+    let mut hooks = Vec::new();
+    let push_one = |out: &mut Vec<HookEntry>, entry: &Value| {
+        let event = {
+            let e = s(entry, "eventName");
+            if e.is_empty() { s(entry, "event") } else { e }
+        };
+        let command = {
+            let c = s(entry, "command");
+            if !c.is_empty() {
+                c
+            } else {
+                let st = s(entry, "statusMessage");
+                if !st.is_empty() { st } else { s(entry, "sourcePath") }
+            }
+        };
+        let source = {
+            let src = s(entry, "source");
+            if src.is_empty() { s(entry, "sourcePath") } else { src }
+        };
+        if !event.is_empty() || !command.is_empty() {
+            out.push(HookEntry {
+                event: event.to_owned(),
+                matcher: s(entry, "matcher").to_owned(),
+                command: one_line(command, 120),
+                source: source.to_owned(),
+            });
+        }
+    };
+    for entry in list(r, "hooks") {
+        push_one(&mut hooks, entry);
+    }
+    for entry in list(r, "data") {
+        if let Some(nested) = entry.get("hooks").and_then(Value::as_array) {
+            for h in nested {
+                push_one(&mut hooks, h);
+            }
+        } else {
+            push_one(&mut hooks, entry);
+        }
+    }
+    hooks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_plugin_list_marketplaces_interfaces_and_errors() {
+        let payload = json!({
+            "marketplaces": [
+                {
+                    "name": "empty-mp",
+                    "path": "D:\\mp\\empty",
+                    "interface": { "displayName": "Empty Marketplace" },
+                    "plugins": []
+                },
+                {
+                    "name": "openai-bundled",
+                    "path": "D:\\mp\\bundled",
+                    "plugins": [
+                        {
+                            "id": "browser@openai-bundled",
+                            "name": "browser",
+                            "installed": true,
+                            "enabled": false,
+                            "interface": {
+                                "displayName": "Browser Tool",
+                                "shortDescription": "Inspect live web pages"
+                            }
+                        }
+                    ]
+                }
+            ],
+            "marketplaceLoadErrors": [
+                { "marketplacePath": "D:\\bad", "message": "manifest missing" }
+            ]
+        });
+        let (mps, plugins, errors) = parse_plugin_list(&payload);
+        assert_eq!(mps.len(), 2);
+        assert_eq!(mps[0].display_name, "Empty Marketplace");
+        assert_eq!(mps[0].plugin_count, 0);
+        assert_eq!(plugins.len(), 1);
+        assert_eq!(plugins[0].display_name, "Browser Tool");
+        assert_eq!(plugins[0].description, "Inspect live web pages");
+        assert!(plugins[0].installed && !plugins[0].enabled);
+        assert_eq!(errors, vec!["D:\\bad: manifest missing"]);
+    }
+
+    #[test]
+    fn parses_nested_hooks_list_response() {
+        let payload = json!({
+            "data": [
+                {
+                    "cwd": "D:\\CodexRust",
+                    "hooks": [
+                        {
+                            "eventName": "pre_tool_use",
+                            "matcher": "Bash",
+                            "sourcePath": "D:\\.codex\\hooks.json",
+                            "statusMessage": "Run context filter"
+                        }
+                    ]
+                }
+            ]
+        });
+        let hooks = parse_hooks_list(&payload);
+        assert_eq!(hooks.len(), 1);
+        assert_eq!(hooks[0].event, "pre_tool_use");
+        assert_eq!(hooks[0].matcher, "Bash");
+        assert_eq!(hooks[0].command, "Run context filter");
+    }
+
+    #[test]
+    fn settings_json_defaults_extra_skill_roots() {
+        let parsed: crate::model::Settings = serde_json::from_str(r#"{"ui_language":"ru"}"#).unwrap();
+        assert!(parsed.extra_skill_roots.is_empty());
     }
 }

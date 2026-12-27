@@ -215,6 +215,8 @@ pub struct Settings {
     pub show_times: bool,
     pub newest_first: bool,
     pub show_work: bool,
+    #[serde(default)]
+    pub extra_skill_roots: Vec<String>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -283,6 +285,7 @@ impl Default for Settings {
             show_times: false,
             newest_first: true,
             show_work: true,
+            extra_skill_roots: Vec::new(),
         }
     }
 }

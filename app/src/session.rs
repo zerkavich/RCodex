@@ -186,12 +186,17 @@ impl Session {
         self.projects();
         self.index(false, false);
         if !self.client.is_fixture() {
+            if !self.prefs.extra_skill_roots.is_empty() {
+                self.sync_extra_skill_roots_silent();
+            }
             self.skills();
             self.plugins();
+            self.parity_list_plugins(false);
             self.server_status();
         }
     }
     pub fn with_client(client: Client, prefs: Settings) -> Self {
+        let extra_skill_roots = prefs.extra_skill_roots.clone();
         let mut session = Self {
             archive_outcomes: Default::default(),
             config_speed: String::new(),
@@ -220,7 +225,10 @@ impl Session {
             alerts: Default::default(),
             workers: Default::default(),
             extensions: Default::default(),
-            parity: Default::default(),
+            parity: parity::ParityState {
+                extra_skill_roots,
+                ..Default::default()
+            },
             models: vec![],
             skills: vec![],
             plugins: vec![],

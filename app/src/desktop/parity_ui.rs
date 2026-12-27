@@ -88,7 +88,7 @@ fn pill_id(
 fn input_box(entity: &Entity<InputState>, label_text: &'static str, c: Colors) -> Div {
     row()
         .flex_1()
-        .min_w(px(140.))
+        .min_w(px(120.))
         .h(px(34.))
         .px(px(10.))
         .rounded(px(9.))
@@ -96,10 +96,13 @@ fn input_box(entity: &Entity<InputState>, label_text: &'static str, c: Colors) -
         .border_color(rgb(c.border))
         .bg(rgb(c.bg))
         .child(
-            Input::new(entity)
-                .appearance(false)
-                .bordered(false)
-                .aria_label(label_text),
+            div().min_w_0().flex_1().child(
+                Input::new(entity)
+                    .appearance(false)
+                    .bordered(false)
+                    .text_size(px(13.5))
+                    .aria_label(label_text),
+            ),
         )
 }
 
@@ -306,7 +309,7 @@ impl Desktop {
     }
 
     pub(super) fn parity_connections_page(&self, c: Colors, cx: &mut Cx) -> Div {
-        let mut out = col().w_full().gap(px(4.));
+        let mut out = col().w_full().flex_shrink_0().gap(px(4.));
         let current = transport::current_remote_target();
         out = out.child(category(tr("Среда выполнения app-server"), c));
         out = out.child(
@@ -361,6 +364,7 @@ impl Desktop {
         out = out.child(
             row()
                 .w_full()
+                .flex_shrink_0()
                 .gap(px(8.))
                 .py(px(6.))
                 .child(input_box(&self.parity_ui.ssh_host, "SSH host", c))
@@ -436,11 +440,12 @@ impl Desktop {
     }
 
     pub(super) fn parity_automations_page(&self, c: Colors, cx: &mut Cx) -> Div {
-        let mut out = col().w_full().gap(px(4.));
+        let mut out = col().w_full().flex_shrink_0().gap(px(4.));
         out = out.child(category(tr("Новая задача по расписанию"), c));
         out = out.child(
             row()
                 .w_full()
+                .flex_shrink_0()
                 .gap(px(8.))
                 .py(px(6.))
                 .child(input_box(&self.parity_ui.auto_name, "Name", c))
@@ -464,6 +469,7 @@ impl Desktop {
         out = out.child(
             row()
                 .w_full()
+                .flex_shrink_0()
                 .gap(px(8.))
                 .py(px(6.))
                 .child(input_box(&self.parity_ui.auto_prompt, "Prompt", c))
@@ -575,7 +581,7 @@ impl Desktop {
     }
 
     pub(super) fn parity_plugins_section(&self, c: Colors, cx: &mut Cx) -> Div {
-        let mut out = col().w_full().gap(px(4.));
+        let mut out = col().w_full().flex_shrink_0().gap(px(4.));
         if let Some(status) = &self.session.parity.last_status {
             out = out.child(record(tr("Статус"), status.clone(), c));
         }
@@ -583,19 +589,25 @@ impl Desktop {
         out = out.child(
             row()
                 .w_full()
+                .flex_shrink_0()
                 .gap(px(8.))
                 .py(px(6.))
                 .child(input_box(&self.parity_ui.marketplace_src, "Marketplace", c))
-                .child(pill("mp-add", tr("Добавить"), false, c, cx, |t, w, cx| {
+                .child(pill("mp-add", tr("Добавить"), true, c, cx, |t, w, cx| {
                     let src = t.parity_ui.marketplace_src.read(cx).value().trim().to_owned();
                     t.session.parity_add_marketplace(src);
                     t.parity_ui.marketplace_src.update(cx, |s, c| s.set_value("", w, c));
                     cx.notify();
-                }))
-                .child(pill("mp-remove", tr("Удалить"), false, c, cx, |t, w, cx| {
-                    let name = t.parity_ui.marketplace_src.read(cx).value().trim().to_owned();
-                    t.session.parity_remove_marketplace(name);
-                    t.parity_ui.marketplace_src.update(cx, |s, c| s.set_value("", w, c));
+                })),
+        );
+        out = out.child(
+            row()
+                .w_full()
+                .flex_shrink_0()
+                .gap(px(8.))
+                .pb(px(6.))
+                .child(pill("mp-refresh", tr("Обновить"), false, c, cx, |t, _, cx| {
+                    t.session.parity_list_plugins(true);
                     cx.notify();
                 }))
                 .child(pill("mp-upgrade", tr("Обновить все"), false, c, cx, |t, _, cx| {
@@ -607,16 +619,77 @@ impl Desktop {
                     cx.notify();
                 })),
         );
+        for err in self.session.parity.marketplace_errors.iter().take(10) {
+            out = out.child(
+                record(tr("Ошибка маркетплейса"), err.clone(), c).text_color(rgb(c.bad)),
+            );
+        }
+        if self.session.parity.marketplaces.is_empty() {
+            let msg = if !self.session.ready {
+                tr("Подключение к codex app-server…")
+            } else if self.session.parity.loading || !self.session.parity.plugins_loaded {
+                tr("Загрузка маркетплейсов…")
+            } else {
+                tr("Маркетплейсы не найдены. Добавьте owner/repo или локальный путь, либо нажмите «Обновить».")
+            };
+            out = out.child(record(tr("Список маркетплейсов пуст"), msg, c));
+        } else {
+            for (i, mp) in self.session.parity.marketplaces.iter().enumerate() {
+                let mp_name = mp.name.clone();
+                let title = if mp.display_name.is_empty() {
+                    mp.name.clone()
+                } else {
+                    mp.display_name.clone()
+                };
+                let loc = if mp.path.is_empty() {
+                    "Remote".to_owned()
+                } else {
+                    mp.path.clone()
+                };
+                let detail = format!("{} · {} плагинов · {}", mp.name, mp.plugin_count, loc);
+                out = out.child(record(title, detail, c).child(pill_id(
+                    ("mp-rm", i),
+                    tr("Удалить"),
+                    false,
+                    c,
+                    cx,
+                    move |t, _, cx| {
+                        t.session.parity_remove_marketplace(mp_name.clone());
+                        cx.notify();
+                    },
+                )));
+            }
+        }
 
-        out = out.child(category(tr("Каталог плагинов (plugin/list)"), c));
-        for (i, p) in self.session.parity.catalog_plugins.iter().take(25).enumerate() {
+        out = out.child(category(tr("Каталог плагинов"), c));
+        if self.session.parity.catalog_plugins.is_empty() {
+            let msg = if !self.session.ready {
+                tr("Подключение к codex app-server…")
+            } else if self.session.parity.loading || !self.session.parity.plugins_loaded {
+                tr("Загрузка каталога плагинов…")
+            } else {
+                tr("В подключённых маркетплейсах нет доступных плагинов.")
+            };
+            out = out.child(record(tr("Каталог пуст"), msg, c));
+        }
+        for (i, p) in self.session.parity.catalog_plugins.iter().take(60).enumerate() {
             let pname = p.name.clone();
             let mp_path = p.marketplace_path.clone();
             let mp = p.marketplace.clone();
             let pid = p.id.clone();
             let installed = p.installed;
+            let title = if p.display_name.is_empty() {
+                p.name.clone()
+            } else {
+                p.display_name.clone()
+            };
+            let detail = match (installed, p.enabled, p.description.is_empty()) {
+                (true, false, true) => tr("Установлен · отключён").to_owned(),
+                (true, false, false) => format!("{} · {}", tr("Установлен · отключён"), p.description),
+                _ => p.description.clone(),
+            };
             out = out.child(
-                record(format!("{} · {}", p.name, p.marketplace), p.description.clone(), c).child(
+                record(format!("{title} · {}", p.marketplace), detail, c).child(
                     pill_id(
                         ("cat-plug", i),
                         if installed { tr("Удалить") } else { tr("Установить") },
@@ -659,11 +732,12 @@ impl Desktop {
     }
 
     pub(super) fn parity_mcp_section(&self, c: Colors, cx: &mut Cx) -> Div {
-        let mut out = col().w_full().gap(px(4.));
+        let mut out = col().w_full().flex_shrink_0().gap(px(4.));
         out = out.child(category(tr("Добавить MCP-сервер (config/value/write)"), c));
         out = out.child(
             row()
                 .w_full()
+                .flex_shrink_0()
                 .gap(px(8.))
                 .py(px(6.))
                 .child(input_box(&self.parity_ui.mcp_name, "MCP name", c))
@@ -735,15 +809,19 @@ impl Desktop {
     }
 
     pub(super) fn parity_skills_section(&self, c: Colors, cx: &mut Cx) -> Div {
-        let mut out = col().w_full().gap(px(4.));
-        out = out.child(category(tr("Дополнительные папки навыков (skills/extraRoots/set)"), c));
+        let mut out = col().w_full().flex_shrink_0().gap(px(4.));
+        out = out.child(category(tr("Дополнительные папки навыков"), c));
+        if let Some(status) = &self.session.parity.last_status {
+            out = out.child(record(tr("Статус"), status.clone(), c));
+        }
         out = out.child(
             row()
                 .w_full()
+                .flex_shrink_0()
                 .gap(px(8.))
                 .py(px(6.))
                 .child(input_box(&self.parity_ui.skill_root, "Skill root", c))
-                .child(pill("skill-root-add", tr("Добавить"), false, c, cx, |t, w, cx| {
+                .child(pill("skill-root-add", tr("Добавить"), true, c, cx, |t, w, cx| {
                     let root = t.parity_ui.skill_root.read(cx).value().trim().to_owned();
                     if !root.is_empty() {
                         let mut roots = t.session.parity.extra_skill_roots.clone();
@@ -756,29 +834,59 @@ impl Desktop {
                     }
                 })),
         );
-        for (i, r) in self.session.parity.extra_skill_roots.iter().enumerate() {
-            let rm = r.clone();
-            out = out.child(
-                record(r.clone(), "", c).child(pill_id(
-                    ("skill-root-rm", i),
-                    tr("Убрать"),
-                    false,
-                    c,
-                    cx,
-                    move |t, _, cx| {
-                        let mut roots = t.session.parity.extra_skill_roots.clone();
-                        roots.retain(|x| x != &rm);
-                        t.session.parity_set_extra_skill_roots(roots);
-                        cx.notify();
-                    },
-                )),
-            );
+        if self.session.parity.extra_skill_roots.is_empty() {
+            out = out.child(record(
+                tr("Дополнительные папки не добавлены"),
+                tr("Стандартные папки (проект, CODEX_HOME/skills, ~/.agents/skills и плагины) подключаются автоматически."),
+                c,
+            ));
+        } else {
+            for (i, r) in self.session.parity.extra_skill_roots.iter().enumerate() {
+                let rm = r.clone();
+                out = out.child(
+                    record(r.clone(), "", c).child(pill_id(
+                        ("skill-root-rm", i),
+                        tr("Убрать"),
+                        false,
+                        c,
+                        cx,
+                        move |t, _, cx| {
+                            let mut roots = t.session.parity.extra_skill_roots.clone();
+                            roots.retain(|x| x != &rm);
+                            t.session.parity_set_extra_skill_roots(roots);
+                            cx.notify();
+                        },
+                    )),
+                );
+            }
+        }
+        let mut active_roots: Vec<String> = Vec::new();
+        for skill in &self.session.extensions.skills {
+            let p = Path::new(&skill.path);
+            let root = p
+                .parent()
+                .and_then(Path::parent)
+                .or_else(|| p.parent())
+                .map(|d| d.to_string_lossy().into_owned());
+            if let Some(r) = root
+                && !r.is_empty()
+                && !active_roots.iter().any(|x| x.eq_ignore_ascii_case(&r))
+            {
+                active_roots.push(r);
+            }
+        }
+        active_roots.sort();
+        if !active_roots.is_empty() {
+            out = out.child(category(tr("Подключённые сейчас папки навыков"), c));
+            for r in active_roots.iter().take(8) {
+                out = out.child(record(r.clone(), "", c));
+            }
         }
         out
     }
 
     pub(super) fn parity_agent_section(&self, c: Colors, cx: &mut Cx) -> Div {
-        let mut out = col().w_full().gap(px(4.));
+        let mut out = col().w_full().flex_shrink_0().gap(px(4.));
 
         // Windows Sandbox
         out = out.child(category("Windows Sandbox", c));
@@ -820,6 +928,7 @@ impl Desktop {
         out = out.child(
             row()
                 .w_full()
+                .flex_shrink_0()
                 .gap(px(8.))
                 .py(px(6.))
                 .child(input_box(&self.parity_ui.provider_id, "Provider ID", c))
