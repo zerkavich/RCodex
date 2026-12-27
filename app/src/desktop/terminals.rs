@@ -211,7 +211,7 @@ impl Desktop {
             let path = shell.pty.cwd.clone();
             let active = self.terminal.id() == Some(id);
             let title = if shell.pty.closed {
-                format!("Exited {}", i + 1)
+                format!("{} {}", tr("Exited"), i + 1)
             } else if i == 0 {
                 "PowerShell".into()
             } else {

@@ -440,7 +440,7 @@ impl Desktop {
                         .spawn(async move { save(path, &image) })
                         .await
                     {
-                        Ok(path) => format!("Saved {}", file_name(&path.to_string_lossy())),
+                        Ok(path) => format!("{} {}", tr("Saved"), file_name(&path.to_string_lossy())),
                         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                             "That name is taken. Choose another file.".into()
                         }

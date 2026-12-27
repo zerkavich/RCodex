@@ -369,7 +369,7 @@ impl Desktop {
                         if same {
                             t.dismiss(w, cx)
                         }
-                        t.notify_success(format!("Switched to {name}"), cx)
+                        t.notify_success(format!("{} {name}", tr("Switched to")), cx)
                     }
                     Err(e) if same => t.branches.problem = Some(e.to_string()),
                     Err(e) => t.session.banner = Some(e.to_string()),

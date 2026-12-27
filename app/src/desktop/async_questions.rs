@@ -288,7 +288,7 @@ impl Desktop {
         let label = if advance {
             "Next".to_owned()
         } else if batch.len() > 1 {
-            format!("Send {}", batch.len())
+            format!("{} {}", tr("Send"), batch.len())
         } else if chat.answer_of(&prompt.id).is_some() {
             "Send update".into()
         } else {

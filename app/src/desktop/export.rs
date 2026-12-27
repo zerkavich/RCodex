@@ -233,7 +233,7 @@ impl Desktop {
         }
         let root = Path::new(DATA).parent().unwrap().join("Exports");
         if let Err(e) = fs::create_dir_all(&root) {
-            self.session.banner = Some(format!("Cannot prepare the export folder. {e}"));
+            self.session.banner = Some(format!("{} {e}", tr("Cannot prepare the export folder.")));
             return;
         }
         let file = format!(
@@ -261,7 +261,7 @@ impl Desktop {
                                 "A file with that name already exists. Choose another name."
                                     .to_string()
                             } else {
-                                format!("Cannot save Markdown. {e}")
+                                format!("{} {e}", tr("Cannot save Markdown."))
                             }
                         })
                 }

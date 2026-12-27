@@ -456,7 +456,7 @@ impl Desktop {
             );
             if let Some(location) = &editor.location {
                 body = body.child(
-                    label(format!("Folder created at {location}"))
+                    label(format!("{} {location}", tr("Folder created at")))
                         .text_size(px(12.))
                         .text_color(rgb(c.muted)),
                 )

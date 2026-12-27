@@ -136,7 +136,7 @@ impl Desktop {
                 if self.modal != Some(Modal::Downloads) {
                     match r.state {
                         State::Saved(_) => {
-                            let title = format!("Saved {}", r.name);
+                            let title = format!("{} {}", tr("Saved"), r.name);
                             self.notify_success(title, cx)
                         }
                         State::Failed(_) => {

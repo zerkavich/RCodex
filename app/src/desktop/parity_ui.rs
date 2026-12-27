@@ -734,13 +734,12 @@ impl Desktop {
             }));
         }
         out = out.child(cmd_row);
-        out = out.child(
-            row()
-                .w_full()
-                .flex_shrink_0()
-                .gap(px(8.))
-                .py(px(6.))
-                .child(input_box(&self.parity_ui.remote_fs_path, tr("Путь для fs/*"), c))
+        let mut fs_row = row()
+            .w_full()
+            .flex_shrink_0()
+            .gap(px(8.))
+            .py(px(6.))
+            .child(input_box(&self.parity_ui.remote_fs_path, tr("Путь для fs/*"), c))
                 .child(pill("fs-read-dir", tr("Список"), false, c, cx, |t, _, cx| {
                     let path = t.parity_ui.remote_fs_path.read(cx).value().trim().to_owned();
                     if !path.is_empty() {
@@ -768,8 +767,21 @@ impl Desktop {
                         t.session.parity_fs_read_file(path);
                         cx.notify();
                     }
-                })),
-        );
+                }))
+                .child(pill("fs-watch", tr("Следить"), false, c, cx, |t, _, cx| {
+                    let path = t.parity_ui.remote_fs_path.read(cx).value().trim().to_owned();
+                    if !path.is_empty() {
+                        t.session.parity_fs_watch(path);
+                        cx.notify();
+                    }
+                }));
+        if let Some(wid) = self.session.parity.last_fs_watch_id.clone() {
+            fs_row = fs_row.child(pill("fs-unwatch", tr("Не следить"), false, c, cx, move |t, _, cx| {
+                t.session.parity_fs_unwatch(wid.clone());
+                cx.notify();
+            }));
+        }
+        out = out.child(fs_row);
 
         out = out.child(category(tr("Обновления и диагностика"), c));
         let upd_detail = self

@@ -25,7 +25,7 @@ impl Desktop {
             .browser
             .sync_tabs(&self.session.chats)
             .err()
-            .map(|e| format!("Unable to save browser tabs. {e}"));
+            .map(|e| format!("{} {e}", tr("Unable to save browser tabs.")));
         if self.tabs_error != issue {
             self.tabs_error = issue.clone();
             if let Some(message) = issue {
@@ -227,7 +227,7 @@ impl Desktop {
             return;
         }
         if let Err(err) = self.shelf.remove(&self.target) {
-            self.session.banner = Some(format!("Unable to remove the saved draft. {err}"));
+            self.session.banner = Some(format!("{} {err}", tr("Unable to remove the saved draft.")));
             return;
         }
         if let Some(c) = self

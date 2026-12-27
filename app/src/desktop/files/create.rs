@@ -156,14 +156,14 @@ impl Desktop {
                         }
                         t.open_files(Some(path), w, cx)
                     }
-                    Ok(path) => t.session.banner = Some(format!("Created {}", path.display())),
+                    Ok(path) => t.session.banner = Some(format!("{} {}", tr("Created"), path.display())),
                     Err(e) if active => {
                         if let Some(op) = t.files.operation.as_mut() {
                             op.error = Some(e.to_string())
                         }
                     }
                     Err(e) => {
-                        t.session.banner = Some(format!("Could not create file or folder. {e}"))
+                        t.session.banner = Some(format!("{} {e}", tr("Could not create file or folder.")))
                     }
                 }
                 cx.notify()
@@ -241,14 +241,14 @@ impl Desktop {
                         }
                         t.open_files(Some(path), w, cx);
                     }
-                    Ok(path) => t.session.banner = Some(format!("Created {}", path.display())),
+                    Ok(path) => t.session.banner = Some(format!("{} {}", tr("Created"), path.display())),
                     Err(e) if active => {
                         if let Some(op) = t.files.operation.as_mut() {
                             op.error = Some(e.to_string())
                         }
                     }
                     Err(e) => {
-                        t.session.banner = Some(format!("Could not create artifact. {e}"))
+                        t.session.banner = Some(format!("{} {e}", tr("Could not create artifact.")))
                     }
                 }
                 cx.notify();

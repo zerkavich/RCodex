@@ -165,7 +165,7 @@ impl Desktop {
                 self.return_from_web(w, cx)
             }
             Err(e) => {
-                self.session.banner = Some(format!("Could not attach the browser image. {e}"))
+                self.session.banner = Some(format!("{} {e}", tr("Could not attach the browser image.")))
             }
         }
     }
