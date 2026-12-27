@@ -138,7 +138,7 @@ impl Desktop {
                         cx.stop_propagation();
                         clipboard(code.to_string(), cx)
                     })
-                    .tooltip(|w, cx| Tooltip::new("Copy code").build(w, cx))
+                    .tooltip(|w, cx| Tooltip::new(tr("Copy code")).build(w, cx))
             })
             .image_source(move |url| embedded(&root, &file, url.as_ref(), nonce))
             .on_link_click(move |href, _, _, _| {

@@ -19,8 +19,13 @@ pub(super) struct Picker {
 
 const PERSISTENT_HOLD_MS: f32 = 850.;
 const PERSISTENT_PULL_START: f32 = 0.985;
-const PERSISTENT_HOLD_ENGAGE: f32 = 0.35;
-const PERSISTENT_HOLD_RETREAT: f32 = 0.15;
+const PERSISTENT_HOLD_ENGAGE: f32 = 0.15;
+const PERSISTENT_HOLD_RETREAT: f32 = 0.05;
+
+fn smoothstep01(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
 
 impl Picker {
     pub(super) fn is_dragging(&self) -> bool {
@@ -33,6 +38,12 @@ impl Picker {
     }
     pub(super) fn is_holding(&self) -> bool {
         self.hold_started.is_some()
+    }
+    pub(super) fn hold_ready(&self) -> bool {
+        self.hold_ready
+    }
+    pub(super) fn hold_progress(&self) -> f32 {
+        self.hold_progress
     }
     pub(super) fn thumb_expanded(&self) -> bool {
         self.drag.is_some() || self.thumb_hovered
@@ -54,10 +65,11 @@ impl Picker {
         let next = if reduced {
             1.
         } else {
-            (elapsed_ms / PERSISTENT_HOLD_MS).clamp(0., 1.)
+            smoothstep01(elapsed_ms / PERSISTENT_HOLD_MS)
         };
         self.hold_progress = next;
-        if next >= 1. {
+        if elapsed_ms >= PERSISTENT_HOLD_MS || next >= 1. {
+            self.hold_progress = 1.;
             self.hold_ready = true;
             return false;
         }
@@ -428,7 +440,7 @@ impl Desktop {
                 let pull_zone = (THUMB_REST + 6.).max(1.);
                 let pull = ((f32::from(x) - right_edge) / pull_zone).clamp(0., 1.);
                 let active_pull = if ratio >= PERSISTENT_PULL_START {
-                    pull.max(if f32::from(x) >= right_edge { 0.36 } else { 0. })
+                    pull
                 } else {
                     0.
                 };
@@ -627,19 +639,17 @@ impl Desktop {
                 })
             })
             .map_or(effort, String::as_str);
-        let ultra_selected = is_ultra_effort(selected);
         let persistent_selected = is_persistent_effort(selected);
         let hold_active = self.reasoning_picker.is_holding();
         let hold_progress = self.reasoning_picker.hold_progress;
         let hold_ready = self.reasoning_picker.hold_ready;
         let hold_pull = self.reasoning_picker.hold_pull;
         let show_hold_hint = hold_active && !hold_ready;
+        let note_t = self.motion.effort_note_t.clamp(0., 1.);
         let has_slider = model.is_some_and(|m| locked.is_none() && !m.efforts.is_empty());
 
         let max_card_h = (f32::from(w.viewport_size().height) - 55.).clamp(140., 316.);
-        let slider_h = 66.
-            + if has_slider { 44. } else { 0. }
-            + if ultra_selected || show_hold_hint { 24. } else { 0. };
+        let slider_h = 66. + if has_slider { 44. } else { 0. } + 24. * note_t;
         let has_default_row = self.session.models.iter().any(|m| m.is_default);
         let list_rows_h = (self.session.models.len() as f32 * 29.
             + if has_default_row { 52. } else { 0. })
@@ -663,13 +673,28 @@ impl Desktop {
                 EFFORT_ACCENT_DARK
             };
             let persistent_title = if light { 0x4b1dbc } else { 0xb28cff };
+            let muted_hold = if light { 0x6b7280 } else { 0x9ca3af };
+            let rgb_to_u32 = |r: gpui::Rgba| {
+                (((r.r * 255.).round() as u32) << 16)
+                    | (((r.g * 255.).round() as u32) << 8)
+                    | ((r.b * 255.).round() as u32)
+            };
             let base_header_color = animation::lerp_rgb(accent_blue, PURPLE_ULTRA, ultra_blend);
+            let persist_blend = self.motion.effort_persistent_blend.clamp(0., 1.);
             let header_effort_color = if hold_active {
-                rgb(if light { 0x6b7280 } else { 0x9ca3af })
-            } else if persistent_selected {
-                animation::lerp_rgb(PURPLE_ULTRA, persistent_title, ultra_blend)
+                let base_u32 = rgb_to_u32(base_header_color);
+                if hold_progress < 0.25 {
+                    animation::lerp_rgb(base_u32, muted_hold, smoothstep01(hold_progress / 0.25))
+                } else {
+                    animation::lerp_rgb(
+                        muted_hold,
+                        persistent_title,
+                        smoothstep01((hold_progress - 0.25) / 0.75),
+                    )
+                }
             } else {
-                base_header_color
+                let base_u32 = rgb_to_u32(base_header_color);
+                animation::lerp_rgb(base_u32, persistent_title, persist_blend)
             };
             let prev_header_color = rgb(if self.motion.effort_label_prev_ultra {
                 PURPLE_ULTRA
@@ -755,7 +780,10 @@ impl Desktop {
                     .justify_center()
                     .rounded(px(7.))
                     .aria_label(tr("Сбросить настройки"))
-                    .tooltip(|w, cx| Tooltip::new(tr("Сбросить настройки")).build(w, cx))
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(tr("Сбросить настройки"), None, c, light, w, cx)
+                    })
                     .hover(move |s| s.bg(rgb(c.pop_hover)))
                     .child(icon("rotate-ccw", 15., c.muted)),
                 );
@@ -772,27 +800,23 @@ impl Desktop {
                 .child(header);
             // Official `[data-side=top] .UsageReminder-sMu0IW { order: -9999 }` places
             // the Ultra usage reminder / keep-holding prompt directly ABOVE the slider.
-            if show_hold_hint {
+            if note_t > 0.01 {
+                let note_text = if show_hold_hint {
+                    tr("Продолжайте удерживать ползунок…")
+                } else {
+                    tr("Быстрее расходует лимит")
+                };
                 pane = pane.child(
                     row()
                         .w_full()
+                        .h(px(24. * note_t))
+                        .overflow_hidden()
+                        .opacity(note_t)
                         .justify_center()
-                        .mt(px(4.))
-                        .mb(px(2.))
+                        .items_center()
                         .text_size(px(12.5))
                         .text_color(rgb(c.muted))
-                        .child(tr("Продолжайте удерживать ползунок…")),
-                );
-            } else if ultra_selected {
-                pane = pane.child(
-                    row()
-                        .w_full()
-                        .justify_center()
-                        .mt(px(4.))
-                        .mb(px(2.))
-                        .text_size(px(12.5))
-                        .text_color(rgb(c.muted))
-                        .child(tr("Быстрее расходует лимит")),
+                        .child(note_text),
                 );
             }
             if let Some(model) = model.filter(|m| locked.is_none() && !m.efforts.is_empty()) {
@@ -825,10 +849,12 @@ impl Desktop {
                     1.
                 };
                 let anim_phase = self.motion.effort_anim_phase;
-                let persist_t = if has_persistent && (persistent_selected || hold_ready) {
-                    ultra_blend.max(if hold_ready { 1. } else { 0. }).clamp(0., 1.)
-                } else if has_persistent && hold_active {
-                    hold_progress.clamp(0., 1.)
+                let persist_t = if has_persistent {
+                    if hold_ready {
+                        self.motion.effort_persistent_blend.max(1.).clamp(0., 1.)
+                    } else {
+                        self.motion.effort_persistent_blend.clamp(0., 1.)
+                    }
                 } else {
                     0.
                 };
@@ -978,11 +1004,14 @@ impl Desktop {
                                     && lens_gap > 0.5
                                     && lens_gap < 48.;
                                 if metaball_active {
+                                    let thumb_r_now = THUMB_REST * thumb_scale * 0.5;
+                                    let ramp = smoothstep01((join_t - 0.12) / 0.25);
                                     let pinch_t = (lens_gap / (32. - 12.56)).clamp(0., 1.)
+                                        * ramp
                                         * (if persist_t > 0.01 { 1. - persist_t } else { 1. });
-                                    let lift = (1. - hold_progress / 0.18).max(0.).powi(3);
-                                    let r1 = THUMB_INSET * (1. + 0.10 * pinch_t);
-                                    let r2 = THUMB_INSET * (1. - 0.08 * lift * pinch_t + 0.08 * hold_progress);
+                                    let lift = smoothstep01(1. - hold_progress / 0.22);
+                                    let r1 = thumb_r_now * (1. + 0.05 * pinch_t);
+                                    let r2 = THUMB_INSET * (1. - 0.06 * lift * pinch_t + 0.08 * hold_progress);
                                     let bridge_l = 8.0_f32.min(lens_gap - (r1 - r2).abs());
                                     let sep = lens_gap - r1 - r2;
                                     if bridge_l > 0.0 && sep < bridge_l {
@@ -1254,6 +1283,9 @@ impl Desktop {
                         | (((inf_c.g * 255.).round() as u32) << 8)
                         | ((inf_c.b * 255.).round() as u32);
                     let inf_d = THUMB_REST * (1. + 0.1 * hold_progress.clamp(0., 1.));
+                    let inf_border_a =
+                        (((if light { 0x26 } else { 0x18 }) as f32) * (1. - hold_progress.max(persist_t)).clamp(0., 1.))
+                            .round() as u32;
                     let inf_btn = tile("reasoning-persistent-toggle", cx, move |t, _, _| {
                         t.reasoning_picker.clear_hold();
                         t.session.choose_effort(toggle_target.clone());
@@ -1264,18 +1296,19 @@ impl Desktop {
                     .justify_center()
                     .rounded(px(inf_d / 2.))
                     .bg(rgb(0xffffff))
-                    .when(!hold_active, |s| {
-                        s.border_1()
-                            .border_color(rgba(if light { 0x00000026 } else { 0x00000018 }))
-                    })
+                    .border_1()
+                    .border_color(rgba(inf_border_a))
                     .cursor_pointer()
                     .aria_label(tr("Persistent"))
-                    .tooltip(|w, cx| Tooltip::new(tr("Persistent")).build(w, cx))
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(tr("Persistent"), None, c, light, w, cx)
+                    })
                     .child(icon("infinity", 15., inf_color));
                     let slider_row = div()
                         .relative()
                         .w_full()
-                        .mt(px(if ultra_selected || show_hold_hint { 6. } else { 10. }))
+                        .mt(px(10. - 4. * note_t))
                         .h(px(SLIDER_HEIGHT))
                         .flex()
                         .items_center()
@@ -1292,7 +1325,7 @@ impl Desktop {
                     pane = pane.child(
                         div()
                             .w_full()
-                            .mt(px(if ultra_selected || show_hold_hint { 6. } else { 10. }))
+                            .mt(px(10. - 4. * note_t))
                             .flex()
                             .items_center()
                             .child(slider_el),

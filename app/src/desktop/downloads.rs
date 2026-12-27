@@ -280,7 +280,10 @@ impl Desktop {
                             .rounded(px(7.))
                             .hover(move |s| s.bg(rgb(c.hover)))
                             .child(icon("copy", 15., c.muted))
-                            .tooltip(|w, cx| Tooltip::new("Copy path").build(w, cx)),
+                            .tooltip_show_delay(Duration::from_millis(200))
+                            .tooltip(move |w, cx| {
+                                fast_tooltip(tr("Copy path"), None, c, c.bg == 0xffffff, w, cx)
+                            }),
                         )
                         .child(
                             tile(("reveal-download", index), cx, move |_, _, cx| {
@@ -291,7 +294,17 @@ impl Desktop {
                             .rounded(px(7.))
                             .hover(move |s| s.bg(rgb(c.hover)))
                             .child(icon("folder-open", 15., c.subtle))
-                            .tooltip(|w, cx| Tooltip::new("Show in Explorer").build(w, cx)),
+                            .tooltip_show_delay(Duration::from_millis(200))
+                            .tooltip(move |w, cx| {
+                                fast_tooltip(
+                                    tr("Show in Explorer"),
+                                    None,
+                                    c,
+                                    c.bg == 0xffffff,
+                                    w,
+                                    cx,
+                                )
+                            }),
                         )
                 }
                 _ => {}

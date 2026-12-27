@@ -550,8 +550,16 @@ impl Desktop {
                                 .text_size(px(11.5))
                                 .text_color(rgb(c.subtle)),
                         )
+                        .tooltip_show_delay(Duration::from_millis(200))
                         .tooltip(move |w, cx| {
-                            Tooltip::new(format!("Worktree · {branch}\n{wt_path}")).build(w, cx)
+                            fast_tooltip(
+                                format!("Worktree · {branch}\n{wt_path}"),
+                                Some(420.),
+                                c,
+                                c.bg == 0xffffff,
+                                w,
+                                cx,
+                            )
                         }),
                     )
                 })
@@ -789,9 +797,16 @@ impl Desktop {
                                 .mb(px(-1.))
                                 .child(
                                     tile("where", cx, |t, _, _| t.popup(Menu::Location))
-                                        .tooltip(|w, cx| {
-                                            Tooltip::new(tr("Choose where to run this chat"))
-                                                .build(w, cx)
+                                        .tooltip_show_delay(Duration::from_millis(200))
+                                        .tooltip(move |w, cx| {
+                                            fast_tooltip(
+                                                tr("Choose where to run this chat"),
+                                                None,
+                                                c,
+                                                c.bg == 0xffffff,
+                                                w,
+                                                cx,
+                                            )
                                         })
                                         .gap(px(6.))
                                         .h(px(26.))
@@ -1788,7 +1803,17 @@ impl Desktop {
                                                 let _ = tx_btn.try_send(WebEvent::PreviewUrl(url));
                                             }
                                         })
-                                        .tooltip(|w, cx| Tooltip::new(tr("Превью в WebView2")).build(w, cx)),
+                                        .tooltip_show_delay(Duration::from_millis(200))
+                                        .tooltip(move |w, cx| {
+                                            fast_tooltip(
+                                                tr("Превью в WebView2"),
+                                                None,
+                                                c,
+                                                c.bg == 0xffffff,
+                                                w,
+                                                cx,
+                                            )
+                                        }),
                                 )
                             })
                             .child(
@@ -1804,7 +1829,10 @@ impl Desktop {
                                         cx.stop_propagation();
                                         clipboard(text.to_string(), cx)
                                     })
-                                    .tooltip(|w, cx| Tooltip::new(tr("Copy code")).build(w, cx)),
+                                    .tooltip_show_delay(Duration::from_millis(200))
+                                    .tooltip(move |w, cx| {
+                                        fast_tooltip(tr("Copy code"), None, c, c.bg == 0xffffff, w, cx)
+                                    }),
                             )
                     }
                 })
@@ -2071,7 +2099,10 @@ impl Desktop {
                         .hover(move |v| v.bg(rgb(c.raised)).text_color(rgb(c.fg)))
                         .opacity(0.)
                         .group_hover(group, |v| v.opacity(1.))
-                        .tooltip(|w, cx| Tooltip::new(tr("Request details")).build(w, cx))
+                        .tooltip_show_delay(Duration::from_millis(200))
+                        .tooltip(move |w, cx| {
+                            fast_tooltip(tr("Request details"), None, c, c.bg == 0xffffff, w, cx)
+                        })
                         .child(meta_text),
                     )
                 })
@@ -2097,7 +2128,10 @@ impl Desktop {
                 .text_size(px(12. * z))
                 .text_color(rgb(c.muted))
                 .hover(move |v| v.bg(rgb(c.raised)).text_color(rgb(c.fg)))
-                .tooltip(|w, cx| Tooltip::new(tr("Request details")).build(w, cx))
+                .tooltip_show_delay(Duration::from_millis(200))
+                .tooltip(move |w, cx| {
+                    fast_tooltip(tr("Request details"), None, c, c.bg == 0xffffff, w, cx)
+                })
                 .child(meta_text.clone()),
             );
         }
@@ -2111,7 +2145,10 @@ impl Desktop {
             .rounded_md()
             .hover(move |s| s.bg(rgb(c.raised)))
             .child(icon("copy", 13., c.muted))
-            .tooltip(|w, cx| Tooltip::new(tr("Copy")).build(w, cx)),
+            .tooltip_show_delay(Duration::from_millis(200))
+            .tooltip(move |w, cx| {
+                fast_tooltip(tr("Copy"), None, c, c.bg == 0xffffff, w, cx)
+            }),
         );
         if final_answer {
             if src == ChatSource::Main {
@@ -2125,7 +2162,10 @@ impl Desktop {
                     .rounded_md()
                     .hover(move |s| s.bg(rgb(c.raised)))
                     .child(icon("ellipsis", 14., c.muted))
-                    .tooltip(|w, cx| Tooltip::new(tr("More actions")).build(w, cx)),
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(tr("More actions"), None, c, c.bg == 0xffffff, w, cx)
+                    }),
                 );
             } else {
                 let target = self.session.workers.selected.clone();
@@ -2139,7 +2179,10 @@ impl Desktop {
                     .rounded_md()
                     .hover(move |s| s.bg(rgb(c.raised)))
                     .child(icon("corner-up-left", 13., c.muted))
-                    .tooltip(|w, cx| Tooltip::new(tr("Add to chat")).build(w, cx)),
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(tr("Add to chat"), None, c, c.bg == 0xffffff, w, cx)
+                    }),
                 );
             }
             actions = actions.when(!meta_text.is_empty(), |s| {
@@ -2157,7 +2200,10 @@ impl Desktop {
                     .hover(move |v| v.bg(rgb(c.raised)).text_color(rgb(c.fg)))
                     .opacity(0.)
                     .group_hover(group, |v| v.opacity(1.))
-                    .tooltip(|w, cx| Tooltip::new(tr("Request details")).build(w, cx))
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(tr("Request details"), None, c, c.bg == 0xffffff, w, cx)
+                    })
                     .child(meta_text),
                 )
             });
@@ -2184,7 +2230,10 @@ impl Desktop {
                 .justify_center()
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .child(icon("git-fork", 13., c.muted))
-                .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx)),
+                .tooltip_show_delay(Duration::from_millis(200))
+                .tooltip(move |w, cx| {
+                    fast_tooltip(tip, None, c, c.bg == 0xffffff, w, cx)
+                }),
             )
         }
         if src == ChatSource::Main && is_user && self.session.editable_message(m) && !self.revision.visible() {
@@ -2199,7 +2248,10 @@ impl Desktop {
                 .justify_center()
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .child(icon("pencil", 13., c.muted))
-                .tooltip(|w, cx| Tooltip::new(tr("Edit message")).build(w, cx)),
+                .tooltip_show_delay(Duration::from_millis(200))
+                .tooltip(move |w, cx| {
+                    fast_tooltip(tr("Edit message"), None, c, c.bg == 0xffffff, w, cx)
+                }),
             );
             if let Some(turn_id) = rev_turn {
                 actions = actions.child(
@@ -2213,7 +2265,17 @@ impl Desktop {
                     .justify_center()
                     .hover(move |s| s.bg(rgb(c.raised)))
                     .child(icon("rotate-ccw", 13., c.muted))
-                    .tooltip(|w, cx| Tooltip::new(tr("Откатить до этого хода")).build(w, cx)),
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(
+                            tr("Откатить до этого хода"),
+                            None,
+                            c,
+                            c.bg == 0xffffff,
+                            w,
+                            cx,
+                        )
+                    }),
                 );
             }
         } else if src == ChatSource::Main && is_user {
@@ -2226,7 +2288,10 @@ impl Desktop {
                 .justify_center()
                 .hover(move |s| s.bg(rgb(c.raised)))
                 .child(icon("pencil", 13., c.muted))
-                .tooltip(|w, cx| Tooltip::new(tr("Reuse in composer")).build(w, cx)),
+                .tooltip_show_delay(Duration::from_millis(200))
+                .tooltip(move |w, cx| {
+                    fast_tooltip(tr("Reuse in composer"), None, c, c.bg == 0xffffff, w, cx)
+                }),
             )
         }
         inner
@@ -2280,6 +2345,7 @@ fn file_accent_color(path: &str, light: bool) -> u32 {
         "csv" | "xls" | "xlsx" => if light { 0x059669 } else { 0x04b84c },
         "zip" | "7z" | "rar" | "tar" | "gz" => if light { 0xea580c } else { 0xfb923c },
         "mp4" | "mov" | "mkv" | "webm" | "avi" => if light { 0x7c3aed } else { 0xa855f7 },
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => if light { 0x9333ea } else { 0xc084fc },
         _ => if light { 0x52525b } else { 0xa1a1aa },
     }
 }
@@ -2362,6 +2428,7 @@ pub(super) fn file_card_icon(path: &str, light: bool, scale: f32) -> AnyElement 
     }
     let accent = file_accent_color(path, light);
     let sym = match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => "codex-file-image",
         "mp3" | "wav" | "ogg" | "flac" | "m4a" => "codex-file-audio",
         _ => "codex-file-generic",
     };
@@ -3204,7 +3271,17 @@ impl Desktop {
                         .size_full(),
                     )
                     .child(icon("composer-add", 16., c.fg))
-                    .tooltip(|w, cx| Tooltip::new(tr("Добавить файлы и инструменты")).build(w, cx)),
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(
+                            tr("Добавить файлы и инструменты"),
+                            None,
+                            c,
+                            c.bg == 0xffffff,
+                            w,
+                            cx,
+                        )
+                    }),
             )
             .child(
                 row()
@@ -3246,7 +3323,10 @@ impl Desktop {
                         )
                         .child(icon("chevron-down", 11., c.muted))
                     })
-                    .tooltip(|w, cx| Tooltip::new(tr("Разрешения")).build(w, cx)),
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(tr("Разрешения"), None, c, c.bg == 0xffffff, w, cx)
+                    }),
             );
         let goal_active = chat.goal_mode || chat.goal.is_some();
         let plan_active = chat.planning == Some(true);
@@ -3438,7 +3518,10 @@ impl Desktop {
                         .rounded_full()
                         .hover(move |s| s.bg(rgb(c.selected)))
                         .child(icon(if queue { "arrow-up" } else { "clock" }, 15., c.fg))
-                        .tooltip(move |w, cx| Tooltip::new(help.clone()).build(w, cx)),
+                        .tooltip_show_delay(Duration::from_millis(200))
+                        .tooltip(move |w, cx| {
+                            fast_tooltip(help.clone(), None, c, c.bg == 0xffffff, w, cx)
+                        }),
                 )
             })
             .child(
@@ -3472,17 +3555,24 @@ impl Desktop {
                         c.bg,
                     ))
                 })
+                .tooltip_show_delay(Duration::from_millis(200))
                 .tooltip(move |w, cx| {
-                    Tooltip::new(if stop {
-                        tr("Остановить · Esc")
-                    } else if follow && queue {
-                        tr("Добавить в очередь")
-                    } else if follow {
-                        tr("Отправить уточнение")
-                    } else {
-                        tr("Отправить")
-                    })
-                    .build(w, cx)
+                    fast_tooltip(
+                        if stop {
+                            tr("Остановить · Esc")
+                        } else if follow && queue {
+                            tr("Добавить в очередь")
+                        } else if follow {
+                            tr("Отправить уточнение")
+                        } else {
+                            tr("Отправить")
+                        },
+                        None,
+                        c,
+                        c.bg == 0xffffff,
+                        w,
+                        cx,
+                    )
                 }),
             );
         let mut wrap = col().relative().w(px(width)).flex_shrink_0().child(

@@ -263,7 +263,17 @@ impl Desktop {
         if index == 0 {
             r=r.child(row().id("primary-source").h(px(23.)).rounded_full().bg(rgb(c.badge)).px(px(9.))
                 .text_color(rgb(c.subtle)).text_size(px(12.)).child(tr("Primary"))
-                .tooltip(|w,cx|Tooltip::new("Codex looks in the primary folder for AGENTS.md, config.toml, and skill files").build(w,cx)))
+                .tooltip_show_delay(Duration::from_millis(200))
+                .tooltip(move |w, cx| {
+                    fast_tooltip(
+                        tr("Codex looks in the primary folder for AGENTS.md, config.toml, and skill files"),
+                        Some(340.),
+                        c,
+                        c.bg == 0xffffff,
+                        w,
+                        cx,
+                    )
+                }))
         } else if !busy {
             r = r.child(
                 tile(("primary", index), cx, move |t, _, _| {
@@ -291,7 +301,10 @@ impl Desktop {
                 .flex_shrink_0()
                 .hover(move |s| s.bg(rgb(c.hover)))
                 .child(icon("x", 14., c.muted))
-                .tooltip(|w, cx| Tooltip::new("Remove folder").build(w, cx)),
+                .tooltip_show_delay(Duration::from_millis(200))
+                .tooltip(move |w, cx| {
+                    fast_tooltip(tr("Remove folder"), None, c, c.bg == 0xffffff, w, cx)
+                }),
             )
         }
         r

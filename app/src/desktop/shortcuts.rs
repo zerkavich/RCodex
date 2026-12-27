@@ -377,7 +377,10 @@ impl Desktop {
                     .rounded_md()
                     .hover(move |s| s.bg(rgb(c.raised)))
                     .child(icon("rotate-ccw", 14., c.muted))
-                    .tooltip(|w, cx| Tooltip::new("Restore default").build(w, cx)),
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(tr("Restore default"), None, c, c.bg == 0xffffff, w, cx)
+                    }),
                 )
             }
             let badge = div()
@@ -405,7 +408,10 @@ impl Desktop {
                             .child(icon("pencil", 13., c.muted)),
                     )
                     .child(badge)
-                    .tooltip(|w, cx| Tooltip::new("Edit shortcut").build(w, cx)),
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(tr("Edit shortcut"), None, c, c.bg == 0xffffff, w, cx)
+                    }),
                 )
             } else {
                 line = line.child(badge)

@@ -1913,7 +1913,7 @@ const TEXT: &[(&str, &str)] = &[
     ("Таблица", "Spreadsheet"),
     ("Видео", "Video"),
     ("Аудио", "Audio"),
-    ("Архив", "Archive"),
+    ("Архив", "Archive file"),
     ("Показать в папке", "Show in folder"),
     ("Выбрать, где открыть", "Choose where to open"),
     ("Серверы, настроенные в Codex", "Servers configured in Codex"),
@@ -1954,6 +1954,86 @@ const TEXT: &[(&str, &str)] = &[
         "Updates the local checkout. Other windows using this project will see the same files.",
     ),
     ("Копировать ответ", "Copy response"),
+    ("В черновик  Enter", "Transcribe to draft  Enter"),
+    ("Перейти в чат  Alt+L", "Focus Chat  Alt+L"),
+    (
+        "Codex ищет в основной папке файлы AGENTS.md, config.toml и файлы навыков",
+        "Codex looks in the primary folder for AGENTS.md, config.toml, and skill files",
+    ),
+    ("Убрать папку", "Remove folder"),
+    ("Предпросмотр сообщения в очереди", "Preview queued message"),
+    ("Действия с сообщением в очереди", "Queued message actions"),
+    ("Добавить в чат  Ctrl+Enter", "Add to chat  Ctrl+Enter"),
+    ("Отправить в новый чат  Ctrl+Enter", "Send in new chat  Ctrl+Enter"),
+    ("Сбросить по умолчанию", "Restore default"),
+    ("Изменить горячую клавишу", "Edit shortcut"),
+    ("С учётом регистра", "Match case"),
+    ("Завершить сессию терминала", "End terminal session"),
+    ("Задайте уточняющий вопрос", "Ask a follow-up"),
+    ("команда аргументы… ИЛИ https://…", "command args… OR https://…"),
+    ("имя_инструмента ИЛИ resource://uri", "tool_name OR resource://uri"),
+    ("owner/repo или локальный путь", "owner/repo or local path"),
+    ("user@host или алиас ~/.ssh/config", "user@host or ~/.ssh/config alias"),
+    (
+        "cua_repl и node_repl отключены в Daily (перезапустите профиль)",
+        "cua_repl and node_repl disabled in Daily (restart profile)",
+    ),
+    (
+        "cua_repl и node_repl разрешены в Daily (перезапустите профиль)",
+        "cua_repl and node_repl allowed in Daily (restart profile)",
+    ),
+    (
+        "В подключённых маркетплейсах нет доступных плагинов.",
+        "No available plugins in connected marketplaces.",
+    ),
+    (
+        "Выключен (универсальный провайдер из config.toml / RCODEX_PROXY_URL)",
+        "Off (universal provider from config.toml / RCODEX_PROXY_URL)",
+    ),
+    (
+        "Добавьте имя окна или процесса для автодопуска.",
+        "Add a window or process name to allow automatically.",
+    ),
+    (
+        "Импорт инструкций, скиллов, плагинов и хуков",
+        "Import instructions, skills, plugins, and hooks",
+    ),
+    (
+        "Маркетплейсы не найдены. Добавьте owner/repo или локальный путь, либо нажмите «Обновить».",
+        "No marketplaces found. Add owner/repo or a local path, or click Refresh.",
+    ),
+    (
+        "Не найден tectonic / pdflatex или ошибка сборки LaTeX.",
+        "tectonic / pdflatex not found or LaTeX build failed.",
+    ),
+    (
+        "Нет разрешённых приложений Computer Use",
+        "No Computer Use allowed apps",
+    ),
+    (
+        "Применяется после переподключения профиля.",
+        "Takes effect after reconnecting the profile.",
+    ),
+    (
+        "Разрешить выполнение действия в последнем предупреждении.",
+        "Allow the action from the latest warning.",
+    ),
+    (
+        "Результаты запущенных задач появятся здесь.",
+        "Completed automation results will appear here.",
+    ),
+    (
+        "Создай задачу выше — RCodex выполнит её автоматически, пока открыт.",
+        "Create a task above — RCodex runs it automatically while open.",
+    ),
+    (
+        "Сохранить сводку состояния и last-error.txt + вызвать feedback/save.",
+        "Save status summary and last-error.txt + call feedback/save.",
+    ),
+    (
+        "Стандартные папки (проект, CODEX_HOME/skills, ~/.agents/skills и плагины) подключаются автоматически.",
+        "Standard roots (project, CODEX_HOME/skills, ~/.agents/skills, and plugins) load automatically.",
+    ),
 ];
 
 #[cfg(test)]
@@ -1973,6 +2053,10 @@ mod tests {
         assert_eq!(UiLanguage::En.text("Откатить до этого хода"), "Revert to this turn");
         assert_eq!(UiLanguage::En.text("Прайсинг моделей HUD"), "HUD model pricing");
         assert_eq!(UiLanguage::En.text("Шаблон артефакта:"), "Artifact template:");
+        assert_eq!(UiLanguage::Ru.text("Archive"), "Архивировать");
+        assert_eq!(UiLanguage::Ru.text("Archive file"), "Архив");
+        assert_eq!(UiLanguage::En.text("Архив"), "Archive file");
+        assert_eq!(UiLanguage::Ru.text("Restore default"), "Сбросить по умолчанию");
         assert_eq!(UiLanguage::En.text("Вызов инструмента / чтение ресурса MCP"), "Call MCP tool / read resource");
         assert_eq!(UiLanguage::En.text("В списке CUA"), "In CUA allowlist");
         assert_eq!(UiLanguage::En.text("Название задачи"), "Task name");

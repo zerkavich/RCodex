@@ -1076,6 +1076,7 @@ impl Session {
             {
                 args["projectId"] = json!(project.id)
             }
+            args["dynamicTools"] = Self::dynamic_tools_spec();
             self.ask(Request::Start(key), "thread/start", args);
         } else if !chat.resumed {
             args["threadId"] = json!(key);

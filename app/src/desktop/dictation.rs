@@ -323,7 +323,7 @@ impl Desktop {
                                 c.bg,
                             ))
                             .tooltip(|w, cx| {
-                                Tooltip::new("Transcribe to draft  Enter").build(w, cx)
+                                Tooltip::new(tr("Transcribe to draft  Enter")).build(w, cx)
                             }),
                     )
             } else {

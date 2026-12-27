@@ -86,7 +86,7 @@ fn classify(ext: &str) -> Option<(&'static str, &'static str, bool)> {
         "xlsx" | "ods" => ("Spreadsheet", "file-spreadsheet", false),
         "webm" | "mp4" | "mov" | "mkv" | "avi" => ("Video", "file-video-camera", false),
         "wav" | "mp3" | "ogg" | "flac" | "m4a" => ("Audio", "file-music", false),
-        "zip" | "gz" | "7z" | "tar" | "rar" => ("Archive", "file-archive", false),
+        "zip" | "gz" | "7z" | "tar" | "rar" => ("Archive file", "file-archive", false),
         _ => return None,
     })
 }

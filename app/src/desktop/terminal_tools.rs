@@ -266,7 +266,7 @@ impl Desktop {
             .text_size(px(12.))
             .child("Aa")
             .when(self.term_tools.case, |v| v.bg(rgb(0x414142)))
-            .tooltip(|w, cx| Tooltip::new("Match case").build(w, cx)),
+            .tooltip(|w, cx| Tooltip::new(tr("Match case")).build(w, cx)),
         )
         .child(button(
             "term-prev",

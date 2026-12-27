@@ -17,7 +17,7 @@ impl SidePane {
             slot: String::new(),
             input: cx.new(|c| {
                 TextareaState::new(w, c)
-                    .placeholder("Ask a follow-up")
+                    .placeholder(tr("Ask a follow-up"))
                     .auto_grow(1, 6)
                     .submit_on_enter(enter)
             }),

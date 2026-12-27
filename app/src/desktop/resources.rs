@@ -165,29 +165,18 @@ impl Desktop {
             let more_id = SharedString::from(format!("choose-answer-output-{i}-{j}"));
             let row_id = SharedString::from(format!("answer-output-row-{i}-{j}"));
             let wide = width > if can_open { 265. } else { 380. };
-            let glyph: AnyElement = if file.icon == "file-image" {
-                row()
-                    .justify_center()
-                    .size(px(34.))
-                    .flex_shrink_0()
-                    .rounded(px(9.))
-                    .bg(rgb(c.raised))
-                    .child(icon(file.icon, 19., c.purple))
-                    .into_any_element()
-            } else {
-                row()
-                    .justify_center()
-                    .size(px(34.))
-                    .flex_shrink_0()
-                    .rounded(px(9.))
-                    .bg(rgb(c.raised))
-                    .child(super::conversation::file_card_icon(
-                        &raw_hint,
-                        light,
-                        self.last_scale,
-                    ))
-                    .into_any_element()
-            };
+            let glyph: AnyElement = row()
+                .justify_center()
+                .size(px(34.))
+                .flex_shrink_0()
+                .rounded(px(9.))
+                .bg(rgb(c.raised))
+                .child(super::conversation::file_card_icon(
+                    &raw_hint,
+                    light,
+                    self.last_scale,
+                ))
+                .into_any_element();
             let primary = tile(open_id, cx, move |t, w, cx| {
                 t.output_action(&open, Action::Open, w, cx)
             })

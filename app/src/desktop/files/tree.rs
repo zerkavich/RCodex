@@ -403,7 +403,10 @@ impl Desktop {
                 .group_hover(hovering, |s| s.opacity(1.))
                 .hover(move |s| s.bg(rgb(c.badge)))
                 .child(icon("plus", 14., c.muted))
-                .tooltip(|w, cx| Tooltip::new("Attach to chat").build(w, cx)),
+                .tooltip_show_delay(Duration::from_millis(200))
+                .tooltip(move |w, cx| {
+                    fast_tooltip(tr("Attach to chat"), None, c, c.bg == 0xffffff, w, cx)
+                }),
             )
             .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx));
         div().h(px(30.)).px(px(7.)).child(view)

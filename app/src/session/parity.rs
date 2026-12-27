@@ -1442,6 +1442,44 @@ impl Session {
         }
     }
 
+    /// Dynamic tool specs registered on `thread/start` so models on any backend
+    /// can discover and invoke RCodex's native `codex_app` tools without Electron pipes.
+    pub(super) fn dynamic_tools_spec() -> Value {
+        let tool = |name: &str, desc: &str, props: Value, required: &[&str]| {
+            json!({
+                "type": "function",
+                "name": name,
+                "description": desc,
+                "deferLoading": false,
+                "inputSchema": {
+                    "type": "object",
+                    "properties": props,
+                    "required": required
+                }
+            })
+        };
+        json!([
+            tool("list_threads", "List recent RCodex chats.", json!({}), &[]),
+            tool("read_thread", "Read recent messages from an RCodex chat by thread_id.", json!({"thread_id": {"type": "string"}}), &["thread_id"]),
+            tool("create_thread", "Open a new RCodex chat in optional cwd.", json!({"cwd": {"type": "string"}}), &[]),
+            tool("create_side_chat", "Open a side chat attached to the current thread and optionally send a follow-up prompt.", json!({"prompt": {"type": "string"}}), &[]),
+            tool("send_message_to_thread", "Send or queue a prompt into an existing RCodex thread.", json!({"thread_id": {"type": "string"}, "text": {"type": "string"}}), &["thread_id", "text"]),
+            tool("handoff_thread", "Open a new chat seeded with a handoff prompt or summary.", json!({"cwd": {"type": "string"}, "prompt": {"type": "string"}, "summary": {"type": "string"}}), &[]),
+            tool("update_running_summary", "Update the live progress label shown in RCodex activity status.", json!({"summary": {"type": "string"}}), &["summary"]),
+            tool("update_up_next", "Update the brief upcoming-step hint shown in RCodex activity status.", json!({"text": {"type": "string"}}), &["text"]),
+            tool("search_settings", "Search RCodex settings pages by keyword.", json!({"query": {"type": "string"}}), &[]),
+            tool("search_mcp", "Search configured MCP servers and their tools.", json!({"query": {"type": "string"}}), &[]),
+            tool("list_automations", "List scheduled local RCodex automations.", json!({}), &[]),
+            tool("automation_update", "Create or update a local recurring RCodex automation.", json!({"name": {"type": "string"}, "prompt": {"type": "string"}, "interval_minutes": {"type": "integer"}}), &["name", "prompt"]),
+            tool("browser_list_tabs", "List tabs open in RCodex's built-in WebView2 browser.", json!({}), &[]),
+            tool("browser_open_url", "Open an HTTP/HTTPS URL in a new RCodex browser tab.", json!({"url": {"type": "string"}}), &["url"]),
+            tool("browser_navigate", "Navigate the active RCodex browser tab to an HTTP/HTTPS URL.", json!({"url": {"type": "string"}}), &["url"]),
+            tool("browser_select_tab", "Switch the active RCodex browser tab by index.", json!({"index": {"type": "integer"}}), &["index"]),
+            tool("browser_read_page", "Read extracted text from the active RCodex browser tab.", json!({}), &[]),
+            tool("list_cua_allowed_apps", "List Windows applications allowlisted for Computer Use.", json!({}), &[]),
+        ])
+    }
+
     /// Handles `item/tool/call` (`DynamicToolCall`) locally, acting as a native
     /// `codex_app` bridge without needing Electron's named pipe.
     pub(super) fn handle_dynamic_tool_call(&mut self, id: Value, params: &Value) -> bool {
@@ -1512,6 +1550,72 @@ impl Session {
                 let cwd = s(args, "cwd");
                 self.new_chat(cwd.to_owned());
                 Some(json!({"ok": true, "active": self.active}).to_string())
+            }
+            "create_side_chat" => {
+                let prompt = s(args, "prompt").to_owned();
+                if let Some(slot) = self.side_chat(true) {
+                    let sent = if !prompt.is_empty()
+                        && let Some(c) = self.chats.get_mut(&slot)
+                    {
+                        c.draft.text = prompt;
+                        self.submit_side(&slot);
+                        true
+                    } else {
+                        false
+                    };
+                    Some(json!({"ok": true, "slot": slot, "sent": sent}).to_string())
+                } else {
+                    Some(json!({"ok": false, "error": "Side chat unavailable for current thread"}).to_string())
+                }
+            }
+            "send_message_to_thread" => {
+                let tid = s(args, "thread_id").to_owned();
+                let text = s(args, "text").to_owned();
+                if tid.is_empty() || text.is_empty() {
+                    Some(json!({"ok": false, "error": "thread_id and text required"}).to_string())
+                } else if let Some(c) = self.chats.get_mut(&tid) {
+                    if c.busy() {
+                        if c.queue.pending || c.turn.is_none() || c.cancel_requested {
+                            Some(json!({"ok": false, "error": "thread busy or queue pending"}).to_string())
+                        } else {
+                            let mut draft = crate::model::Draft::default();
+                            draft.text = text;
+                            let params = json!({"threadId": tid, "clientUserMessageId": uuid::Uuid::new_v4().to_string(), "input": draft.input()});
+                            c.queue.incoming = Some(draft);
+                            c.queue.pending = true;
+                            let _ = c;
+                            self.ask(
+                                Request::Queue(tid.clone(), QueueAction::Add),
+                                "thread/queue/add",
+                                params,
+                            );
+                            Some(json!({"ok": true, "thread_id": tid, "queued": true}).to_string())
+                        }
+                    } else {
+                        c.draft.text = text;
+                        let _ = c;
+                        self.submit_for(tid.clone());
+                        Some(json!({"ok": true, "thread_id": tid, "queued": false}).to_string())
+                    }
+                } else {
+                    Some(json!({"ok": false, "error": "thread_id not loaded"}).to_string())
+                }
+            }
+            "update_up_next" => {
+                let next = s(args, "text");
+                if !next.is_empty()
+                    && let Some(c) = self.chats.get_mut(s(params, "threadId"))
+                {
+                    let label = one_line(next, 64);
+                    c.live_phase = Some(match c.live_phase.take() {
+                        Some(cur) if !cur.is_empty() => {
+                            let head = cur.split(" · ").next().unwrap_or(&cur);
+                            one_line(&format!("{head} · {label}"), 96)
+                        }
+                        _ => label,
+                    });
+                }
+                Some("ok".into())
             }
             "search_mcp" => {
                 let q = s(args, "query").to_lowercase();
@@ -1894,5 +1998,42 @@ mod tests {
             &json!({"tool": "browser_read_page", "arguments": {}})
         ));
         assert!(session.parity.pending_browser_actions.contains(&BrowserAction::ReadPage));
+    }
+
+    #[test]
+    fn dynamic_tools_spec_covers_all_local_handlers() {
+        let spec = super::Session::dynamic_tools_spec();
+        let arr = spec.as_array().expect("dynamicTools array");
+        assert!(arr.len() >= 18);
+        let names: Vec<&str> = arr.iter().filter_map(|t| t["name"].as_str()).collect();
+        for t in arr {
+            assert_eq!(t["type"], "function");
+            assert!(t["description"].as_str().is_some_and(|s| !s.is_empty()));
+            assert_eq!(t["inputSchema"]["type"], "object");
+        }
+        for required in [
+            "create_side_chat",
+            "send_message_to_thread",
+            "update_up_next",
+            "browser_read_page",
+            "list_cua_allowed_apps",
+        ] {
+            assert!(names.contains(&required), "missing spec for {required}");
+        }
+        let (client, _rx) = crate::transport::Client::test_channel();
+        let mut session = crate::session::Session::with_client(client, Settings::default());
+        let tid = session.active.clone();
+        assert!(session.handle_dynamic_tool_call(
+            json!(4),
+            &json!({"tool": "update_running_summary", "threadId": tid, "arguments": {"summary": "Building"}})
+        ));
+        assert!(session.handle_dynamic_tool_call(
+            json!(5),
+            &json!({"tool": "update_up_next", "threadId": tid, "arguments": {"text": "Tests"}})
+        ));
+        assert_eq!(
+            session.chat().live_phase.as_deref(),
+            Some("Building · Tests")
+        );
     }
 }

@@ -249,7 +249,17 @@ impl Desktop {
                     .justify_center()
                     .hover(move |s| s.bg(rgb(c.badge)))
                     .child(icon("x", 12., c.muted))
-                    .tooltip(|w, cx| Tooltip::new("End terminal session").build(w, cx)),
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(
+                            tr("End terminal session"),
+                            None,
+                            c,
+                            c.bg == 0xffffff,
+                            w,
+                            cx,
+                        )
+                    }),
                 )
                 .tooltip(move |w, cx| Tooltip::new(path.clone()).build(w, cx)),
             )

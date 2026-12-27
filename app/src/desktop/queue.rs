@@ -51,7 +51,17 @@ impl Desktop {
                             .text_color(rgb(c.subtle))
                             .flex_1(),
                     )
-                    .tooltip(|w, cx| Tooltip::new("Preview queued message").build(w, cx)),
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(
+                            tr("Preview queued message"),
+                            None,
+                            c,
+                            c.bg == 0xffffff,
+                            w,
+                            cx,
+                        )
+                    }),
                 );
             if !chat.busy() && !queue.pending {
                 let msg = row_data.clone();
@@ -80,7 +90,17 @@ impl Desktop {
                     .flex_shrink_0()
                     .hover(move |s| s.bg(rgb(c.selected)))
                     .child(icon("ellipsis", 15., c.subtle))
-                    .tooltip(|w, cx| Tooltip::new("Queued message actions").build(w, cx)),
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(
+                            tr("Queued message actions"),
+                            None,
+                            c,
+                            c.bg == 0xffffff,
+                            w,
+                            cx,
+                        )
+                    }),
                 ),
             )
         }

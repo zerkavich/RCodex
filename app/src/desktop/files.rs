@@ -934,7 +934,17 @@ impl Desktop {
                                 ))
                             })
                             .child(icon("chevron-down", 12., c.muted))
-                            .tooltip(|w, cx| Tooltip::new("Choose file view").build(w, cx)),
+                            .tooltip_show_delay(Duration::from_millis(200))
+                            .tooltip(move |w, cx| {
+                                fast_tooltip(
+                                    tr("Choose file view"),
+                                    None,
+                                    c,
+                                    c.bg == 0xffffff,
+                                    w,
+                                    cx,
+                                )
+                            }),
                     )
                 }
                 let ext_lower = p_open

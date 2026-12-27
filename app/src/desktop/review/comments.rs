@@ -234,7 +234,17 @@ impl Desktop {
                 .child(space())
                 .child(pill("discard-comment","Cancel",false,c,cx,|t,w,cx|t.dismiss(w,cx)))
                 .child(pill("add-comment","Add to chat",true,c,cx,Self::add_review_note).opacity(if active{1.}else{0.4})
-                    .tooltip(|w,cx|Tooltip::new("Add to chat  Ctrl+Enter").build(w,cx)))))
+                    .tooltip_show_delay(Duration::from_millis(200))
+                    .tooltip(move |w, cx| {
+                        fast_tooltip(
+                            tr("Add to chat  Ctrl+Enter"),
+                            None,
+                            c,
+                            c.bg == 0xffffff,
+                            w,
+                            cx,
+                        )
+                    }))))
           )
     }
 }

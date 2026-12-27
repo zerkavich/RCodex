@@ -281,6 +281,8 @@ pub(super) struct Motion {
     effort: Track,
     thumb_scale: Track,
     ultra_tint: Track,
+    persistent_track: Track,
+    ultra_note_track: Track,
     effort_label_track: Track,
     reasoning_list: Track,
     working_pill_track: Track,
@@ -299,6 +301,8 @@ pub(super) struct Motion {
     pub(super) effort_ratio: f32,
     pub(super) effort_thumb_scale: f32,
     pub(super) effort_ultra_blend: f32,
+    pub(super) effort_persistent_blend: f32,
+    pub(super) effort_note_t: f32,
     pub(super) effort_anim_phase: f32,
     pub(super) effort_label_t: f32,
     pub(super) effort_label_curr: String,
@@ -776,8 +780,35 @@ impl Desktop {
             false
         };
         let hold_animating = self.reasoning_picker.tick_hold(now, reduced);
+        let live_persistent = crate::desktop::reasoning_picker::is_persistent_effort(&live_effort_key);
+        let persistent_target = if self.reasoning_picker.is_holding() {
+            let p = self.reasoning_picker.hold_progress();
+            fx.persistent_track.snap(p);
+            p
+        } else {
+            fx.persistent_track.set(
+                now,
+                live_persistent as u8 as f32,
+                motion::Curve::Snappy(280),
+                reduced,
+            )
+        };
+        fx.effort_persistent_blend = persistent_target.clamp(0., 1.);
+        let note_visible = crate::desktop::reasoning_picker::is_ultra_effort(&live_effort_key)
+            || (self.reasoning_picker.is_holding() && !self.reasoning_picker.hold_ready());
+        fx.effort_note_t = fx
+            .ultra_note_track
+            .set(
+                now,
+                note_visible as u8 as f32,
+                motion::Curve::Snappy(240),
+                reduced,
+            )
+            .clamp(0., 1.);
         let ultra_sparkles_active = self.menu == Some(Menu::Reasoning)
-            && (fx.effort_ultra_blend > 0.01 || self.reasoning_picker.is_holding())
+            && (fx.effort_ultra_blend > 0.01
+                || fx.effort_persistent_blend > 0.01
+                || self.reasoning_picker.is_holding())
             && !reduced;
         if ultra_sparkles_active {
             let origin = *fx.effort_anim_origin.get_or_insert(now);
@@ -841,6 +872,8 @@ impl Desktop {
             &fx.effort,
             &fx.thumb_scale,
             &fx.ultra_tint,
+            &fx.persistent_track,
+            &fx.ultra_note_track,
             &fx.effort_label_track,
             &fx.reasoning_list,
             &fx.working_pill_track,

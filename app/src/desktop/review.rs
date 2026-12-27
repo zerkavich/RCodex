@@ -749,7 +749,7 @@ impl Desktop {
                         .when(width > 414., |r| {
                             r.child(label(crate::i18n::file_count(count)).text_color(rgb(c.muted)))
                         })
-                        .tooltip(|w, cx| Tooltip::new("Jump to file").build(w, cx)),
+                        .tooltip(|w, cx| Tooltip::new(tr("Jump to file")).build(w, cx)),
                     )
                 })
                 .child(label(format!("+{}", plan.added)).text_color(rgb(c.good)))
@@ -1307,7 +1307,10 @@ impl Desktop {
                 .rounded(px(5.))
                 .hover(move |s| s.bg(rgb(c.badge)))
                 .child(icon("arrow-up-right", 14., c.muted))
-                .tooltip(|w, cx| Tooltip::new("Open file").build(w, cx)),
+                .tooltip_show_delay(Duration::from_millis(200))
+                .tooltip(move |w, cx| {
+                    fast_tooltip(tr("Open file"), None, c, c.bg == 0xffffff, w, cx)
+                }),
             )
         }
         div().h(px(24.)).w_full().child(entry)
@@ -1420,7 +1423,7 @@ impl Desktop {
                             .opacity(0.)
                             .group_hover(group.clone(), |s| s.opacity(1.))
                             .child(icon("plus", 15., 0xffffff))
-                            .tooltip(|w, cx| Tooltip::new("Add a comment").build(w, cx)),
+                            .tooltip(|w, cx| Tooltip::new(tr("Add a comment")).build(w, cx)),
                         )
                     });
                 first = false;

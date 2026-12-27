@@ -38,11 +38,11 @@ impl ParityUi {
     pub(super) fn new(w: &mut Win, cx: &mut Cx) -> Self {
         Self {
             mcp_name: cx.new(|c| InputState::new(w, c).placeholder("server-name")),
-            mcp_target: cx.new(|c| InputState::new(w, c).placeholder("command args… OR https://…")),
-            mcp_tool: cx.new(|c| InputState::new(w, c).placeholder("tool_name OR resource://uri")),
+            mcp_target: cx.new(|c| InputState::new(w, c).placeholder(tr("command args… OR https://…"))),
+            mcp_tool: cx.new(|c| InputState::new(w, c).placeholder(tr("tool_name OR resource://uri"))),
             mcp_args: cx.new(|c| InputState::new(w, c).placeholder(r#"{"key":"value"}"#)),
             cua_app: cx.new(|c| InputState::new(w, c).placeholder("Excel, Notepad, Chrome…")),
-            marketplace_src: cx.new(|c| InputState::new(w, c).placeholder("owner/repo or local path")),
+            marketplace_src: cx.new(|c| InputState::new(w, c).placeholder(tr("owner/repo or local path"))),
             skill_root: cx.new(|c| InputState::new(w, c).placeholder(r"D:\my-skills")),
             provider_id: cx.new(|c| InputState::new(w, c).placeholder("provider_id")),
             provider_url: cx.new(|c| InputState::new(w, c).placeholder("https://api.example.com/v1")),
@@ -53,7 +53,7 @@ impl ParityUi {
                 s.set_value("60", w, c);
                 s
             }),
-            ssh_host: cx.new(|c| InputState::new(w, c).placeholder("user@host or ~/.ssh/config alias")),
+            ssh_host: cx.new(|c| InputState::new(w, c).placeholder(tr("user@host or ~/.ssh/config alias"))),
             wsl_distros: Vec::new(),
             ssh_hosts: Vec::new(),
             remotes_loaded: false,

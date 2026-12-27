@@ -61,6 +61,6 @@ impl Desktop {
             .when(!waiting && self.chat().busy(), |s| {
                 s.child(self.spinner(120000, c.subtle))
             })
-            .tooltip(|w, cx| Tooltip::new("Focus Chat  Alt+L").build(w, cx))
+            .tooltip(|w, cx| Tooltip::new(tr("Focus Chat  Alt+L")).build(w, cx))
     }
 }

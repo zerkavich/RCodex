@@ -395,7 +395,7 @@ impl Desktop {
                     }
                 })
                 .h(px(29.))
-                .tooltip(|w, cx| Tooltip::new("Send in new chat  Ctrl+Enter").build(w, cx))
+                .tooltip(|w, cx| Tooltip::new(tr("Send in new chat  Ctrl+Enter")).build(w, cx))
                 .opacity(if can { 1. } else { 0.45 }),
             );
         let note = div()
